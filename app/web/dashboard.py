@@ -1988,5 +1988,5 @@ def serve_flow_page():
     """Serve interactive scan architecture & prompt audit page."""
     flow_file = FRONTEND_DIR / "flow.html"
     if flow_file.exists():
-        return FileResponse(str(flow_file))
+        return FileResponse(str(flow_file), headers={"Cache-Control": "no-store"})
     raise HTTPException(status_code=404, detail="Halaman /flow tidak ditemukan.")
