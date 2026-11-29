@@ -2906,9 +2906,6 @@ function selectSetup(setup) {
       reasonBox.classList.add("hidden");
     }
   }
-  document.getElementById("manual-entry-input").value = setup.manual_entry_price ?? "";
-  document.getElementById("manual-notes-input").value = setup.manual_notes || "";
-
   const ltf = setup.features_snapshot?.ltf_15m || {};
   const htf = setup.features_snapshot?.htf_1h || {};
   const ticker = setup.features_snapshot?.market_ticker || {};
@@ -2990,7 +2987,7 @@ function parseOptionalFloatText(raw) {
 
 async function updateManualStatus(newStatus, overrides = null) {
   if (!state.selectedSetup) return;
-  const notes = overrides ? overrides.manual_notes : document.getElementById("manual-notes-input").value;
+  const notes = overrides ? overrides.manual_notes : (state.selectedSetup.manual_notes || "");
   let manualEntry = null;
   let resolvedPrice = null;
   let stopLoss = null;
@@ -3001,13 +2998,6 @@ async function updateManualStatus(newStatus, overrides = null) {
     resolvedPrice = overrides.resolved_price;
     stopLoss = overrides.stop_loss ?? null;
     takeProfit = overrides.take_profit ?? null;
-  } else if (newStatus === "MANUAL_TAKEN") {
-    const parsed = parseOptionalFloatText(document.getElementById("manual-entry-input").value);
-    if (Number.isNaN(parsed)) {
-      showToast("Harga entry aktual harus berupa angka positif.", true);
-      return false;
-    }
-    manualEntry = parsed;
   }
 
   try {
@@ -4665,7 +4655,6 @@ function wireEvents() {
     if (state.selectedSetup) renderSetupChart(state.selectedSetup);
   });
 
-  document.getElementById("btn-mark-taken").addEventListener("click", () => updateManualStatus("MANUAL_TAKEN"));
   document.getElementById("btn-mark-skipped").addEventListener("click", () => updateManualStatus("MANUAL_SKIPPED"));
   document.getElementById("btn-open-edit-status").addEventListener("click", () => {
     if (state.selectedSetup) openEditStatusModal(state.selectedSetup);
