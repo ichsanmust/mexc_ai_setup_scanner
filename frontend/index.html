@@ -226,12 +226,6 @@
             <button type="button" id="btn-toggle-status-legend" class="info-btn" title="Klik untuk melihat arti status setup (Legend)">i</button>
           </div>
           <div class="filters-row">
-            <select id="sort-setups" title="Pilih cara mengurutkan daftar setup">
-              <option value="updated" selected>Urut: Perubahan Terbaru</option>
-              <option value="created">Urut: Scan Terbaru</option>
-              <option value="expires">Urut: Segera Expired</option>
-              <option value="confidence">Urut: Confidence Tertinggi</option>
-            </select>
             <div class="dash-range-wrap" id="setups-range-wrap">
               <button type="button" id="btn-setups-range" class="dash-range-trigger compact" aria-expanded="false" title="Filter rentang tanggal Daftar Setup">
                 <span class="dash-range-main">
@@ -271,6 +265,12 @@
                 </div>
               </div>
             </div>
+            <select id="sort-setups" title="Pilih cara mengurutkan daftar setup">
+              <option value="updated" selected>Urut: Perubahan Terbaru</option>
+              <option value="created">Urut: Scan Terbaru</option>
+              <option value="expires">Urut: Segera Expired</option>
+              <option value="confidence">Urut: Confidence Tertinggi</option>
+            </select>
             <input id="filter-symbol" type="text" placeholder="Cari pair (BTC_USDT)..." />
             <div class="multi-select" id="filter-strategy-wrap">
               <button type="button" id="btn-filter-strategy" class="multi-select-trigger" aria-haspopup="listbox" aria-expanded="false" title="Pilih satu atau beberapa strategi untuk difilter">
