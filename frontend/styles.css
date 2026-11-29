@@ -891,6 +891,18 @@ textarea:focus {
   border-radius: 50%;
   animation: setups-spin 0.7s linear infinite;
 }
+.btn-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: setups-spin 0.7s linear infinite;
+}
+.btn.is-saving { opacity: 0.8; cursor: progress; }
 @keyframes setups-spin { to { transform: rotate(360deg); } }
 @keyframes setups-bar { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .modal-table-wrap { max-height: 360px; overflow-y: auto; }

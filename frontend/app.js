@@ -4541,7 +4541,27 @@ function wireEvents() {
     document.getElementById("edit-close-price").value = "";
     syncEditStatusFields(state.editingSetup);
   });
-  document.getElementById("btn-save-edit-status").addEventListener("click", async () => {
+  const saveEditStatusBtn = document.getElementById("btn-save-edit-status");
+  const saveEditStatusLabel = saveEditStatusBtn.textContent;
+  saveEditStatusBtn.addEventListener("click", async () => {
+    if (saveEditStatusBtn.disabled) return;
+    saveEditStatusBtn.disabled = true;
+    saveEditStatusBtn.setAttribute("aria-busy", "true");
+    saveEditStatusBtn.classList.add("is-saving");
+    saveEditStatusBtn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span>Menyimpan...`;
+    document.getElementById("btn-cancel-edit-status").disabled = true;
+    try {
+      await handleSaveEditStatus();
+    } finally {
+      saveEditStatusBtn.disabled = false;
+      saveEditStatusBtn.removeAttribute("aria-busy");
+      saveEditStatusBtn.classList.remove("is-saving");
+      saveEditStatusBtn.textContent = saveEditStatusLabel;
+      document.getElementById("btn-cancel-edit-status").disabled = false;
+    }
+  });
+
+  async function handleSaveEditStatus() {
     const statusVal = document.getElementById("edit-status-select").value;
     const entryParsed = parseOptionalFloatText(document.getElementById("edit-manual-entry").value);
     const slParsed = parseOptionalFloatText(document.getElementById("edit-stop-loss").value);
@@ -4623,7 +4643,7 @@ function wireEvents() {
     if (ok) {
       document.getElementById("edit-status-modal").classList.add("hidden");
     }
-  });
+  }
 
   document.getElementById("btn-dismiss-error").addEventListener("click", hideErrorBanner);
 
