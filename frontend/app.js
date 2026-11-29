@@ -172,6 +172,8 @@ const state = {
   evalRows: [],
   evalModalRunId: null,
   evalModalPollTimer: null,
+  analyticsData: null,
+  includeBepInWinRate: localStorage.getItem("mexc_dash_include_bep") === "1",
   chart: null,
   chartRefreshing: false,
   renderedSetupId: null,
@@ -213,9 +215,20 @@ function showToast(msg, isError = false) {
 }
 
 const SOUND_ENABLED_KEY = "mexc_sound_notifications_enabled";
+const DASH_INCLUDE_BEP_KEY = "mexc_dash_include_bep";
 let _audioCtx = null;
 let trackerRunInFlight = false;
 let trackerBtnLabel = "Check Outcomes";
+
+function computeWinRateStats(tpCount, slCount, bepCount, includeBep) {
+  const tp = Number(tpCount) || 0;
+  const sl = Number(slCount) || 0;
+  const bep = Number(bepCount) || 0;
+  const wins = includeBep ? tp + bep : tp;
+  const decided = wins + sl;
+  const pct = decided > 0 ? Math.round((wins / decided) * 10000) / 100 : 0;
+  return { tp, sl, bep, wins, decided, pct };
+}
 
 function isSoundEnabled() {
   return localStorage.getItem(SOUND_ENABLED_KEY) !== "0";
@@ -1288,6 +1301,15 @@ const runsRangePicker = createDateRangePicker({
   },
 });
 
+function syncIncludeBepToggleUi() {
+  const toggleEl = document.getElementById("toggle-include-bep");
+  if (!toggleEl) return;
+  const active = Boolean(state.includeBepInWinRate);
+  toggleEl.checked = active;
+  const labelWrap = toggleEl.closest(".kpi-bep-toggle");
+  if (labelWrap) labelWrap.classList.toggle("is-active", active);
+}
+
 async function loadAnalytics() {
   const { startDate, endDate } = dashRangePicker.getRange();
   const params = new URLSearchParams();
@@ -1296,6 +1318,15 @@ async function loadAnalytics() {
   if (startDate || endDate) params.set("tz_offset", "-420");
   const qs = params.toString();
   const data = await apiRequest(`/api/analytics/strategies${qs ? `?${qs}` : ""}`);
+  state.analyticsData = data;
+  renderAnalytics(data, { redrawChart: true });
+}
+
+function renderAnalytics(data, { redrawChart = true } = {}) {
+  if (!data) return;
+  const includeBep = Boolean(state.includeBepInWinRate);
+  syncIncludeBepToggleUi();
+
   const openWait = data.total_open_waiting_count ?? 0;
   const entryHit = data.total_entry_hit_active_count ?? 0;
   const extendedAct = data.total_extended_active_count ?? 0;
@@ -1318,16 +1349,25 @@ async function loadAnalytics() {
     openSub.innerHTML = `Menunggu: <b>${openWait}</b> &bull; Entry Hit: <b>${entryHit}</b> &bull; Extended: <b>${extendedAct}</b> &bull; Taken: <b>${manualTaken}</b>`;
   }
 
-  document.getElementById("kpi-winrate").textContent = `${data.overall_win_rate_pct}%`;
+  const overallWr = computeWinRateStats(
+    data.total_tp_count ?? 0,
+    data.total_sl_count ?? 0,
+    data.total_bep_count ?? 0,
+    includeBep
+  );
+  document.getElementById("kpi-winrate").textContent = `${overallWr.pct}%`;
   const wrSub = document.getElementById("kpi-winrate-sub");
   if (wrSub) {
     const tpAuto = data.total_hit_tp_auto_count ?? 0;
     const tpClosed = data.total_closed_manual_tp_count ?? 0;
     const slAuto = data.total_hit_sl_auto_count ?? 0;
     const slClosed = data.total_closed_manual_cl_count ?? 0;
+    const winBreakdown = includeBep
+      ? `TP:${tpAuto} / ClTP:${tpClosed} / BEP:${overallWr.bep}`
+      : `TP:${tpAuto} / ClTP:${tpClosed}`;
     wrSub.innerHTML =
-      `Win: <b>${data.total_tp_count ?? 0}</b> <span class="subtitle-sm">(TP:${tpAuto} / ClTP:${tpClosed})</span> &bull; ` +
-      `Loss: <b>${data.total_sl_count ?? 0}</b> <span class="subtitle-sm">(SL:${slAuto} / ClCL:${slClosed})</span>`;
+      `Win: <b>${overallWr.wins}</b> <span class="subtitle-sm">(${winBreakdown})</span> &bull; ` +
+      `Loss: <b>${overallWr.sl}</b> <span class="subtitle-sm">(SL:${slAuto} / ClCL:${slClosed})</span>`;
   }
 
   const noEntryEl = document.getElementById("kpi-no-entry");
@@ -1397,8 +1437,15 @@ async function loadAnalytics() {
   const detailTbody = document.getElementById("dashboard-strategy-tbody");
   if (detailTbody) {
     detailTbody.innerHTML = data.strategies
-      .map(
-        (s) => `
+      .map((s) => {
+        const sWr = computeWinRateStats(s.hit_tp_count, s.hit_sl_count, s.bep_count ?? 0, includeBep);
+        const bepBadgeTip = includeBep
+          ? "BEP = Break-Even Point (Kena SL-BEP, 0 Loss, saat ini dihitung sebagai Win pada Win Rate)"
+          : "BEP = Break-Even Point (Kena SL-BEP, 0 Loss, tidak masuk hitungan Win Rate)";
+        const wrDetailTip = includeBep
+          ? `Jumlah Win (${sWr.wins} = TP/ClTP ${sWr.tp} + BEP ${sWr.bep}) dari total trade selesai yang Sudah Entry (${sWr.decided} = Win + BEP + Loss)`
+          : `Jumlah Win (${sWr.wins}) dari total trade selesai yang Sudah Entry (${sWr.decided} = Win + Loss)`;
+        return `
         <tr>
           <td>
             <strong>${escapeHtml(s.strategy_used)}</strong>
@@ -1432,7 +1479,7 @@ async function loadAnalytics() {
             <span class="badge badge-missed-tp" title="TP No Entry = Harga sudah tembus Take Profit duluan tanpa menyentuh Limit Entry">TP: ${s.tp_no_entry_count ?? 0}</span>
           </td>
           <td>
-            <span class="badge badge-bep" title="BEP = Break-Even Point (Kena SL-BEP, 0 Loss, tidak masuk hitungan Win Rate)" style="cursor:help;">BEP: ${s.bep_count ?? 0}</span>
+            <span class="badge badge-bep" title="${bepBadgeTip}" style="cursor:help;">BEP: ${s.bep_count ?? 0}</span>
             <div class="subtitle-sm">
               <span title="Exp = EXPIRED total (Biasa + setelah TP No Entry)" style="cursor:help;">Exp: ${s.expired_count}</span> &bull;
               <span title="Expired tanpa pernah menyentuh Entry maupun TP" style="cursor:help;">Biasa: ${s.expired_clean_count ?? 0}</span> &bull;
@@ -1441,39 +1488,41 @@ async function loadAnalytics() {
             </div>
           </td>
           <td>
-            <b>${s.win_rate_pct}%</b> <small class="subtitle-sm" title="Jumlah Win (${s.hit_tp_count}) dari total trade selesai yang Sudah Entry (${s.decided_count} = Win + Loss)" style="cursor:help;">(${s.hit_tp_count}/${s.decided_count})</small>
+            <b>${sWr.pct}%</b> <small class="subtitle-sm" title="${wrDetailTip}" style="cursor:help;">(${sWr.wins}/${sWr.decided})</small>
             <div class="subtitle-sm" title="Rata-rata Risk-to-Reward Ratio dari seluruh setup strategi ini" style="cursor:help;">R:R <b>${Number(s.avg_rr).toFixed(2)}x</b></div>
           </td>
-        </tr>`
-      )
+        </tr>`;
+      })
       .join("");
   }
 
-  const ctx = document.getElementById("strategyChart").getContext("2d");
-  if (state.strategyChart) state.strategyChart.destroy();
-  state.strategyChart = new Chart(ctx, {
-    type: "bar",
-    data: {
-      labels: data.strategies.map((s) => s.strategy_used),
-      datasets: [
-        { label: "Win (TP + Closed TP)", data: data.strategies.map((s) => s.hit_tp_count), backgroundColor: "#16a34a" },
-        { label: "Loss (SL + Closed CL)", data: data.strategies.map((s) => s.hit_sl_count), backgroundColor: "#e41e3f" },
-        { label: "BEP (Break-Even)", data: data.strategies.map((s) => s.bep_count ?? 0), backgroundColor: "#0ea5e9" },
-        { label: "Aktif", data: data.strategies.map((s) => s.open_count), backgroundColor: "#1877f2" },
-        { label: "No Entry (SL/TP)", data: data.strategies.map((s) => (s.sl_no_entry_count ?? 0) + (s.tp_no_entry_count ?? 0)), backgroundColor: "#f97316" },
-        { label: "Expired", data: data.strategies.map((s) => s.expired_count), backgroundColor: "#eab308" },
-      ],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: "#050505", boxWidth: 12 } } },
-      scales: {
-        x: { ticks: { color: "#65676b" }, grid: { color: "#e4e6eb" } },
-        y: { beginAtZero: true, ticks: { color: "#65676b", precision: 0 }, grid: { color: "#e4e6eb" } },
+  if (redrawChart) {
+    const ctx = document.getElementById("strategyChart").getContext("2d");
+    if (state.strategyChart) state.strategyChart.destroy();
+    state.strategyChart = new Chart(ctx, {
+      type: "bar",
+      data: {
+        labels: data.strategies.map((s) => s.strategy_used),
+        datasets: [
+          { label: "Win (TP + Closed TP)", data: data.strategies.map((s) => s.hit_tp_count), backgroundColor: "#16a34a" },
+          { label: "Loss (SL + Closed CL)", data: data.strategies.map((s) => s.hit_sl_count), backgroundColor: "#e41e3f" },
+          { label: "BEP (Break-Even)", data: data.strategies.map((s) => s.bep_count ?? 0), backgroundColor: "#0ea5e9" },
+          { label: "Aktif", data: data.strategies.map((s) => s.open_count), backgroundColor: "#1877f2" },
+          { label: "No Entry (SL/TP)", data: data.strategies.map((s) => (s.sl_no_entry_count ?? 0) + (s.tp_no_entry_count ?? 0)), backgroundColor: "#f97316" },
+          { label: "Expired", data: data.strategies.map((s) => s.expired_count), backgroundColor: "#eab308" },
+        ],
       },
-    },
-  });
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: "#050505", boxWidth: 12 } } },
+        scales: {
+          x: { ticks: { color: "#65676b" }, grid: { color: "#e4e6eb" } },
+          y: { beginAtZero: true, ticks: { color: "#65676b", precision: 0 }, grid: { color: "#e4e6eb" } },
+        },
+      },
+    });
+  }
 }
 
 const ACTIVE_STATUS_SET = new Set(["OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN"]);
@@ -4085,6 +4134,19 @@ function wireEvents() {
       state.setupsPage = 1;
       switchMainView("scanner");
       loadSetups();
+    });
+  }
+
+  const includeBepToggle = document.getElementById("toggle-include-bep");
+  if (includeBepToggle) {
+    syncIncludeBepToggleUi();
+    includeBepToggle.addEventListener("change", () => {
+      state.includeBepInWinRate = Boolean(includeBepToggle.checked);
+      localStorage.setItem(DASH_INCLUDE_BEP_KEY, state.includeBepInWinRate ? "1" : "0");
+      syncIncludeBepToggleUi();
+      if (state.analyticsData) {
+        renderAnalytics(state.analyticsData, { redrawChart: false });
+      }
     });
   }
 

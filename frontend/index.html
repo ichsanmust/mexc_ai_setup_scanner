@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261127a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261129a" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -111,8 +111,15 @@
           <small id="kpi-open-sub" class="kpi-sub">OPEN: 0 &bull; ENTRY_HIT: 0 &bull; EXTENDED: 0 &bull; TAKEN: 0</small>
         </div>
 
-        <div class="card kpi-card" title="Win Rate murni dari setup yang benar-benar sudah Entry (ENTRY_HIT, MARKET, MANUAL_TAKEN, atau CLOSED_MANUAL). Kasus SL No Entry &amp; TP No Entry tidak masuk Win Rate.">
-          <span class="kpi-label">Win Rate (Sudah Entry)</span>
+        <div class="card kpi-card" id="kpi-winrate-card" title="Win Rate murni dari setup yang benar-benar sudah Entry (ENTRY_HIT, MARKET, MANUAL_TAKEN, atau CLOSED_MANUAL). Kasus SL No Entry &amp; TP No Entry tidak masuk Win Rate.">
+          <div class="kpi-top-row">
+            <span class="kpi-label">Win Rate (Sudah Entry)</span>
+            <label class="kpi-bep-toggle" for="toggle-include-bep" title="Aktifkan agar BEP (Break-Even Point) dihitung sebagai Win pada Win Rate">
+              <input type="checkbox" id="toggle-include-bep" />
+              <span class="kpi-bep-switch" aria-hidden="true"></span>
+              <span class="kpi-bep-toggle-text">Include BEP</span>
+            </label>
+          </div>
           <strong id="kpi-winrate" class="kpi-value text-green">0%</strong>
           <small id="kpi-winrate-sub" class="kpi-sub">TP: 0 &bull; SL: 0 (dari 0 trade masuk)</small>
         </div>
@@ -187,7 +194,7 @@
         (1) <b>Setup Aktif</b> menjumlahkan <code>OPEN</code> (menunggu entry), <code>ENTRY_HIT</code> (sudah entry otomatis), <code>EXTENDED</code> (expiry diperpanjang), dan <code>MANUAL_TAKEN</code> (diambil manual).
         (2) <b>Win Rate</b> menghitung semua posisi yang benar-benar <b>Sudah Entry</b>: Win = <code>HIT_TP</code> + <code>CLOSED_TP</code>, Loss = <code>HIT_SL</code> + <code>CLOSED_CL</code>.
         (3) <b>SL No Entry</b> &amp; <b>TP No Entry</b> dipisahkan agar akurasi eksekusi tidak bias.
-        (4) <b>BEP</b> (<i>Break-Even Point</i>) ditampilkan terpisah sebagai posisi impas (tidak dihitung Win maupun Loss pada Win Rate).
+        (4) <b>BEP</b> (<i>Break-Even Point</i>) secara default ditampilkan terpisah sebagai posisi impas, dan dapat disertakan sebagai Win melalui toggle <b>Include BEP</b> pada kartu Win Rate.
       </div>
     </div>
 
@@ -1333,6 +1340,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261127e"></script>
+  <script src="/static/app.js?v=20261129a"></script>
 </body>
 </html>
