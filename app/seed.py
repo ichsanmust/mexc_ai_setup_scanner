@@ -14,6 +14,7 @@ from .config import (
     STRATEGY_PROMPT_FILES,
     settings,
 )
+from .core.auth import get_or_create_jwt_secret
 from .models import AIModel, AppSetting, Strategy
 
 DEFAULT_STRATEGY_META: dict[str, dict[str, object]] = {
@@ -442,6 +443,8 @@ def seed_all(db: Session) -> None:
     db.flush()
 
     db.commit()
+    get_or_create_jwt_secret(db)
+
     log.info("Database seed completed (active provider=%s, model=%s).", env_provider, active_model.model_id if active_model else "none")
 
 

@@ -6,11 +6,44 @@
   <meta name="referrer" content="no-referrer" />
   <title>MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261130e" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261130h" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
 <body>
+  <!-- Auth Login Overlay (shown when no valid Bearer token is present) -->
+  <div id="auth-login-overlay" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="auth-login-title">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-badge">M</div>
+        <div>
+          <h2 id="auth-login-title">MEXC AI Setup Scanner</h2>
+          <p class="subtitle">Masuk dengan akun database untuk mengakses scanner</p>
+        </div>
+      </div>
+      <form id="auth-login-form" class="auth-form" autocomplete="on">
+        <div class="auth-field">
+          <label for="auth-username">Username</label>
+          <input id="auth-username" name="username" type="text" autocomplete="username" placeholder="Masukkan username..." required />
+        </div>
+        <div class="auth-field">
+          <label for="auth-password">Password</label>
+          <div class="auth-password-wrap">
+            <input id="auth-password" name="password" type="password" autocomplete="current-password" placeholder="Masukkan password..." required />
+            <button type="button" id="btn-toggle-auth-pass" class="btn btn-secondary auth-pass-toggle" aria-label="Tampilkan password" title="Tampilkan password">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="auth-login-error" class="auth-error hidden" role="alert"></div>
+        <button type="submit" id="btn-auth-submit" class="btn btn-primary auth-submit">Masuk</button>
+      </form>
+    </div>
+  </div>
+
   <header class="topbar">
     <div class="topbar-left">
       <div class="brand">
@@ -43,6 +76,7 @@
       <button type="button" id="btn-stop-scan" class="btn btn-danger hidden" title="Hentikan scan yang sedang berjalan">Stop Scan</button>
       <span class="topbar-divider" aria-hidden="true"></span>
       <a href="/flow" class="btn btn-secondary nav-external-link" title="Buka halaman terpisah: diagram Alur Scan &amp; Audit Prompt">Alur Scan &#8599;</a>
+      <button type="button" id="btn-logout" class="btn btn-secondary" title="Keluar dari akun">Logout</button>
     </div>
   </header>
 
@@ -1345,6 +1379,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261130f"></script>
+  <script src="/static/app.js?v=20261130h"></script>
 </body>
 </html>

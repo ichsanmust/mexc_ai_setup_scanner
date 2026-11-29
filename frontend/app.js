@@ -103,10 +103,79 @@ function formatChartJakartaTickMark(time, tickMarkType) {
   });
 }
 
+const AUTH_TOKEN_KEY = "mexc_auth_token";
+const AUTH_USER_KEY = "mexc_auth_username";
+let _authResolveWaiter = null;
+
+function getAuthToken() {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY) || "";
+  } catch (_err) {
+    return "";
+  }
+}
+
+function setAuthSession(token, username) {
+  try {
+    localStorage.setItem(AUTH_TOKEN_KEY, token || "");
+    if (username) localStorage.setItem(AUTH_USER_KEY, username);
+  } catch (_err) {
+    // ignore storage errors
+  }
+  const logoutBtn = document.getElementById("btn-logout");
+  if (logoutBtn) {
+    logoutBtn.title = username ? `Keluar dari akun (${username})` : "Keluar dari akun";
+  }
+}
+
+function clearAuthSession() {
+  try {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(AUTH_USER_KEY);
+  } catch (_err) {
+    // ignore storage errors
+  }
+}
+
+function showLoginOverlay(errorMsg = "") {
+  const overlay = document.getElementById("auth-login-overlay");
+  const errEl = document.getElementById("auth-login-error");
+  if (errEl) {
+    if (errorMsg) {
+      errEl.textContent = errorMsg;
+      errEl.classList.remove("hidden");
+    } else {
+      errEl.textContent = "";
+      errEl.classList.add("hidden");
+    }
+  }
+  if (overlay) {
+    overlay.classList.remove("hidden");
+    const userInput = document.getElementById("auth-username");
+    if (userInput && !userInput.value) {
+      setTimeout(() => userInput.focus(), 50);
+    }
+  }
+}
+
+function hideLoginOverlay() {
+  const overlay = document.getElementById("auth-login-overlay");
+  const errEl = document.getElementById("auth-login-error");
+  if (overlay) overlay.classList.add("hidden");
+  if (errEl) {
+    errEl.textContent = "";
+    errEl.classList.add("hidden");
+  }
+}
+
 async function apiRequest(endpoint, options = {}) {
   const headers = { ...options.headers };
   if (options.body && !(options.body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
+  }
+  const token = getAuthToken();
+  if (token && !headers.Authorization) {
+    headers.Authorization = `Bearer ${token}`;
   }
 
   const resp = await fetch(`${API_BASE}${endpoint}`, {
@@ -117,6 +186,11 @@ async function apiRequest(endpoint, options = {}) {
 
   if (resp.status === 204) return null;
   const data = await resp.json().catch(() => ({}));
+  if (resp.status === 401 && endpoint !== "/api/auth/login") {
+    clearAuthSession();
+    showLoginOverlay("Sesi login berakhir atau tidak valid. Silakan masuk kembali.");
+    throw new Error(data.detail || "Unauthorized. Silakan login terlebih dahulu.");
+  }
   if (!resp.ok) {
     let errorMsg = `HTTP ${resp.status}`;
     if (typeof data.detail === "string") {
@@ -5462,7 +5536,110 @@ function setBtcMoverCollapsed(collapsed, persist = true) {
   }
 }
 
+function wireAuthUI() {
+  const form = document.getElementById("auth-login-form");
+  const passToggle = document.getElementById("btn-toggle-auth-pass");
+  const passInput = document.getElementById("auth-password");
+  const logoutBtn = document.getElementById("btn-logout");
+
+  if (passToggle && passInput && !passToggle.dataset.wired) {
+    const EYE_OPEN_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
+    const EYE_OFF_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>`;
+    passToggle.dataset.wired = "1";
+    passToggle.addEventListener("click", () => {
+      const isHidden = passInput.type === "password";
+      passInput.type = isHidden ? "text" : "password";
+      passToggle.innerHTML = isHidden ? EYE_OFF_SVG : EYE_OPEN_SVG;
+      const label = isHidden ? "Sembunyikan password" : "Tampilkan password";
+      passToggle.setAttribute("aria-label", label);
+      passToggle.title = label;
+    });
+  }
+
+  if (form && !form.dataset.wired) {
+    form.dataset.wired = "1";
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const userEl = document.getElementById("auth-username");
+      const submitBtn = document.getElementById("btn-auth-submit");
+      const errEl = document.getElementById("auth-login-error");
+      const username = (userEl?.value || "").trim();
+      const password = passInput?.value || "";
+      if (!username || !password) return;
+
+      if (errEl) errEl.classList.add("hidden");
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Memverifikasi...";
+      }
+      try {
+        const res = await apiRequest("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ username, password }),
+        });
+        setAuthSession(res.access_token, res.username);
+        if (passInput) passInput.value = "";
+        hideLoginOverlay();
+        showToast(`Berhasil login sebagai ${res.username}`);
+        if (_authResolveWaiter) {
+          const resolve = _authResolveWaiter;
+          _authResolveWaiter = null;
+          resolve(true);
+        } else {
+          await Promise.all([loadStrategies(), loadHealthAndStatus(), loadAnalytics(), loadSetups(), loadBtcMarketMover()]);
+          restartLiveChartTimer();
+        }
+      } catch (err) {
+        showLoginOverlay(err.message || "Username atau password salah.");
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Masuk";
+        }
+      }
+    });
+  }
+
+  if (logoutBtn && !logoutBtn.dataset.wired) {
+    logoutBtn.dataset.wired = "1";
+    logoutBtn.addEventListener("click", async () => {
+      try {
+        await apiRequest("/api/auth/logout", { method: "POST" });
+      } catch (_err) {
+        // ignore network errors during logout
+      }
+      clearAuthSession();
+      if (state.liveChartTimer) {
+        clearInterval(state.liveChartTimer);
+        state.liveChartTimer = null;
+      }
+      showLoginOverlay("");
+    });
+  }
+}
+
+async function ensureAuthenticated() {
+  const token = getAuthToken();
+  if (token) {
+    try {
+      const me = await apiRequest("/api/auth/me");
+      if (me && me.username) {
+        setAuthSession(token, me.username);
+        hideLoginOverlay();
+        return true;
+      }
+    } catch (_err) {
+      clearAuthSession();
+    }
+  }
+  showLoginOverlay("");
+  return new Promise((resolve) => {
+    _authResolveWaiter = resolve;
+  });
+}
+
 async function bootstrap() {
+  wireAuthUI();
   renderSoundToggleButton();
   document.addEventListener("pointerdown", unlockAudioContext, { once: true, passive: true });
   document.addEventListener("keydown", unlockAudioContext, { once: true, passive: true });
@@ -5486,12 +5663,16 @@ async function bootstrap() {
   const hashView = (window.location.hash || "").replace(/^#/, "");
   const initialView = MAIN_VIEWS.includes(hashView) ? hashView : "scanner";
   switchMainView(initialView, false);
+
+  await ensureAuthenticated();
+
   await Promise.all([loadStrategies(), loadHealthAndStatus(), loadAnalytics(), loadSetups(), loadBtcMarketMover()]);
   updateTopbarOverflow();
   if (initialView === "dashboard" && state.strategyChart) {
     state.strategyChart.resize();
   }
   setInterval(() => {
+    if (!getAuthToken()) return;
     loadHealthAndStatus();
     loadAnalytics();
     loadSetups();

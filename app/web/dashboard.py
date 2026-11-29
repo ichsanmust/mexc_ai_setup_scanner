@@ -25,12 +25,18 @@ from ..config import (
     STRATEGY_MIN_RR,
     settings,
 )
+from ..core.auth import (
+    authenticate_user,
+    create_access_token,
+    get_or_create_jwt_secret,
+    resolve_user_from_bearer,
+)
 from ..core.market_mover import load_latest_btc_market_mover, scan_btc_market_mover
 from ..core.pipeline import scan_pipeline
 from ..core.runtime_settings import parse_selected_pairs, resolve_runtime_settings
 from ..core.tracker import check_open_setups, ensure_created_history
 from ..database import Base, SessionLocal, engine, get_db
-from ..models import AIModel, AppSetting, ScanEvaluation, ScanRun, Strategy, TradeSetup, utcnow
+from ..models import AIModel, AppSetting, ScanEvaluation, ScanRun, Strategy, TradeSetup, User, utcnow
 from ..scanner.features import compute_indicators_df
 from ..scanner.mexc_public import MexcPublicClient
 from ..seed import sync_builtin_prompts
@@ -43,9 +49,12 @@ from ..schemas import (
     AITestRequest,
     AITestResponse,
     AnalyticsSummaryResponse,
+    AuthUserOut,
     CandlePoint,
     ChartDataResponse,
     EMAPoint,
+    LoginRequest,
+    LoginResponse,
     ScanEvaluationOut,
     ScannerSettingsOut,
     ScannerSettingsUpdate,
@@ -386,7 +395,41 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS Middleware (matching simple-cash-flow pattern)
+PUBLIC_API_PATHS = {
+    "/api/health",
+    "/api/auth/login",
+}
+
+
+@app.middleware("http")
+async def require_bearer_auth(request: Request, call_next):
+    """Protect all /api/* routes (except public auth/health endpoints) with Bearer JWT."""
+    path = request.url.path
+    if request.method != "OPTIONS" and path.startswith("/api/") and path not in PUBLIC_API_PATHS:
+        db = SessionLocal()
+        try:
+            user = resolve_user_from_bearer(db, request.headers.get("Authorization"))
+            if not user:
+                return JSONResponse(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    content={"detail": "Unauthorized. Silakan login terlebih dahulu."},
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            request.state.current_user_id = user.id
+            request.state.current_username = user.username
+        finally:
+            db.close()
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+# CORS Middleware (kept open with allow_origin_regex=".*" as requested; outermost so 401/OPTIONS get CORS headers)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -402,17 +445,51 @@ app.add_middleware(
 )
 
 
-@app.middleware("http")
-async def add_security_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers["Referrer-Policy"] = "no-referrer"
-    return response
-
-
 @app.exception_handler(SQLAlchemyError)
 async def sqlalchemy_exception_handler(request: Request, exc: SQLAlchemyError):
     log.exception("Database error occurred: %s", exc)
     return JSONResponse(status_code=500, content={"detail": f"Database error: {exc}"})
+
+
+# --- Authentication Endpoints ---
+
+
+@app.post("/api/auth/login", response_model=LoginResponse)
+def auth_login(payload: LoginRequest, db: Session = Depends(get_db)):
+    """Authenticate database user and issue a signed HS256 Bearer token."""
+    user = authenticate_user(db, payload.username, payload.password)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Username atau password salah.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    secret = get_or_create_jwt_secret(db)
+    token, expires_in = create_access_token(user, secret)
+    user.last_login_at = utcnow()
+    db.commit()
+    return LoginResponse(
+        access_token=token,
+        token_type="bearer",
+        expires_in=expires_in,
+        username=user.username,
+    )
+
+
+@app.get("/api/auth/me", response_model=AuthUserOut)
+def auth_me(request: Request, db: Session = Depends(get_db)):
+    """Return currently authenticated user profile."""
+    uid = getattr(request.state, "current_user_id", None)
+    user = db.get(User, uid) if uid is not None else None
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized.")
+    return user
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    """Stateless Bearer logout acknowledgement (client removes stored token)."""
+    return {"status": "ok"}
 
 
 # --- Health & Scanner Endpoints ---

@@ -89,10 +89,12 @@ class Settings(BaseSettings):
     risk_profile: str = "CONSERVATIVE"
     prescreen_enabled: bool = True
 
-    # Web Server
+    # Web Server & Auth
     app_host: str = "0.0.0.0"
     app_port: int = 8001
     auto_start_scheduler: bool = True
+    auth_secret_key: str = ""
+    auth_token_expire_hours: int = 720  # 30 days default for convenient tablet/desktop login
 
     @property
     def active_strategy_list(self) -> list[str]:

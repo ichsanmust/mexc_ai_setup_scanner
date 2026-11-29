@@ -722,12 +722,20 @@
 
     async function loadLiveContext() {
       try {
+        const token = localStorage.getItem("mexc_auth_token") || "";
+        const headers = token ? { Authorization: `Bearer ${token}` } : {};
         const [setRes, stratRes, statusRes, btcRes] = await Promise.all([
-          fetch("/api/scanner/settings"),
-          fetch("/api/strategies"),
-          fetch("/api/scanner/status"),
-          fetch("/api/market-mover/btc")
+          fetch("/api/scanner/settings", { headers }),
+          fetch("/api/strategies", { headers }),
+          fetch("/api/scanner/status", { headers }),
+          fetch("/api/market-mover/btc", { headers })
         ]);
+
+        if (setRes.status === 401) {
+          document.getElementById("live-mode").textContent = "Silakan login di Dashboard untuk memuat konfigurasi live";
+          document.getElementById("live-strategies").textContent = "Login diperlukan";
+          return;
+        }
 
         if (setRes.ok) {
           const cfg = await setRes.json();

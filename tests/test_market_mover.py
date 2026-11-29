@@ -115,19 +115,8 @@ def test_analyze_btc_market_mover_ranging_suggests_scalp(db_session):
     assert "SCALP" in advisor["suggested_settings"]["recommended_styles"]
 
 
-def test_btc_market_mover_api_scan_and_apply_suggestion(db_session, monkeypatch):
-    _, TestingSessionLocal, _ = db_session
+def test_btc_market_mover_api_scan_and_apply_suggestion(api_client, monkeypatch):
     from app.core import market_mover as mm_mod
-    from app.database import get_db
-
-    def override_get_db():
-        db = TestingSessionLocal()
-        try:
-            yield db
-        finally:
-            db.close()
-
-    app.dependency_overrides[get_db] = override_get_db
 
     async def fake_get_all_tickers(self):
         return {
@@ -146,35 +135,32 @@ def test_btc_market_mover_api_scan_and_apply_suggestion(db_session, monkeypatch)
     monkeypatch.setattr(mm_mod.MexcPublicClient, "get_all_tickers", fake_get_all_tickers)
     monkeypatch.setattr(mm_mod.MexcPublicClient, "get_kline", fake_get_kline)
 
-    try:
-        client = TestClient(app)
+    client = api_client
 
-        # Before any scan
-        r0 = client.get("/api/market-mover/btc")
-        assert r0.status_code == 200
-        assert r0.json()["has_data"] is False
+    # Before any scan
+    r0 = client.get("/api/market-mover/btc")
+    assert r0.status_code == 200
+    assert r0.json()["has_data"] is False
 
-        # Trigger live BTC_USDT scan
-        r1 = client.post("/api/market-mover/btc/scan")
-        assert r1.status_code == 200
-        body1 = r1.json()
-        assert body1["has_data"] is True
-        report = body1["report"]
-        assert report["btc"]["symbol"] == "BTC_USDT"
-        assert report["btc"]["overall_regime"] == "TRENDING_UP"
+    # Trigger live BTC_USDT scan
+    r1 = client.post("/api/market-mover/btc/scan")
+    assert r1.status_code == 200
+    body1 = r1.json()
+    assert body1["has_data"] is True
+    report = body1["report"]
+    assert report["btc"]["symbol"] == "BTC_USDT"
+    assert report["btc"]["overall_regime"] == "TRENDING_UP"
 
-        patch_payload = report["advisor"]["suggested_settings"]["patch_payload"]
-        assert len(report["advisor"]["suggested_settings"]["diffs"]) >= 1
+    patch_payload = report["advisor"]["suggested_settings"]["patch_payload"]
+    assert len(report["advisor"]["suggested_settings"]["diffs"]) >= 1
 
-        # Apply suggested settings via existing settings API
-        r_apply = client.post("/api/scanner/settings", json=patch_payload)
-        assert r_apply.status_code == 200
+    # Apply suggested settings via existing settings API
+    r_apply = client.post("/api/scanner/settings", json=patch_payload)
+    assert r_apply.status_code == 200
 
-        # Re-fetch cached BTC report: advisor should now report SELARAS
-        r2 = client.get("/api/market-mover/btc")
-        assert r2.status_code == 200
-        assert r2.json()["has_data"] is True
-        assert r2.json()["report"]["advisor"]["alignment"] == "SELARAS"
-        assert r2.json()["report"]["advisor"]["suggested_settings"]["diffs"] == []
-    finally:
-        app.dependency_overrides.clear()
+    # Re-fetch cached BTC report: advisor should now report SELARAS
+    r2 = client.get("/api/market-mover/btc")
+    assert r2.status_code == 200
+    assert r2.json()["has_data"] is True
+    assert r2.json()["report"]["advisor"]["alignment"] == "SELARAS"
+    assert r2.json()["report"]["advisor"]["suggested_settings"]["diffs"] == []

@@ -6,9 +6,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.config import settings
+from app.core.auth import hash_password
 from app.database import Base, get_db
+from app.models import User
 from app.seed import seed_all
 from app.web import dashboard
+
+TEST_AUTH_USERNAME = "test_admin"
+TEST_AUTH_PASSWORD = "test-password-123"
 
 
 @pytest.fixture()
@@ -23,6 +28,14 @@ def db_session(tmp_path):
 
     db = TestingSessionLocal()
     seed_all(db)
+    db.add(
+        User(
+            username=TEST_AUTH_USERNAME,
+            password_hash=hash_password(TEST_AUTH_PASSWORD),
+            is_active=True,
+        )
+    )
+    db.commit()
     try:
         yield db, TestingSessionLocal, test_engine
     finally:
@@ -31,7 +44,7 @@ def db_session(tmp_path):
 
 
 @pytest.fixture()
-def api_client(db_session, monkeypatch):
+def unauthenticated_api_client(db_session, monkeypatch):
     _, TestingSessionLocal, test_engine = db_session
 
     monkeypatch.setattr(settings, "auto_start_scheduler", False)
@@ -49,3 +62,15 @@ def api_client(db_session, monkeypatch):
     with TestClient(dashboard.app) as client:
         yield client
     dashboard.app.dependency_overrides.clear()
+
+
+@pytest.fixture()
+def api_client(unauthenticated_api_client):
+    resp = unauthenticated_api_client.post(
+        "/api/auth/login",
+        json={"username": TEST_AUTH_USERNAME, "password": TEST_AUTH_PASSWORD},
+    )
+    assert resp.status_code == 200, resp.text
+    token = resp.json()["access_token"]
+    unauthenticated_api_client.headers["Authorization"] = f"Bearer {token}"
+    return unauthenticated_api_client
