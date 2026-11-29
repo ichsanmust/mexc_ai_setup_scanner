@@ -12,6 +12,8 @@ from ..scanner.mexc_public import MexcPublicClient
 
 log = logging.getLogger(__name__)
 
+PNL_TRACKED_STATUSES = ("ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN")
+
 
 def _to_utc_ts(dt: datetime) -> int:
     """Convert naive (UTC) or aware datetime to integer epoch seconds."""
@@ -23,6 +25,31 @@ def _to_utc_ts(dt: datetime) -> int:
 def _from_utc_ts(ts: int) -> datetime:
     """Convert integer UTC epoch seconds to naive UTC datetime matching DB columns."""
     return datetime.fromtimestamp(int(ts), tz=timezone.utc).replace(tzinfo=None)
+
+
+def compute_pnl_pct(
+    decision: str,
+    entry: float,
+    tp: float,
+    sl: float,
+    price: float | None,
+) -> float | None:
+    """Pnl Persentase: progres harga dari Entry.
+
+    Positif = menuju TP (100 = TP tercapai). Negatif = menuju SL (-100 = SL tercapai).
+    """
+    if price is None or price <= 0 or entry <= 0:
+        return None
+    is_long = decision != "SHORT"
+    if is_long:
+        move = price - entry
+        to_tp, to_sl = tp - entry, entry - sl
+    else:
+        move = entry - price
+        to_tp, to_sl = entry - tp, sl - entry
+    if move >= 0:
+        return round(move / to_tp * 100.0, 4) if to_tp > 0 else None
+    return round(move / to_sl * 100.0, 4) if to_sl > 0 else None
 
 
 def ensure_created_history(setup: TradeSetup) -> list[dict[str, Any]]:
@@ -555,6 +582,19 @@ async def check_open_setups(db: Session, mexc_client: MexcPublicClient) -> dict[
                         note="Setup expired (sempat kena TP tanpa Entry)" if setup.missed_tp_at and not setup.entry_hit_at else "Melewati batas Setup Expiry",
                         at_dt=ev_dt,
                     )
+
+        # Pnl Persentase hanya relevan untuk posisi yang sedang berjalan; direset jika sudah selesai / belum entry.
+        if setup.status in PNL_TRACKED_STATUSES:
+            eff_entry = (
+                float(setup.manual_entry_price) if setup.manual_entry_price is not None else float(setup.entry_price)
+            )
+            pnl = compute_pnl_pct(
+                setup.decision, eff_entry, float(setup.take_profit), float(setup.stop_loss), last_price
+            )
+            if pnl is not None:
+                setup.unrealized_pnl_pct = Decimal(f"{pnl:.4f}")
+        else:
+            setup.unrealized_pnl_pct = None
 
     db.commit()
     return stats

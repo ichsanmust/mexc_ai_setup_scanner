@@ -1611,6 +1611,21 @@ function renderRecentChangesStrip(changes = []) {
 }
 
 async function loadSetups({ silentSound = false } = {}) {
+  const tbody = document.getElementById("setups-tbody");
+  const wrap = tbody.closest(".table-wrap");
+  if (!state.hasLoadedSetupsOnce) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell"><span class="setups-loader"></span> Memuat daftar setup...</td></tr>`;
+  } else if (wrap) {
+    wrap.classList.add("is-fetching");
+  }
+  try {
+    await _loadSetupsInner({ silentSound });
+  } finally {
+    if (wrap) wrap.classList.remove("is-fetching");
+  }
+}
+
+async function _loadSetupsInner({ silentSound = false } = {}) {
   const params = new URLSearchParams();
   if (state.statusFilter !== "ALL") params.set("status", state.statusFilter);
   const stratFilters = Array.isArray(state.setupStrategyFilter) ? state.setupStrategyFilter : [];
@@ -1692,7 +1707,7 @@ async function loadSetups({ silentSound = false } = {}) {
 
   const tbody = document.getElementById("setups-tbody");
   if (!data.items.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">Belum ada setup untuk filter ini.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">Belum ada setup untuk filter ini.</td></tr>`;
     return;
   }
 
@@ -1705,6 +1720,13 @@ async function loadSetups({ silentSound = false } = {}) {
       const meLine = s.manual_entry_price ? `<div class="text-accent">ME: ${fmtPrice(s.manual_entry_price)}</div>` : "";
       const bepLine = s.sl_bep_price ? `<div class="text-bep">SL-BEP: ${fmtPrice(s.sl_bep_price)}</div>` : "";
       const closeLine = s.resolved_price ? `<div>Close: ${fmtPrice(s.resolved_price)}</div>` : "";
+      let pnlHtml = "";
+      if (s.unrealized_pnl_pct !== null && s.unrealized_pnl_pct !== undefined) {
+        const pnl = Number(s.unrealized_pnl_pct);
+        const toTp = pnl >= 0;
+        pnlHtml = `<div class="subtitle-sm" title="Pnl Persentase: progres harga dari Entry. 100% = TP tercapai, 100% ke SL = SL tercapai. Update mengikuti interval Check Outcomes.">Pnl Persentase:</div>
+          <div class="${toTp ? "text-green" : "text-red"}"><b>${Math.abs(pnl).toFixed(2)}%</b> ${toTp ? "to TP" : "to SL"}</div>`;
+      }
       const meta = resolveSetupStrategyMeta(s);
       const holdHtml = meta.holdingPeriod
         ? `<div class="subtitle-sm">Lama: <b>${escapeHtml(meta.holdingPeriod)}</b></div>`
@@ -1780,6 +1802,7 @@ async function loadSetups({ silentSound = false } = {}) {
           <td>
             <strong>${Number(s.risk_reward_ratio).toFixed(2)}x</strong>
             <div class="subtitle-sm">Conf: <b>${s.confidence}%</b></div>
+            ${pnlHtml}
           </td>
           <td>
             ${statusBadge(s)}

@@ -151,6 +151,7 @@ class TradeSetup(Base):
     resolved_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     status_history: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    unrealized_pnl_pct: Mapped[float | None] = mapped_column(Numeric(10, 4), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
     features_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)

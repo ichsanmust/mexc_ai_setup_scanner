@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS `trade_setups` (
   `resolved_price` DECIMAL(20, 8) NULL,
   `resolved_at` DATETIME NULL,
   `status_history` JSON NULL,
+  `unrealized_pnl_pct` DECIMAL(10, 4) NULL,
   `expires_at` DATETIME NOT NULL,
   `features_snapshot` JSON NOT NULL,
   `ai_payload` JSON NOT NULL,

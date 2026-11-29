@@ -29,9 +29,14 @@ Aplikasi lokal berbasis Python untuk memindai peluang trading **Crypto Futures d
 - **Navigasi Halaman Terpisah, Filter Date Range, & Chart TradingView Lightweight Charts (WIB):**
   - Topbar 1 baris konsisten menampilkan info **Provider & Model AI aktif** tepat di sebelah kanan judul, serta auto-overflow **`Menu ▾`** untuk 4 halaman terpisah (**`Scanner`**, **`Dashboard`**, **`Riwayat Scan`**, dan **`Settings & AI`**) plus tautan **`Alur Scan ↗`** (`/flow`).
   - **Daftar Setup Trading** diurutkan default berdasarkan **Perubahan Terbaru (`updated_at`)**, dilengkapi tab **`AKTIF`** (`OPEN + ENTRY_HIT + EXTENDED + MANUAL_TAKEN`) dengan penghitung jumlah per tab, strip **`Perubahan Terbaru`** yang dapat diklik untuk fokus langsung ke setup, serta **Date Range Picker 2 bulan** (default *7 Hari Terakhir*).
+  - **Pnl Persentase** per setup aktif (`ENTRY_HIT`, `EXTENDED`, `MANUAL_TAKEN`) ditampilkan di kolom *R:R, Conf & PnL* sebagai progres harga dari Entry: positif **`% to TP`** (100% = TP tercapai) dan negatif **`% to SL`** (100% = SL tercapai). Nilai dihitung dan disimpan oleh Outcome Tracker (kolom `trade_setups.unrealized_pnl_pct`), sehingga load tabel tidak lagi memanggil MEXC.
+  - Indikator loading: spinner saat pertama kali memuat tabel, dan bar biru tipis + tabel redup saat refresh data.
   - **Dashboard** & **Riwayat Scan** dilengkapi **Date Range Picker 2 bulan** (default *Bulan Ini*) dengan preset cepat (`Bulan Ini`, `Hari Ini`, `7 Hari Terakhir`, `Sebulan Lalu`, `3 Bulan Lalu`, `Semua Waktu`). Win Rate Dashboard hanya menghitung trade yang **Sudah Entry** (termasuk `CLOSED_MANUAL_TP` & `CLOSED_MANUAL_CL`) dan memisahkan `SL No Entry` serta `TP No Entry`.
   - Chart Candlestick + histogram **Volume** + overlay **EMA 21/50/200** + panel **DSS Bressert (`10 9 5 80 20 60`)** tersinkronisasi, **drag bebas** vertikal/horizontal (`Auto Fit` untuk reset), **zona waktu `Asia/Jakarta` (WIB)** di seluruh chart & UI, **badge LONG/SHORT berwarna** pada judul chart, serta **presisi harga otomatis hingga `10` desimal** untuk koin bernilai kecil (`0.00000xxx`).
   - Mendukung 3 mode visualisasi level: **`Mode Biasa`** (garis horizontal penuh), **`Kotak Setup`** (*view-only* kotak posisi Long/Short langsung dari Entry AI/Manual + SL + TP dengan *hover* R:R), dan **`Mode Gambar`** (gambar 1 kotak posisi kustom otomatis mengikuti arah setup, tombol `Dari Setup`, `Terapkan ke Taken`, dan hapus via tombol / `Delete`).
+  - **Notifikasi Suara:** efek suara otomatis saat status setup berubah atau ada setup baru/hasil scan, dengan tombol toggle suara di topbar.
+  - **Kontrol Scan Berjalan:** scan yang sedang berjalan dapat dibatalkan lewat tombol **Stop Scan** (dengan modal konfirmasi).
+  - **Ketahanan MEXC API:** respons rate limit MEXC (kode `510`) ditangani dengan retry otomatis dan pengaturan jeda request (*request pacing*) pada pengambilan kline.
   - Setiap setup menyimpan riwayat awal **`CREATED`** (acuan awal Entry/SL/TP dari sistem AI), estimasi **lama trade**, serta referensi **`Scan Run #...`** (klik nomor Run ID di tabel, riwayat scan, atau detail untuk membuka popup detail & *settings snapshot*).
 
 ---
@@ -148,6 +153,7 @@ Setelah aplikasi berjalan pada port default `8001`:
 ### Cara Kerja Outcome Tracker & Daftar 11 Status Setup
 Background tracker ([app/core/tracker.py](app/core/tracker.py)) berjalan otomatis setiap `tracker_interval_seconds` (default `60` detik, minimum `15` detik; tetap berjalan walau mode Auto Scan diset ke Manual), dan bisa dijalankan kapan saja lewat tombol **Check Outcomes** (`POST /api/tracker/run`).
 
+- **Pnl Persentase (Unrealized):** Setiap siklus tracker juga menghitung progres harga live terhadap Entry (`manual_entry_price` bila ada, jika tidak `entry_price`) untuk setup `ENTRY_HIT`, `EXTENDED`, dan `MANUAL_TAKEN`. Rumus: LONG/SHORT bergerak ke arah TP → `jarak_tempuh / jarak_entry_ke_TP × 100` (positif); bergerak melawan arah → `jarak_tempuh / jarak_entry_ke_SL × 100` (negatif). Nilai disimpan di `trade_setups.unrealized_pnl_pct` dan direset ke `NULL` saat status tidak lagi aktif.
 - **Mekanisme Pengecekan Otomatis:** Tracker mengevaluasi seluruh setup berstatus `OPEN`, `ENTRY_HIT`, `EXTENDED`, dan `MANUAL_TAKEN` menggunakan candle historis adaptif (`Min1` / `Min5` / `Min15`) sejak waktu dibuat (atau sejak waktu `MANUAL_TAKEN`, `EXTENDED`, maupun `RESET_OPEN` untuk setup yang direaktivasi) plus harga ticker live (`lastPrice`):
   - Order `LIMIT` menunggu harga menyentuh `entry_price` (`low <= entry` untuk `LONG`, `high >= entry` untuk `SHORT`) → bila masih berstatus `OPEN` dan belum menyentuh `TP`/`SL`, berubah menjadi `ENTRY_HIT`. Order `MARKET` otomatis dianggap tersentuh sejak awal.
   - Setup berstatus **`EXTENDED`** tetap mempertahankan status `EXTENDED`-nya (tidak ditimpa menjadi `ENTRY_HIT` saat Entry tersentuh — `entry_hit_at` tetap dicatat + badge `ENTRY` tampil, dan tetap dipantau sampai `HIT_TP`, `HIT_SL`, atau melewati `expires_at` baru).
@@ -314,6 +320,16 @@ TRUNCATE TABLE scan_evaluations;
 TRUNCATE TABLE trade_setups;
 TRUNCATE TABLE scan_runs;
 SET FOREIGN_KEY_CHECKS = 1;
+```
+
+---
+
+### Catatan Migrasi Kolom (Pnl Persentase)
+
+Untuk database yang sudah ada sebelum fitur ini, tambahkan kolom berikut sekali saja (database baru sudah otomatis memilikinya dari `init_database.sql`):
+
+```sql
+ALTER TABLE trade_setups ADD COLUMN unrealized_pnl_pct DECIMAL(10, 4) NULL;
 ```
 
 ---

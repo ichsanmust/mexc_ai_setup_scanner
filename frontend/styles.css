@@ -866,7 +866,33 @@ textarea:focus {
 .change-arrow { color: var(--muted); font-weight: 700; }
 .change-time { color: var(--muted); font-size: 11px; }
 
-.table-wrap { overflow-x: auto; max-height: 440px; }
+.table-wrap { overflow-x: auto; max-height: 440px; position: relative; }
+.table-wrap.is-fetching .setups-table { opacity: 0.55; transition: opacity 0.15s ease; }
+.table-wrap.is-fetching::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent, #2563eb), transparent);
+  background-size: 200% 100%;
+  animation: setups-bar 1s linear infinite;
+  pointer-events: none;
+}
+.setups-loader {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  border: 2px solid var(--muted);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: setups-spin 0.7s linear infinite;
+}
+@keyframes setups-spin { to { transform: rotate(360deg); } }
+@keyframes setups-bar { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .modal-table-wrap { max-height: 360px; overflow-y: auto; }
 
 .setups-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }

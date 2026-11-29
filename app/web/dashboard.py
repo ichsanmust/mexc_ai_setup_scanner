@@ -177,6 +177,9 @@ def _setup_to_out(
         "trade_style": strat_row.trade_style if strat_row else None,
     }
 
+    # Pnl Persentase dihitung & disimpan oleh tracker (positif = menuju TP, negatif = menuju SL)
+    unrealized_pnl_pct = float(row.unrealized_pnl_pct) if row.unrealized_pnl_pct is not None else None
+
     return SetupOut(
         id=row.id,
         scan_run_id=row.scan_run_id,
@@ -212,6 +215,7 @@ def _setup_to_out(
         created_at=row.created_at,
         updated_at=row.updated_at,
         live_price=live_price,
+        unrealized_pnl_pct=unrealized_pnl_pct,
         holding_period=holding_period,
         strategy_profile=strategy_profile,
         scan_run_started_at=scan_run.started_at if scan_run is not None else None,
@@ -997,19 +1001,8 @@ async def list_setups(
         .all()
     )
 
-    ticker_map: dict[str, float] = {}
-    if include_live_price and rows:
-        try:
-            async with MexcPublicClient() as mexc:
-                tickers = await mexc.get_all_tickers()
-                for sym, t in tickers.items():
-                    if t.get("lastPrice"):
-                        ticker_map[sym] = float(t["lastPrice"])
-        except Exception as exc:
-            log.warning("Could not attach live prices: %s", exc)
-
     strat_map = _build_strategy_map(db)
-    items = [_setup_to_out(r, live_price=ticker_map.get(r.symbol), strategy_map=strat_map) for r in rows]
+    items = [_setup_to_out(r, strategy_map=strat_map) for r in rows]
     return SetupListResponse(
         items=items,
         total=total,

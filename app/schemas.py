@@ -105,6 +105,7 @@ class SetupOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     live_price: Optional[float] = None
+    unrealized_pnl_pct: Optional[float] = None
     holding_period: Optional[str] = None
     strategy_profile: Optional[dict[str, Any]] = None
     scan_run_started_at: Optional[datetime] = None
