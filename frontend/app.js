@@ -699,6 +699,14 @@ function buildScanSettingsHtml(cfg, fallbackStrategy) {
         <span class="eval-setting-value">${value}</span>
         ${sub ? `<span class="eval-setting-sub">${sub}</span>` : ""}
       </div>`;
+  // Volume 24h mengikuti mode pemilihan pair: TOP_N memakai Min/Max, AUTO memakai liquidity floor,
+  // CUSTOM melewati filter volume (pair dipilih manual).
+  const fmtUsd = (v) => `$${Number(v || 0).toLocaleString("en-US")}`;
+  const volumeItem = pairMode === "AUTO"
+    ? item("Volume 24h", `<b>Min ${fmtUsd(cfg.auto_pair_min_volume ?? 2000000)}</b>`, "Likuiditas minimum (mode Auto Opportunity, tanpa batas atas)")
+    : pairMode === "CUSTOM"
+      ? item("Volume 24h", "<b>Dilewati</b>", "Mode Pilih Pair Manual tidak memakai filter volume")
+      : item("Volume 24h", `<b>${fmtUsd(cfg.min_24h_quote_volume)}</b> – <b>${maxVolStr}</b>`, "Min – Max (mode Top N by Volume)");
   return `
     <div class="eval-settings-box">
       <button type="button" class="eval-settings-toggle" data-eval-settings-toggle aria-expanded="false">
@@ -716,7 +724,7 @@ function buildScanSettingsHtml(cfg, fallbackStrategy) {
           ${item("Tracker", `<b>${cfg.tracker_interval_seconds ?? "-"}s</b>`)}
           ${item("Strategi Aktif", `<code>${escapeHtml(stratLabel)}</code>`)}
           ${item("Profil Risiko", `<b>${escapeHtml(cfg.risk_profile || "CONSERVATIVE")}</b>`)}
-          ${item("Volume 24h", `<b>$${Number(cfg.min_24h_quote_volume || 0).toLocaleString("en-US")}</b> – <b>${maxVolStr}</b>`)}
+          ${volumeItem}
           ${item("ATR Range", `<b>${cfg.min_atr_pct ?? "-"}% – ${cfg.max_atr_pct ?? "-"}%</b>`)}
           ${item("Min Confidence", `<b>${cfg.min_confidence ?? "-"}%</b>`)}
           ${item("MEXC Base URL", `<code>${escapeHtml(cfg.mexc_base_url || "-")}</code>`)}
