@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>Alur Scan &amp; Audit Data — MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261130b" />
   <style>
     .flow-container {
       max-width: 1320px;
@@ -209,6 +209,54 @@
       gap: 6px;
       align-items: center;
     }
+    .live-subrow .code-pill {
+      white-space: normal;
+      word-break: break-word;
+      line-height: 1.4;
+      border-radius: 10px;
+    }
+    .flow-table-wrap {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      max-width: 100%;
+    }
+    @media (max-width: 1024px) {
+      .flow-container {
+        margin: 16px auto 40px;
+        padding: 0 16px;
+        gap: 14px;
+      }
+      .topbar .brand {
+        white-space: normal;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+      .topbar .brand .subtitle {
+        display: none;
+      }
+    }
+    @media (max-width: 720px) {
+      .flow-container {
+        margin: 12px auto 32px;
+        padding: 0 12px;
+        gap: 12px;
+      }
+      .flow-container > .card {
+        padding: 14px !important;
+      }
+      .detail-card {
+        padding: 12px;
+      }
+      .json-pre {
+        max-height: 400px;
+        font-size: 11px;
+        padding: 11px;
+      }
+      .data-table {
+        min-width: 540px;
+        font-size: 12.5px;
+      }
+    }
   </style>
 </head>
 <body>
@@ -300,6 +348,7 @@
         <h3 style="margin: 0 0 6px;">Apa Saja yang Diambil dari MEXC?</h3>
         <p class="subtitle-sm" style="margin: 0 0 12px;">Diimplementasikan di <code>app/scanner/mexc_public.py</code> (dengan rate-limit pacing 80ms &amp; retry code <code>510</code>) dan diolah di <code>app/scanner/features.py</code>.</p>
 
+        <div class="flow-table-wrap">
         <table class="data-table">
           <thead>
             <tr>
@@ -338,6 +387,7 @@
             </tr>
           </tbody>
         </table>
+        </div>
       </div>
 
       <div class="card" style="padding: 18px;">

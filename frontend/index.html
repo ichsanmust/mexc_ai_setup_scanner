@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261129a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261130e" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -316,7 +316,15 @@
         </div>
 
         <div id="recent-changes-strip" class="recent-changes-bar hidden">
-          <span class="recent-changes-title">Perubahan Terbaru</span>
+          <button type="button" id="btn-toggle-recent-changes" class="recent-changes-toggle" aria-expanded="true" title="Sembunyikan / tampilkan Perubahan Terbaru">
+            <svg class="recent-changes-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+            <span class="recent-changes-title">Perubahan Terbaru</span>
+            <span id="recent-changes-count" class="recent-changes-badge hidden">0</span>
+            <span class="recent-changes-chevron" aria-hidden="true">&#9662;</span>
+          </button>
           <div id="recent-changes-chips" class="recent-changes-chips"></div>
         </div>
 
@@ -1340,6 +1348,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261129a"></script>
+  <script src="/static/app.js?v=20261130e"></script>
 </body>
 </html>

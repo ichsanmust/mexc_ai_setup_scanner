@@ -1627,23 +1627,62 @@ async function focusSetupFromTransition(changeItem) {
   }
 }
 
+const RECENT_CHANGES_COLLAPSED_KEY = "mexc_recent_changes_collapsed";
+
+function isRecentChangesCollapsed() {
+  try {
+    return localStorage.getItem(RECENT_CHANGES_COLLAPSED_KEY) === "1";
+  } catch (_err) {
+    return false;
+  }
+}
+
+function setRecentChangesCollapsed(collapsed) {
+  try {
+    localStorage.setItem(RECENT_CHANGES_COLLAPSED_KEY, collapsed ? "1" : "0");
+  } catch (_err) {
+    // ignore storage errors
+  }
+  const bar = document.getElementById("recent-changes-strip");
+  const btn = document.getElementById("btn-toggle-recent-changes");
+  if (bar) bar.classList.toggle("is-collapsed", collapsed);
+  if (btn) btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+}
+
+function wireRecentChangesToggle() {
+  const btn = document.getElementById("btn-toggle-recent-changes");
+  if (!btn || btn.dataset.wired) return;
+  btn.dataset.wired = "1";
+  btn.addEventListener("click", () => {
+    setRecentChangesCollapsed(!isRecentChangesCollapsed());
+  });
+}
+
 function renderRecentChangesStrip(changes = []) {
   const bar = document.getElementById("recent-changes-strip");
   const wrap = document.getElementById("recent-changes-chips");
+  const countBadge = document.getElementById("recent-changes-count");
+  const toggleBtn = document.getElementById("btn-toggle-recent-changes");
   if (!bar || !wrap) return;
+  wireRecentChangesToggle();
+
   if (!changes.length) {
     bar.classList.add("hidden");
     wrap.innerHTML = "";
+    if (countBadge) countBadge.classList.add("hidden");
     return;
   }
 
   const nowMs = Date.now();
-  wrap.innerHTML = changes
-    .slice(0, 6)
+  const visible = changes.slice(0, 6);
+  let freshCount = 0;
+
+  wrap.innerHTML = visible
     .map((c, idx) => {
       const evDt = parseBackendUtcDate(c.at);
       const isLive = Boolean(state.justChangedSetups[c.setup_id] && nowMs - state.justChangedSetups[c.setup_id].atMs < 180000);
       const isVeryRecent = isLive || (evDt ? nowMs - evDt.getTime() < 300000 : false);
+      if (isVeryRecent) freshCount += 1;
       const fromTxt = c.from_status && c.from_status !== c.to_status ? `${escapeHtml(c.from_status)} ` : "";
       const arrowTxt = fromTxt ? `<span class="change-arrow">&rarr;</span> ` : "";
       const toLabel = c.event === "TP_BEFORE_ENTRY" && c.to_status === "OPEN" ? "TP NO ENTRY" : c.to_status;
@@ -1658,6 +1697,21 @@ function renderRecentChangesStrip(changes = []) {
     })
     .join("");
 
+  if (countBadge) {
+    if (freshCount > 0) {
+      countBadge.textContent = String(freshCount);
+      countBadge.classList.remove("hidden");
+    } else {
+      countBadge.classList.add("hidden");
+    }
+  }
+  if (toggleBtn) {
+    toggleBtn.title = freshCount > 0
+      ? `Perubahan Terbaru (${freshCount} baru) — klik untuk show/hide`
+      : `Perubahan Terbaru (${visible.length} info) — klik untuk show/hide`;
+  }
+
+  setRecentChangesCollapsed(isRecentChangesCollapsed());
   bar.classList.remove("hidden");
   wrap.querySelectorAll("button[data-change-idx]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1865,7 +1919,12 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
             ${statusBadge(s)}
             ${transitionHtml}
           </td>
-          <td><button type="button" class="btn btn-secondary btn-sm" data-edit-setup="${s.id}">Edit</button></td>
+          <td>
+            <div class="setup-row-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-edit-setup="${s.id}">Edit</button>
+              <button type="button" class="btn btn-primary btn-sm" data-view-chart="${s.id}" title="Pilih setup ini dan langsung scroll ke chart">View Chart</button>
+            </div>
+          </td>
         </tr>`;
     })
     .join("");
@@ -1886,6 +1945,24 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
       if (found) {
         selectSetup(found);
         openEditStatusModal(found);
+      }
+    });
+  });
+
+  tbody.querySelectorAll("button[data-view-chart]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const id = Number(btn.dataset.viewChart);
+      const found = state.setups.find((x) => x.id === id);
+      if (found) {
+        selectSetup(found);
+        const detailEl = document.querySelector("#view-scanner .detail-panel");
+        if (detailEl) {
+          const topbar = document.querySelector(".topbar");
+          const offset = (topbar ? topbar.getBoundingClientRect().height : 0) + 12;
+          const targetY = detailEl.getBoundingClientRect().top + window.scrollY - offset;
+          window.scrollTo({ top: Math.max(0, targetY), behavior: "smooth" });
+        }
       }
     });
   });
@@ -5060,6 +5137,12 @@ function updateTopbarOverflow() {
   moreBtn.classList.remove("has-active");
   moreBtn.innerHTML = "Menu &#9662;";
   moreBtn.title = "Menu lainnya";
+
+  // On tablet/compact widths (<= 1024px), the topbar intentionally uses a 2-row layout
+  // with all 4 main nav tabs visible on their own bar, so skip collapsing into the dropdown.
+  if (window.innerWidth <= 1024) {
+    return;
+  }
 
   const isOverflowing = () =>
     topbar.scrollWidth > topbar.clientWidth + 2 ||
