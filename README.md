@@ -346,19 +346,6 @@ SET FOREIGN_KEY_CHECKS = 1;
 
 ---
 
-### Catatan Migrasi Kolom & Tabel Baru
-
-Saat server dijalankan, `Base.metadata.create_all()` dan `_ensure_schema_columns()` otomatis membuat tabel `users` serta menambahkan kolom baru yang belum ada (database baru juga sudah memilikinya di `init_database.sql`). Jika ingin menjalankan migrasi kolom secara manual di MySQL lama:
-
-```sql
-ALTER TABLE trade_setups ADD COLUMN unrealized_pnl_pct DECIMAL(10, 4) NULL;
-ALTER TABLE trade_setups ADD COLUMN tp50_hit_at DATETIME NULL;
-ALTER TABLE trade_setups ADD COLUMN tp50_hit_price DECIMAL(20, 8) NULL;
-ALTER TABLE trade_setups ADD COLUMN tp50_hit_pct INT NULL;
-```
-
----
-
 ## 8. Menjalankan Pengujian
 
 ```bash
