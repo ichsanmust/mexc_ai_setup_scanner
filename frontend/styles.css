@@ -2925,21 +2925,51 @@ code {
     width: min(360px, calc(100vw - 24px));
   }
 
-  /* Filter bars */
+  /* Filter bars (symmetric 2-column grid on vertical tablet) */
   .filters-row {
-    gap: 6px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+    align-items: stretch;
   }
   .filters-row > input,
   .filters-row > select,
   .filters-row > .dash-range-wrap,
-  .filters-row > .multi-select {
-    flex: 1 1 140px;
+  .filters-row > .multi-select,
+  .filters-row > .btn {
+    width: 100%;
     min-width: 0;
   }
   .filters-row .dash-range-trigger.compact,
-  .filters-row .multi-select-trigger {
+  .filters-row .multi-select-trigger,
+  .filters-row > input,
+  .filters-row > select {
     width: 100%;
     max-width: none;
+    height: 36px;
+  }
+  .filters-row .dash-range-trigger.compact {
+    min-height: 36px;
+    height: auto;
+    padding: 6px 10px;
+    justify-content: center;
+  }
+  .filters-row .dash-range-trigger.compact .dash-range-main {
+    width: 100%;
+    font-size: 12px;
+    gap: 6px;
+    min-width: 0;
+  }
+  .filters-row .dash-range-trigger.compact .dash-range-main strong {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .filters-row .dash-range-trigger.compact .dash-range-caret {
+    margin-left: auto;
+    flex-shrink: 0;
   }
   .multi-select-menu {
     left: 0;
@@ -2947,8 +2977,7 @@ code {
     min-width: min(260px, calc(100vw - 24px));
   }
   #filter-run-id {
-    width: auto !important;
-    flex: 1 1 140px;
+    width: 100% !important;
   }
 
   /* Charts & Setup Detail */
@@ -3080,6 +3109,7 @@ code {
 
 /* Narrow Phone Fallback */
 @media (max-width: 480px) {
+  .filters-row,
   .field-grid-2,
   .field-grid-3,
   .strategy-mini-grid {
