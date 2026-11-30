@@ -325,18 +325,101 @@ function unlockAudioContext() {
   }
 }
 
+const THEME_STORAGE_KEY = "mexc_theme";
+
+function getActiveTheme() {
+  const attr = document.documentElement.getAttribute("data-theme");
+  if (attr === "dark" || attr === "light") return attr;
+  const saved = localStorage.getItem(THEME_STORAGE_KEY);
+  return saved === "dark" ? "dark" : "light";
+}
+
+function isDarkTheme() {
+  return getActiveTheme() === "dark";
+}
+
+function getChartThemePalette() {
+  if (isDarkTheme()) {
+    return {
+      bg: "#131720",
+      text: "#98a4b8",
+      legendText: "#e6ebf2",
+      grid: "#1f2533",
+      border: "#2b3344",
+      chartJsGrid: "rgba(148, 163, 184, 0.14)",
+    };
+  }
+  return {
+    bg: "#ffffff",
+    text: "#65676b",
+    legendText: "#050505",
+    grid: "#f0f2f5",
+    border: "#dadde1",
+    chartJsGrid: "#e4e6eb",
+  };
+}
+
+function applyChartTheme() {
+  const palette = getChartThemePalette();
+  const lwOpts = {
+    layout: { background: { color: palette.bg }, textColor: palette.text },
+    grid: { vertLines: { color: palette.grid }, horzLines: { color: palette.grid } },
+    timeScale: { borderColor: palette.border },
+    rightPriceScale: { borderColor: palette.border },
+  };
+  if (state.chart) state.chart.applyOptions(lwOpts);
+  if (state.dssChart) state.dssChart.applyOptions(lwOpts);
+  if (state.strategyChart) {
+    const opts = state.strategyChart.options;
+    if (opts?.plugins?.legend?.labels) opts.plugins.legend.labels.color = palette.legendText;
+    if (opts?.scales?.x) {
+      opts.scales.x.ticks.color = palette.text;
+      opts.scales.x.grid.color = palette.chartJsGrid;
+    }
+    if (opts?.scales?.y) {
+      opts.scales.y.ticks.color = palette.text;
+      opts.scales.y.grid.color = palette.chartJsGrid;
+    }
+    state.strategyChart.update("none");
+  }
+}
+
+function renderThemeToggleButton() {
+  const btn = document.getElementById("btn-toggle-theme");
+  if (!btn) return;
+  const dark = isDarkTheme();
+  btn.setAttribute("aria-pressed", String(dark));
+  btn.title = dark ? "Ganti ke mode terang" : "Ganti ke mode gelap";
+  btn.setAttribute("aria-label", dark ? "Ganti ke mode terang" : "Ganti ke mode gelap");
+  btn.innerHTML = dark
+    ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>'
+    : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
+}
+
+function setTheme(theme) {
+  const next = theme === "dark" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", next);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, next);
+  } catch (_) {}
+  renderThemeToggleButton();
+  applyChartTheme();
+}
+
 function renderSoundToggleButton() {
   const btn = document.getElementById("btn-toggle-sound");
   if (!btn) return;
   const enabled = isSoundEnabled();
   btn.classList.toggle("is-muted", !enabled);
   btn.setAttribute("aria-pressed", String(enabled));
+  btn.setAttribute("aria-checked", String(enabled));
   btn.title = enabled
     ? "Suara notifikasi perubahan status: AKTIF (klik untuk mute)"
     : "Suara notifikasi perubahan status: MATI (klik untuk aktifkan)";
-  btn.innerHTML = enabled
-    ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>'
-    : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>';
+  const iconSvg = enabled
+    ? '<svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>'
+    : '<svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>';
+  btn.innerHTML = `${iconSvg}<span class="topbar-menu-item-label">Suara Notifikasi</span><span class="topbar-menu-pill ${enabled ? "is-on" : "is-off"}">${enabled ? "ON" : "MUTE"}</span>`;
 }
 
 function playNotificationSound(kind = "status") {
@@ -506,10 +589,16 @@ async function loadHealthAndStatus() {
   renderScanRuns(scannerStatus);
 
   const trackerBtn = document.getElementById("btn-run-tracker");
+  const trackerLabelEl = document.getElementById("tracker-btn-label");
   const trackerSec = scannerStatus.tracker_interval_seconds || 60;
-  trackerBtnLabel = `Check Outcomes (Auto: ${trackerSec}s)`;
-  if (!trackerRunInFlight) trackerBtn.textContent = trackerBtnLabel;
-  trackerBtn.title = `Tracker berjalan otomatis setiap ${trackerSec} detik untuk mengecek TP/SL/Expired setup OPEN. Klik untuk cek sekarang.`;
+  trackerBtnLabel = `Check Outcomes (${trackerSec}s)`;
+  if (!trackerRunInFlight) {
+    if (trackerLabelEl) trackerLabelEl.textContent = trackerBtnLabel;
+    else if (trackerBtn) trackerBtn.textContent = trackerBtnLabel;
+  }
+  if (trackerBtn) {
+    trackerBtn.title = `Tracker berjalan otomatis setiap ${trackerSec} detik untuk mengecek TP/SL/Expired setup OPEN. Klik untuk cek sekarang.`;
+  }
 
   badge.className = "badge";
   if (scannerStatus.is_running) {
@@ -1576,6 +1665,7 @@ function renderAnalytics(data, { redrawChart = true } = {}) {
   }
 
   if (redrawChart) {
+    const palette = getChartThemePalette();
     const ctx = document.getElementById("strategyChart").getContext("2d");
     if (state.strategyChart) state.strategyChart.destroy();
     state.strategyChart = new Chart(ctx, {
@@ -1594,10 +1684,10 @@ function renderAnalytics(data, { redrawChart = true } = {}) {
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        plugins: { legend: { labels: { color: "#050505", boxWidth: 12 } } },
+        plugins: { legend: { labels: { color: palette.legendText, boxWidth: 12 } } },
         scales: {
-          x: { ticks: { color: "#65676b" }, grid: { color: "#e4e6eb" } },
-          y: { beginAtZero: true, ticks: { color: "#65676b", precision: 0 }, grid: { color: "#e4e6eb" } },
+          x: { ticks: { color: palette.text }, grid: { color: palette.chartJsGrid } },
+          y: { beginAtZero: true, ticks: { color: palette.text, precision: 0 }, grid: { color: palette.chartJsGrid } },
         },
       },
     });
@@ -2125,13 +2215,14 @@ function updateDssLegend(mainVal, sigVal) {
 
 function initChartIfNeeded() {
   if (state.chart) return;
+  const palette = getChartThemePalette();
   const container = document.getElementById("candlestick-chart");
   const initialWidth = container.clientWidth || 800;
   state.chart = LightweightCharts.createChart(container, {
     width: initialWidth,
     height: container.clientHeight || 460,
-    layout: { background: { color: "#ffffff" }, textColor: "#65676b" },
-    grid: { vertLines: { color: "#f0f2f5" }, horzLines: { color: "#f0f2f5" } },
+    layout: { background: { color: palette.bg }, textColor: palette.text },
+    grid: { vertLines: { color: palette.grid }, horzLines: { color: palette.grid } },
     crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
     handleScroll: {
       mouseWheel: true,
@@ -2150,11 +2241,11 @@ function initChartIfNeeded() {
     timeScale: {
       timeVisible: true,
       secondsVisible: false,
-      borderColor: "#dadde1",
+      borderColor: palette.border,
       rightOffset: 10,
       tickMarkFormatter: formatChartJakartaTickMark,
     },
-    rightPriceScale: { borderColor: "#dadde1", minimumWidth: 96, autoScale: true },
+    rightPriceScale: { borderColor: palette.border, minimumWidth: 96, autoScale: true },
   });
   state.candleSeries = state.chart.addCandlestickSeries({
     upColor: "#16a34a",
@@ -2184,8 +2275,8 @@ function initChartIfNeeded() {
   state.dssChart = LightweightCharts.createChart(dssContainer, {
     width: dssContainer.clientWidth || initialWidth,
     height: dssContainer.clientHeight || 170,
-    layout: { background: { color: "#ffffff" }, textColor: "#65676b" },
-    grid: { vertLines: { color: "#f0f2f5" }, horzLines: { color: "#f0f2f5" } },
+    layout: { background: { color: palette.bg }, textColor: palette.text },
+    grid: { vertLines: { color: palette.grid }, horzLines: { color: palette.grid } },
     crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
     handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
     handleScale: { axisPressedMouseMove: { time: true, price: false }, mouseWheel: true, pinch: true },
@@ -2194,11 +2285,11 @@ function initChartIfNeeded() {
     timeScale: {
       timeVisible: true,
       secondsVisible: false,
-      borderColor: "#dadde1",
+      borderColor: palette.border,
       rightOffset: 10,
       tickMarkFormatter: formatChartJakartaTickMark,
     },
-    rightPriceScale: { borderColor: "#dadde1", autoScale: true, minimumWidth: 96 },
+    rightPriceScale: { borderColor: palette.border, autoScale: true, minimumWidth: 96 },
   });
   state.dssSeries = state.dssChart.addLineSeries({
     color: "#1877f2",
@@ -5275,10 +5366,12 @@ function wireEvents() {
     if (trackerRunInFlight) return;
     trackerRunInFlight = true;
     const trackerBtnEl = document.getElementById("btn-run-tracker");
+    const trackerLabelEl = document.getElementById("tracker-btn-label");
     trackerBtnEl.disabled = true;
     trackerBtnEl.setAttribute("aria-busy", "true");
     trackerBtnEl.classList.add("is-loading");
-    trackerBtnEl.textContent = "Checking...";
+    if (trackerLabelEl) trackerLabelEl.textContent = "Checking...";
+    else trackerBtnEl.textContent = "Checking...";
     try {
       const res = await apiRequest("/api/tracker/run", { method: "POST" });
       hideErrorBanner();
@@ -5294,7 +5387,8 @@ function wireEvents() {
       trackerBtnEl.disabled = false;
       trackerBtnEl.removeAttribute("aria-busy");
       trackerBtnEl.classList.remove("is-loading");
-      trackerBtnEl.textContent = trackerBtnLabel;
+      if (trackerLabelEl) trackerLabelEl.textContent = trackerBtnLabel;
+      else trackerBtnEl.textContent = trackerBtnLabel;
     }
   });
 
@@ -5410,7 +5504,7 @@ function updateTopbarOverflow() {
   menu.classList.add("hidden");
   moreBtn.setAttribute("aria-expanded", "false");
   moreBtn.classList.remove("has-active");
-  moreBtn.innerHTML = "Menu &#9662;";
+  moreBtn.innerHTML = "Lainnya &#9662;";
   moreBtn.title = "Menu lainnya";
 
   // On tablet/compact widths (<= 1024px), the topbar intentionally uses a 2-row layout
@@ -5445,23 +5539,64 @@ function updateTopbarOverflow() {
     : "Menu lainnya";
 }
 
+function closeTopbarMenuDropdown() {
+  const panel = document.getElementById("topbar-menu-panel");
+  const trigger = document.getElementById("btn-topbar-menu");
+  if (panel) panel.classList.add("hidden");
+  if (trigger) trigger.setAttribute("aria-expanded", "false");
+}
+
 function wireTopbarDropdown() {
   const dropdown = document.getElementById("nav-overflow-dropdown");
   const menu = document.getElementById("nav-overflow-menu");
   const moreBtn = document.getElementById("btn-nav-more");
-  if (!dropdown || !menu || !moreBtn) return;
+  const mainDropdown = document.getElementById("topbar-menu-dropdown");
+  const mainPanel = document.getElementById("topbar-menu-panel");
+  const mainBtn = document.getElementById("btn-topbar-menu");
+  const themeBtn = document.getElementById("btn-toggle-theme");
 
-  moreBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const willOpen = menu.classList.contains("hidden");
-    menu.classList.toggle("hidden", !willOpen);
-    moreBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
-  });
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      setTheme(isDarkTheme() ? "light" : "dark");
+    });
+  }
+
+  if (dropdown && menu && moreBtn) {
+    moreBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeTopbarMenuDropdown();
+      const willOpen = menu.classList.contains("hidden");
+      menu.classList.toggle("hidden", !willOpen);
+      moreBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+    });
+  }
+
+  if (mainDropdown && mainPanel && mainBtn) {
+    mainBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (menu) menu.classList.add("hidden");
+      if (moreBtn) moreBtn.setAttribute("aria-expanded", "false");
+      const willOpen = mainPanel.classList.contains("hidden");
+      mainPanel.classList.toggle("hidden", !willOpen);
+      mainBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+    });
+  }
 
   document.addEventListener("click", (e) => {
-    if (!dropdown.contains(e.target)) {
+    if (dropdown && menu && moreBtn && !dropdown.contains(e.target)) {
       menu.classList.add("hidden");
       moreBtn.setAttribute("aria-expanded", "false");
+    }
+    if (mainDropdown && !mainDropdown.contains(e.target)) {
+      closeTopbarMenuDropdown();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (menu) menu.classList.add("hidden");
+      if (moreBtn) moreBtn.setAttribute("aria-expanded", "false");
+      closeTopbarMenuDropdown();
     }
   });
 
@@ -5485,11 +5620,20 @@ function switchMainView(viewName, updateHash = true) {
     btn.setAttribute("aria-selected", isAct ? "true" : "false");
   });
 
-  // Close overflow dropdown menu after selecting a tab
+  // Highlight Menu trigger when a view inside the Menu dropdown (e.g. Settings & AI) is active
+  const mainBtn = document.getElementById("btn-topbar-menu");
+  const mainPanel = document.getElementById("topbar-menu-panel");
+  if (mainBtn && mainPanel) {
+    const hasActiveInside = Boolean(mainPanel.querySelector("button[data-view-tab].active"));
+    mainBtn.classList.toggle("has-active", hasActiveInside);
+  }
+
+  // Close dropdown menus after selecting a tab
   const menu = document.getElementById("nav-overflow-menu");
   const moreBtn = document.getElementById("btn-nav-more");
   if (menu) menu.classList.add("hidden");
   if (moreBtn) moreBtn.setAttribute("aria-expanded", "false");
+  closeTopbarMenuDropdown();
   updateTopbarOverflow();
 
   if (updateHash && window.history && typeof window.history.replaceState === "function") {
@@ -5852,6 +5996,7 @@ async function ensureAuthenticated() {
 
 async function bootstrap() {
   wireAuthUI();
+  renderThemeToggleButton();
   renderSoundToggleButton();
   document.addEventListener("pointerdown", unlockAudioContext, { once: true, passive: true });
   document.addEventListener("keydown", unlockAudioContext, { once: true, passive: true });
