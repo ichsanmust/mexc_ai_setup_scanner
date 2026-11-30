@@ -1345,7 +1345,7 @@ const dashRangePicker = createDateRangePicker({
 });
 
 const setupsRangePicker = createDateRangePicker({
-  defaultPreset: "last_7d",
+  defaultPreset: "today",
   wrapId: "setups-range-wrap",
   triggerId: "btn-setups-range",
   popoverId: "setups-range-popover",
@@ -5870,7 +5870,7 @@ async function bootstrap() {
   setupsRangePicker.wire();
   runsRangePicker.wire();
   dashRangePicker.applyPreset("this_month", false);
-  setupsRangePicker.applyPreset("last_7d", false);
+  setupsRangePicker.applyPreset("today", false);
   runsRangePicker.applyPreset("this_month", false);
   const hashView = (window.location.hash || "").replace(/^#/, "");
   const initialView = MAIN_VIEWS.includes(hashView) ? hashView : "scanner";
