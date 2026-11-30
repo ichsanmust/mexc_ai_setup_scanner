@@ -1118,6 +1118,7 @@ def _apply_created_date_filter(
 async def list_setups(
     status_filter: Optional[str] = Query(default=None, alias="status"),
     strategy: Optional[str] = Query(default=None),
+    scan_run_ids: Optional[str] = Query(default=None),
     decision: Optional[str] = Query(default=None),
     symbol: Optional[str] = Query(default=None),
     date_filter: Optional[str] = Query(default=None, alias="date"),
@@ -1138,6 +1139,16 @@ async def list_setups(
             base_query = base_query.filter(TradeSetup.strategy_used == strat_parts[0])
         elif strat_parts:
             base_query = base_query.filter(TradeSetup.strategy_used.in_(strat_parts))
+    if scan_run_ids and scan_run_ids.strip():
+        run_id_parts = [
+            int(p.strip().lstrip("#"))
+            for p in scan_run_ids.split(",")
+            if p.strip().lstrip("#").isdigit()
+        ]
+        if len(run_id_parts) == 1:
+            base_query = base_query.filter(TradeSetup.scan_run_id == run_id_parts[0])
+        elif run_id_parts:
+            base_query = base_query.filter(TradeSetup.scan_run_id.in_(run_id_parts))
     if decision and decision != "ALL":
         base_query = base_query.filter(TradeSetup.decision == decision)
     if symbol:

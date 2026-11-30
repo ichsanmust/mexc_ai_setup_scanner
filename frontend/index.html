@@ -378,6 +378,26 @@
               <option value="confidence">Urut: Confidence Tertinggi</option>
             </select>
             <input id="filter-symbol" type="text" placeholder="Cari pair (BTC_USDT)..." />
+            <div class="multi-select" id="filter-run-wrap">
+              <button type="button" id="btn-filter-run" class="multi-select-trigger" aria-haspopup="listbox" aria-expanded="false" title="Pilih satu atau beberapa Run ID untuk difilter">
+                <span id="filter-run-label" class="multi-select-label">Semua Run ID</span>
+                <span class="multi-select-caret">&#9662;</span>
+              </button>
+              <div id="filter-run-menu" class="multi-select-menu multi-select-menu-runs hidden" role="listbox" aria-multiselectable="true" aria-label="Filter Run ID">
+                <div id="filter-run-chips" class="run-select-chips hidden"></div>
+                <div class="run-select-search-wrap">
+                  <input type="text" id="filter-run-search" class="run-select-search" placeholder="Cari Run #ID, status, tanggal..." autocomplete="off" />
+                </div>
+                <div class="multi-select-actions">
+                  <button type="button" id="btn-filter-run-all" class="btn btn-secondary btn-sm">Pilih Semua</button>
+                  <button type="button" id="btn-filter-run-clear" class="btn btn-secondary btn-sm">Reset</button>
+                  <button type="button" id="btn-filter-run-refresh" class="btn btn-secondary btn-sm" title="Muat ulang daftar Run ID terbaru" style="margin-left: auto;">&#8635;</button>
+                </div>
+                <div id="filter-run-options" class="multi-select-options run-select-options">
+                  <div class="multi-select-empty subtitle-sm">Memuat daftar run...</div>
+                </div>
+              </div>
+            </div>
             <div class="multi-select" id="filter-strategy-wrap">
               <button type="button" id="btn-filter-strategy" class="multi-select-trigger" aria-haspopup="listbox" aria-expanded="false" title="Pilih satu atau beberapa strategi untuk difilter">
                 <span id="filter-strategy-label" class="multi-select-label">Semua Strategi</span>

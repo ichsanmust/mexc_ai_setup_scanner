@@ -236,6 +236,8 @@ const state = {
   runsTotal: 0,
   strategies: [],
   setupStrategyFilter: [],
+  setupRunIdFilter: [],
+  runFilterOptions: [],
   aiModels: [],
   aiSettings: null,
   scannerSettings: null,
@@ -1931,6 +1933,8 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
   if (state.statusFilter !== "ALL") params.set("status", state.statusFilter);
   const stratFilters = Array.isArray(state.setupStrategyFilter) ? state.setupStrategyFilter : [];
   if (stratFilters.length) params.set("strategy", stratFilters.join(","));
+  const runIdFilters = Array.isArray(state.setupRunIdFilter) ? state.setupRunIdFilter : [];
+  if (runIdFilters.length) params.set("scan_run_ids", runIdFilters.join(","));
   const sym = document.getElementById("filter-symbol").value.trim();
   if (sym) params.set("symbol", sym);
   const { startDate: setupsStart, endDate: setupsEnd } = setupsRangePicker.getRange();
@@ -3697,6 +3701,163 @@ async function loadStrategies() {
   }
 }
 
+function closeRunFilterMenu() {
+  const menu = document.getElementById("filter-run-menu");
+  const btn = document.getElementById("btn-filter-run");
+  if (menu) menu.classList.add("hidden");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
+function updateSetupRunFilterLabel() {
+  const labelEl = document.getElementById("filter-run-label");
+  const chipsEl = document.getElementById("filter-run-chips");
+  const selected = Array.isArray(state.setupRunIdFilter) ? state.setupRunIdFilter : [];
+
+  if (labelEl) {
+    if (!selected.length) {
+      labelEl.textContent = "Semua Run ID";
+    } else if (selected.length <= 2) {
+      labelEl.textContent = `Run ${selected.map((id) => `#${id}`).join(", ")}`;
+    } else {
+      labelEl.textContent = `Run ${selected.slice(0, 2).map((id) => `#${id}`).join(", ")} +${selected.length - 2}`;
+    }
+  }
+
+  if (chipsEl) {
+    if (!selected.length) {
+      chipsEl.innerHTML = "";
+      chipsEl.classList.add("hidden");
+    } else {
+      chipsEl.classList.remove("hidden");
+      chipsEl.innerHTML = selected
+        .map(
+          (id) =>
+            `<span class="run-select-chip">#${escapeHtml(String(id))}<button type="button" data-remove-run-chip="${escapeHtml(String(id))}" aria-label="Hapus Run #${escapeHtml(String(id))}">&times;</button></span>`
+        )
+        .join("");
+      chipsEl.querySelectorAll("button[data-remove-run-chip]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const rmId = Number(btn.dataset.removeRunChip);
+          setSetupRunFilterSelection(state.setupRunIdFilter.filter((x) => Number(x) !== rmId));
+        });
+      });
+    }
+  }
+}
+
+function _runStatusBadgeClass(status) {
+  const st = String(status || "").toUpperCase();
+  if (st === "COMPLETED") return "run-status-completed";
+  if (st === "RUNNING") return "run-status-running";
+  if (st === "FAILED") return "run-status-failed";
+  return "run-status-stopped";
+}
+
+function getFilteredRunOptions() {
+  const q = String(document.getElementById("filter-run-search")?.value || "")
+    .trim()
+    .toLowerCase();
+  const runs = Array.isArray(state.runFilterOptions) ? state.runFilterOptions : [];
+  if (!q) return runs;
+  return runs.filter((r) => {
+    const idStr = `#${r.id}`;
+    const stStr = String(r.status || "").toLowerCase();
+    const dtStr = formatJakartaDateTime(r.started_at).toLowerCase();
+    const stratStr = String(r.strategy || "").toLowerCase();
+    return (
+      idStr.includes(q) ||
+      String(r.id).includes(q) ||
+      stStr.includes(q) ||
+      dtStr.includes(q) ||
+      stratStr.includes(q)
+    );
+  });
+}
+
+function renderRunFilterDropdown() {
+  const wrap = document.getElementById("filter-run-options");
+  if (!wrap) return;
+  const selectedSet = new Set((state.setupRunIdFilter || []).map(Number));
+  const items = getFilteredRunOptions();
+
+  if (!items.length) {
+    wrap.innerHTML = `<div class="multi-select-empty subtitle-sm">Tidak ada Run ID yang cocok.</div>`;
+    updateSetupRunFilterLabel();
+    return;
+  }
+
+  wrap.innerHTML = items
+    .map((r) => {
+      const rid = Number(r.id);
+      const checked = selectedSet.has(rid);
+      const timeWib = formatJakartaDateTime(r.started_at);
+      const agoStr = formatRelativeTimeId(r.started_at);
+      const statusStr = String(r.status || "UNKNOWN").toUpperCase();
+      const statusCls = _runStatusBadgeClass(statusStr);
+      const setupsCount = Number(r.setups_created_count || 0);
+      return `
+        <label class="multi-select-option run-select-option ${checked ? "is-selected" : ""}">
+          <input type="checkbox" name="setup_run_filter" value="${rid}" ${checked ? "checked" : ""} />
+          <div class="run-opt-body">
+            <div class="run-opt-top">
+              <span class="run-opt-id">Run #${rid}</span>
+              <span class="run-opt-right">
+                <span class="run-opt-setups">${setupsCount} setup</span>
+                <span class="run-status-badge ${statusCls}">${escapeHtml(statusStr)}</span>
+              </span>
+            </div>
+            <div class="run-opt-meta">
+              <span>${escapeHtml(timeWib)}</span>
+              ${agoStr ? `<span class="run-opt-ago">${escapeHtml(agoStr)}</span>` : ""}
+            </div>
+          </div>
+        </label>
+      `;
+    })
+    .join("");
+
+  wrap.querySelectorAll('input[name="setup_run_filter"]').forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const rid = Number(cb.value);
+      const next = new Set((state.setupRunIdFilter || []).map(Number));
+      if (cb.checked) {
+        next.add(rid);
+      } else {
+        next.delete(rid);
+      }
+      setSetupRunFilterSelection(Array.from(next).sort((a, b) => b - a));
+    });
+  });
+
+  updateSetupRunFilterLabel();
+}
+
+function setSetupRunFilterSelection(ids, reload = true) {
+  const uniq = Array.from(new Set((ids || []).map(Number).filter((n) => Number.isFinite(n) && n > 0))).sort(
+    (a, b) => b - a
+  );
+  state.setupRunIdFilter = uniq;
+  renderRunFilterDropdown();
+  if (reload) {
+    state.setupsPage = 1;
+    loadSetups();
+  }
+}
+
+async function loadRunFilterOptions() {
+  try {
+    const data = await apiRequest("/api/scanner/runs?limit=100&offset=0");
+    state.runFilterOptions = Array.isArray(data?.items) ? data.items : [];
+    renderRunFilterDropdown();
+  } catch (err) {
+    const wrap = document.getElementById("filter-run-options");
+    if (wrap && !state.runFilterOptions.length) {
+      wrap.innerHTML = `<div class="multi-select-empty subtitle-sm">Gagal memuat Run ID: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+}
+
 function renderStrategySettingsUI(activeList = null) {
   const activeSet = new Set(
     activeList !== null
@@ -4753,6 +4914,47 @@ function wireEvents() {
   document.getElementById("btn-close-status-legend").addEventListener("click", () => {
     document.getElementById("status-legend-box").classList.add("hidden");
   });
+
+  const runFilterWrap = document.getElementById("filter-run-wrap");
+  const runFilterBtn = document.getElementById("btn-filter-run");
+  const runFilterMenu = document.getElementById("filter-run-menu");
+  const runFilterSearch = document.getElementById("filter-run-search");
+  if (runFilterBtn && runFilterMenu) {
+    runFilterBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = runFilterMenu.classList.contains("hidden");
+      closeStrategyFilterMenu();
+      runFilterMenu.classList.toggle("hidden", !willOpen);
+      runFilterBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      if (willOpen) {
+        loadRunFilterOptions();
+        setTimeout(() => runFilterSearch?.focus(), 20);
+      }
+    });
+    runFilterSearch?.addEventListener("input", () => {
+      renderRunFilterDropdown();
+    });
+    document.getElementById("btn-filter-run-all")?.addEventListener("click", () => {
+      const visibleIds = getFilteredRunOptions().map((r) => Number(r.id));
+      const merged = Array.from(new Set([...(state.setupRunIdFilter || []), ...visibleIds]));
+      setSetupRunFilterSelection(merged);
+    });
+    document.getElementById("btn-filter-run-clear")?.addEventListener("click", () => {
+      if (runFilterSearch) runFilterSearch.value = "";
+      setSetupRunFilterSelection([]);
+    });
+    document.getElementById("btn-filter-run-refresh")?.addEventListener("click", () => {
+      loadRunFilterOptions();
+    });
+    document.addEventListener("click", (e) => {
+      if (runFilterWrap && !runFilterWrap.contains(e.target)) {
+        closeRunFilterMenu();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeRunFilterMenu();
+    });
+  }
 
   const strategyFilterWrap = document.getElementById("filter-strategy-wrap");
   const strategyFilterBtn = document.getElementById("btn-filter-strategy");
@@ -6171,7 +6373,14 @@ function wireAuthUI() {
           _authResolveWaiter = null;
           resolve(true);
         } else {
-          await Promise.all([loadStrategies(), loadHealthAndStatus(), loadAnalytics(), loadSetups(), loadBtcMarketMover()]);
+          await Promise.all([
+    loadStrategies(),
+    loadRunFilterOptions(),
+    loadHealthAndStatus(),
+    loadAnalytics(),
+    loadSetups(),
+    loadBtcMarketMover(),
+  ]);
           restartLiveChartTimer();
         }
       } catch (err) {
@@ -6469,7 +6678,14 @@ async function bootstrap() {
 
   await ensureAuthenticated();
 
-  await Promise.all([loadStrategies(), loadHealthAndStatus(), loadAnalytics(), loadSetups(), loadBtcMarketMover()]);
+  await Promise.all([
+    loadStrategies(),
+    loadRunFilterOptions(),
+    loadHealthAndStatus(),
+    loadAnalytics(),
+    loadSetups(),
+    loadBtcMarketMover(),
+  ]);
   updateTopbarOverflow();
   if (initialView === "dashboard" && state.strategyChart) {
     state.strategyChart.resize();
