@@ -478,10 +478,6 @@ function syncScanButtonsState(isRunning) {
       stopBtn.textContent = "Stop Scan";
     }
   }
-  const modalInfo = document.getElementById("modal-scan-running-info");
-  if (modalInfo) {
-    modalInfo.classList.toggle("hidden", !running);
-  }
 }
 
 async function loadHealthAndStatus() {

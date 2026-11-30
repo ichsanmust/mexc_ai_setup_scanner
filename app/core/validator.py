@@ -31,6 +31,7 @@ def validate_and_guard_setup(
     min_confidence: Optional[int] = None,
     snapshot: Optional[dict] = None,
     risk_profile: Optional[str] = None,
+    min_rr_override: Optional[float] = None,
 ) -> tuple[bool, AISetupDecision, str]:
     """Validate confidence, price geometry, ATR/direction bounds, R:R ratio, and OPEN conflicts."""
     rt_cfg = resolve_runtime_settings(db) if db is not None else None
@@ -182,11 +183,14 @@ def validate_and_guard_setup(
         actual_rr = round(reward / risk, 4)
 
     strat_key = ai_decision.strategy_used.strip().upper()
-    min_rr = STRATEGY_MIN_RR.get(strat_key, 1.5)
-    if db is not None:
-        strat_row = db.query(Strategy).filter(Strategy.name == strat_key).first()
-        if strat_row is not None and strat_row.min_rr is not None:
-            min_rr = float(strat_row.min_rr)
+    if min_rr_override is not None:
+        min_rr = float(min_rr_override)
+    else:
+        min_rr = STRATEGY_MIN_RR.get(strat_key, 1.5)
+        if db is not None:
+            strat_row = db.query(Strategy).filter(Strategy.name == strat_key).first()
+            if strat_row is not None and strat_row.min_rr is not None:
+                min_rr = float(strat_row.min_rr)
     if eff_risk_profile == "MODERATE":
         min_rr = max(1.3, round(min_rr - 0.2, 2))
     elif eff_risk_profile == "AGGRESSIVE":

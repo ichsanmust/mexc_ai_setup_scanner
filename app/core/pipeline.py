@@ -20,7 +20,7 @@ from ..ai.analyzer import (
     rank_pairs_with_ai,
     resolve_active_llm_config,
 )
-from ..config import settings
+from ..config import STRATEGY_MIN_RR, settings
 from ..database import SessionLocal
 from ..models import ScanEvaluation, ScanRun, Strategy, TradeSetup, utcnow
 from ..scanner.features import prefilter_and_build_snapshot, prescreen_for_strategy, summarize_timeframe
@@ -61,6 +61,7 @@ def _resolve_strategy_profiles(
             "expiry_hours": int(
                 row.suggested_expiry_hours if row and row.suggested_expiry_hours else settings.setup_expiry_hours
             ),
+            "min_rr": float(row.min_rr) if (row is not None and row.min_rr is not None) else STRATEGY_MIN_RR.get(key, 1.5),
         }
     return profiles
 
@@ -523,6 +524,7 @@ class ScanPipeline:
                         min_confidence=rt_cfg["min_confidence"],
                         snapshot=snap,
                         risk_profile=rt_cfg["risk_profile"],
+                        min_rr_override=profiles.get(strat, {}).get("min_rr"),
                     )
                     if not is_valid:
                         db.add(
