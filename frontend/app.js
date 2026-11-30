@@ -834,17 +834,17 @@ function setEvalSettingsExpanded(toggle, content, expanded) {
   if (hint) hint.textContent = expanded ? "Sembunyikan" : "Tampilkan";
 }
 
-function bindEvalSettingsToggle() {
-  const summary = document.getElementById("eval-modal-summary");
-  if (!summary) return;
-  const toggle = summary.querySelector("[data-eval-settings-toggle]");
-  const content = summary.querySelector("[data-eval-settings-content]");
+function bindEvalSettingsToggle(container = null, stateKey = "evalSettingsExpanded") {
+  const root = container || document.getElementById("eval-modal-summary");
+  if (!root) return;
+  const toggle = root.querySelector("[data-eval-settings-toggle]");
+  const content = root.querySelector("[data-eval-settings-content]");
   if (!toggle || !content) return;
-  const expanded = state.evalSettingsExpanded === true;
+  const expanded = state[stateKey] === true;
   setEvalSettingsExpanded(toggle, content, expanded);
   toggle.addEventListener("click", () => {
     const willShow = content.classList.contains("hidden");
-    state.evalSettingsExpanded = willShow;
+    state[stateKey] = willShow;
     setEvalSettingsExpanded(toggle, content, willShow);
   });
 }
@@ -2943,6 +2943,7 @@ function selectSetup(setup) {
     };
     document.getElementById("btn-detail-open-run")?.addEventListener("click", openDetailRun);
     document.getElementById("btn-detail-run-chip")?.addEventListener("click", openDetailRun);
+    bindEvalSettingsToggle(scanRefBox, "detailScanSettingsExpanded");
   }
   document.getElementById("d-rationale").textContent = setup.rationale;
   document.getElementById("d-invalidation").textContent = setup.invalidation_reason;
