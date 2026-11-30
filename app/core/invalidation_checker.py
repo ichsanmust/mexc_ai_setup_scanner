@@ -1,0 +1,421 @@
+"""Dual setup invalidation checker: deterministic background check (Option 1) & on-demand AI evaluation (Option 2)."""
+
+from datetime import datetime, timedelta
+import json
+import logging
+from typing import Any, Optional
+
+import httpx
+from sqlalchemy.orm import Session
+
+from ..ai.analyzer import _build_headers, _extract_choice_fields, _extract_json_content, resolve_active_llm_config
+from ..config import settings
+from ..models import TradeSetup, utcnow
+from ..scanner.features import summarize_timeframe
+from ..scanner.mexc_public import MexcPublicClient
+from .runtime_settings import resolve_runtime_settings
+
+log = logging.getLogger(__name__)
+
+ACTIVE_INVALIDATION_STATUSES = ("OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN")
+
+
+def _fmt_price_str(value: float) -> str:
+    return f"{float(value):.8f}".rstrip("0").rstrip(".")
+
+
+def _resolve_setup_timeframes(setup: TradeSetup) -> tuple[str, str]:
+    """Read HTF and LTF intervals from setup's original snapshot, falling back to config defaults."""
+    snap = setup.features_snapshot if isinstance(setup.features_snapshot, dict) else {}
+    htf_iv = str((snap.get("htf_1h") or {}).get("interval") or settings.htf_interval or "Min60")
+    ltf_iv = str((snap.get("ltf_15m") or {}).get("interval") or settings.ltf_interval or "Min15")
+    return htf_iv, ltf_iv
+
+
+def evaluate_setup_invalidation_deterministic(
+    setup: TradeSetup,
+    *,
+    htf_summary: dict[str, Any],
+    ltf_summary: dict[str, Any],
+    live_price: Optional[float] = None,
+) -> tuple[str, str]:
+    """Evaluate a single active setup deterministically against live HTF/LTF closed candles.
+
+    Returns (status, detail) where status is one of: VALID, WARNING, INVALIDATED.
+    """
+    decision = (setup.decision or "LONG").strip().upper()
+    is_long = decision != "SHORT"
+    eff_entry = float(setup.manual_entry_price if setup.manual_entry_price is not None else setup.entry_price)
+    sl = float(setup.stop_loss)
+    inv_price = float(setup.invalidation_price) if setup.invalidation_price is not None and float(setup.invalidation_price) > 0 else None
+
+    # Use invalidation_price only if it lies on the risk side of entry; otherwise fall back to SL
+    trigger_price = sl
+    trigger_label = "Stop Loss"
+    if inv_price is not None:
+        if (is_long and inv_price < eff_entry) or (not is_long and inv_price > eff_entry):
+            trigger_price = inv_price
+            trigger_label = "Level Invalidasi"
+
+    ltf_close = float(ltf_summary.get("close") or 0.0)
+    ltf_ema50 = float(ltf_summary.get("ema50") or 0.0)
+    ltf_bias = str(ltf_summary.get("ema_bias") or "").upper()
+    ltf_iv = str(ltf_summary.get("interval") or "LTF")
+    htf_bias = str(htf_summary.get("ema_bias") or "").upper()
+    htf_iv = str(htf_summary.get("interval") or "HTF")
+    ref_price = float(live_price) if live_price and live_price > 0 else ltf_close
+
+    stage_hint = (
+        "Setup masih OPEN — pertimbangkan batalkan/skip order entry."
+        if setup.status in ("OPEN", "EXTENDED")
+        else "Posisi sudah ENTRY — pertimbangkan cut loss lebih cepat atau evaluasi ulang risiko."
+    )
+
+    # Rule 1 (Strict): Only declare INVALIDATED automatically when a closed LTF candle
+    # actually breaches the explicit invalidation_price or Stop Loss level.
+    if ltf_close > 0:
+        if is_long and ltf_close < trigger_price:
+            return (
+                "INVALIDATED",
+                f"Candle {ltf_iv} close ({_fmt_price_str(ltf_close)}) menembus di bawah {trigger_label} "
+                f"({_fmt_price_str(trigger_price)}). {stage_hint}",
+            )
+        if not is_long and ltf_close > trigger_price:
+            return (
+                "INVALIDATED",
+                f"Candle {ltf_iv} close ({_fmt_price_str(ltf_close)}) menembus di atas {trigger_label} "
+                f"({_fmt_price_str(trigger_price)}). {stage_hint}",
+            )
+
+    risk_dist = abs(eff_entry - sl)
+    adverse_ratio = 0.0
+    if risk_dist > 0 and ref_price > 0:
+        adverse_move = (eff_entry - ref_price) if is_long else (ref_price - eff_entry)
+        adverse_ratio = adverse_move / risk_dist
+
+    # Rule 2 (Warning): Price moved >= 75% of risk distance toward Stop Loss
+    if adverse_ratio >= 0.75:
+        pct = min(99, int(round(adverse_ratio * 100)))
+        return (
+            "WARNING",
+            f"Waspada: harga ({_fmt_price_str(ref_price)}) sudah bergerak {pct}% menuju Stop Loss "
+            f"({_fmt_price_str(sl)}). Gunakan Cek Validitas (AI) untuk evaluasi struktur terbaru.",
+        )
+
+    # Rule 3 (Warning): HTF trend opposing setup + LTF broke EMA 50 while price is already adverse
+    if is_long and htf_bias == "BEARISH_ALIGNED" and ltf_ema50 > 0 and ltf_close < ltf_ema50 and adverse_ratio >= 0.25:
+        return (
+            "WARNING",
+            f"Waspada: tren {htf_iv} BEARISH_ALIGNED dan close {ltf_iv} ({_fmt_price_str(ltf_close)}) "
+            f"di bawah EMA 50 ({_fmt_price_str(ltf_ema50)}). Pantau ketat level {_fmt_price_str(trigger_price)}.",
+        )
+    if not is_long and htf_bias == "BULLISH_ALIGNED" and ltf_ema50 > 0 and ltf_close > ltf_ema50 and adverse_ratio >= 0.25:
+        return (
+            "WARNING",
+            f"Waspada: tren {htf_iv} BULLISH_ALIGNED dan close {ltf_iv} ({_fmt_price_str(ltf_close)}) "
+            f"di atas EMA 50 ({_fmt_price_str(ltf_ema50)}). Pantau ketat level {_fmt_price_str(trigger_price)}.",
+        )
+
+    # Rule 4 (Warning): LTF EMA bias opposing setup while price already moved adversely (>= 35% to SL)
+    if is_long and ltf_bias == "BEARISH_ALIGNED" and adverse_ratio >= 0.35:
+        return (
+            "WARNING",
+            f"Waspada: struktur {ltf_iv} melemah (EMA bias BEARISH_ALIGNED) berlawanan dengan LONG. "
+            f"Pantau level {_fmt_price_str(trigger_price)}.",
+        )
+    if not is_long and ltf_bias == "BULLISH_ALIGNED" and adverse_ratio >= 0.35:
+        return (
+            "WARNING",
+            f"Waspada: struktur {ltf_iv} berbalik (EMA bias BULLISH_ALIGNED) berlawanan dengan SHORT. "
+            f"Pantau level {_fmt_price_str(trigger_price)}.",
+        )
+
+    return (
+        "VALID",
+        f"Struktur {htf_iv}/{ltf_iv} dan harga ({_fmt_price_str(ref_price)}) masih dalam batas aman untuk setup {decision}.",
+    )
+
+
+async def check_setups_invalidation(
+    db: Session,
+    mexc: MexcPublicClient,
+    setup_ids: Optional[list[int]] = None,
+) -> dict[str, Any]:
+    """Run deterministic invalidation checks (Option 1) across all active setups."""
+    query = db.query(TradeSetup).filter(TradeSetup.status.in_(ACTIVE_INVALIDATION_STATUSES))
+    if setup_ids:
+        query = query.filter(TradeSetup.id.in_(setup_ids))
+    active_setups = query.order_by(TradeSetup.created_at.desc()).all()
+
+    summary: dict[str, Any] = {
+        "checked": 0,
+        "valid": 0,
+        "warning": 0,
+        "invalidated": 0,
+        "errors": 0,
+    }
+    if not active_setups:
+        return summary
+
+    # Group unique (symbol, interval) pairs to avoid duplicate MEXC API requests
+    tf_cache: dict[tuple[str, str], dict[str, Any]] = {}
+    ticker_cache: dict[str, float] = {}
+
+    try:
+        tickers = await mexc.get_all_tickers()
+        for sym, t in tickers.items():
+            lp = float(t.get("lastPrice") or t.get("fairPrice") or 0.0)
+            if sym and lp > 0:
+                ticker_cache[sym.upper()] = lp
+    except Exception as exc:
+        log.warning("Invalidation checker ticker fetch failed (continuing with candle close): %s", exc)
+
+    now = utcnow()
+    ai_grace_cutoff = now - timedelta(minutes=30)
+
+    for setup in active_setups:
+        htf_iv, ltf_iv = _resolve_setup_timeframes(setup)
+        try:
+            for iv in (htf_iv, ltf_iv):
+                key = (setup.symbol, iv)
+                if key not in tf_cache:
+                    candles = await mexc.get_kline(setup.symbol, interval=iv, limit=220)
+                    if not candles or len(candles) < 30:
+                        tf_cache[key] = {}
+                    else:
+                        tf_cache[key] = summarize_timeframe(candles, iv)
+
+            htf_sum = tf_cache.get((setup.symbol, htf_iv)) or {}
+            ltf_sum = tf_cache.get((setup.symbol, ltf_iv)) or {}
+            if not ltf_sum:
+                summary["errors"] += 1
+                continue
+
+            status, detail = evaluate_setup_invalidation_deterministic(
+                setup,
+                htf_summary=htf_sum,
+                ltf_summary=ltf_sum,
+                live_price=ticker_cache.get(setup.symbol.upper()),
+            )
+
+            # Respect recent on-demand AI verdict (<10m) unless deterministic rule sees hard INVALIDATED
+            if (
+                setup.invalidation_source == "AI"
+                and setup.invalidation_checked_at is not None
+                and setup.invalidation_checked_at >= ai_grace_cutoff
+                and status != "INVALIDATED"
+            ):
+                summary["checked"] += 1
+                cur = (setup.invalidation_status or "VALID").upper()
+                if cur == "INVALIDATED":
+                    summary["invalidated"] += 1
+                elif cur == "WARNING":
+                    summary["warning"] += 1
+                else:
+                    summary["valid"] += 1
+                continue
+
+            setup.invalidation_status = status
+            setup.invalidation_detail = detail
+            setup.invalidation_source = "AUTO"
+            setup.invalidation_checked_at = now
+
+            summary["checked"] += 1
+            if status == "INVALIDATED":
+                summary["invalidated"] += 1
+            elif status == "WARNING":
+                summary["warning"] += 1
+            else:
+                summary["valid"] += 1
+        except Exception as exc:
+            summary["errors"] += 1
+            log.warning("Auto invalidation check failed for setup #%s (%s): %s", setup.id, setup.symbol, exc)
+
+    db.commit()
+    return summary
+
+
+def _build_ai_invalidation_schema() -> dict[str, Any]:
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "mexc_setup_invalidation_check",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "enum": ["VALID", "WARNING", "INVALIDATED"],
+                    },
+                    "summary": {
+                        "type": "string",
+                        "description": "Analisis singkat 1-2 kalimat dalam Bahasa Indonesia terkait apakah kondisi invalidation_reason sudah terpicu oleh price action terbaru.",
+                    },
+                    "suggested_action": {
+                        "type": "string",
+                        "enum": ["HOLD", "TUNGGU_ENTRY", "PERTIMBANGKAN_EXIT", "BATALKAN_SETUP"],
+                    },
+                },
+                "required": ["status", "summary", "suggested_action"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+async def evaluate_setup_invalidation_with_ai(
+    db: Session,
+    setup: TradeSetup,
+    mexc: MexcPublicClient,
+) -> dict[str, Any]:
+    """Run on-demand AI invalidation check (Option 2) against setup's invalidation_reason and fresh candles."""
+    rt_cfg = resolve_runtime_settings(db)
+    llm_cfg = resolve_active_llm_config(db)
+    api_key = llm_cfg.get("api_key", "").strip()
+    base_url = llm_cfg.get("base_url", "").strip()
+    model_id = llm_cfg.get("model_id", "").strip()
+    provider = llm_cfg.get("provider", "commandcode").strip()
+
+    if not api_key:
+        raise RuntimeError(f"API Key untuk provider '{provider}' belum diisi.")
+    if not base_url:
+        raise RuntimeError(f"Base URL untuk provider '{provider}' belum diisi.")
+
+    htf_iv, ltf_iv = _resolve_setup_timeframes(setup)
+    htf_candles = await mexc.get_kline(setup.symbol, interval=htf_iv, limit=220)
+    ltf_candles = await mexc.get_kline(setup.symbol, interval=ltf_iv, limit=220)
+    if not ltf_candles or len(ltf_candles) < 30:
+        raise RuntimeError(f"Data candle {setup.symbol} ({ltf_iv}) tidak mencukupi untuk pengecekan.")
+
+    htf_sum = summarize_timeframe(htf_candles, htf_iv) if htf_candles and len(htf_candles) >= 30 else {}
+    ltf_sum = summarize_timeframe(ltf_candles, ltf_iv)
+
+    live_price = float(ltf_sum.get("close") or 0.0)
+    try:
+        tickers = await mexc.get_all_tickers()
+        ticker = tickers.get(setup.symbol) or tickers.get(setup.symbol.upper())
+        if ticker and float(ticker.get("lastPrice") or ticker.get("fairPrice") or 0.0) > 0:
+            live_price = float(ticker.get("lastPrice") or ticker.get("fairPrice"))
+    except Exception:
+        pass
+
+    eff_entry = float(setup.manual_entry_price if setup.manual_entry_price is not None else setup.entry_price)
+    context_payload = {
+        "setup": {
+            "id": setup.id,
+            "symbol": setup.symbol,
+            "strategy_used": setup.strategy_used,
+            "decision": setup.decision,
+            "status": setup.status,
+            "entry_price": eff_entry,
+            "stop_loss": float(setup.stop_loss),
+            "take_profit": float(setup.take_profit),
+            "invalidation_price": float(setup.invalidation_price) if setup.invalidation_price is not None else None,
+            "invalidation_reason": setup.invalidation_reason,
+            "rationale": setup.rationale,
+        },
+        "current_market": {
+            "live_price": live_price,
+            "htf": {
+                "interval": htf_iv,
+                "close": htf_sum.get("close"),
+                "ema_bias": htf_sum.get("ema_bias"),
+                "structure_bias": htf_sum.get("structure_bias"),
+                "ema21": htf_sum.get("ema21"),
+                "ema50": htf_sum.get("ema50"),
+                "rsi14": htf_sum.get("rsi14"),
+            },
+            "ltf": {
+                "interval": ltf_iv,
+                "close": ltf_sum.get("close"),
+                "ema_bias": ltf_sum.get("ema_bias"),
+                "structure_bias": ltf_sum.get("structure_bias"),
+                "ema21": ltf_sum.get("ema21"),
+                "ema50": ltf_sum.get("ema50"),
+                "rsi14": ltf_sum.get("rsi14"),
+                "dss": ltf_sum.get("dss"),
+                "dss_signal": ltf_sum.get("dss_signal"),
+                "recent_candles": (ltf_sum.get("compact_candles_15") or [])[-10:],
+            },
+        },
+    }
+
+    system_prompt = (
+        "Anda adalah risk manager Crypto Futures yang objektif. "
+        "Tugas Anda mengevaluasi apakah sebuah setup trading aktif masih VALID, mulai WASPADA (WARNING), "
+        "atau sudah INVALIDATED berdasarkan `invalidation_reason` asli dan kondisi market terbaru. "
+        "Kembalikan HANYA JSON valid sesuai schema."
+    )
+    user_prompt = (
+        "Evaluasi validitas setup berikut berdasarkan `invalidation_reason` dan data market terbaru.\n"
+        "- VALID: kondisi invalidasi belum terpicu dan struktur masih mendukung setup.\n"
+        "- WARNING: struktur mulai melemah / harga mendekati area invalidasi / momentum berbalik sebagian.\n"
+        "- INVALIDATED: kondisi `invalidation_reason` sudah terpenuhi atau struktur utama sudah patah.\n"
+        "Jawab ringkas dalam Bahasa Indonesia.\n\n"
+        f"DATA:\n{json.dumps(context_payload, ensure_ascii=False)}"
+    )
+
+    headers = _build_headers(provider, api_key)
+    payload: dict[str, Any] = {
+        "model": model_id,
+        "temperature": 0.1,
+        "max_tokens": 500,
+        "stream": False,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "response_format": _build_ai_invalidation_schema(),
+    }
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(rt_cfg["llm_timeout_seconds"])) as client:
+        resp = await client.post(base_url, headers=headers, json=payload)
+        if resp.status_code in (400, 422):
+            payload_fallback = {**payload, "response_format": {"type": "json_object"}}
+            resp = await client.post(base_url, headers=headers, json=payload_fallback)
+            if resp.status_code in (400, 422):
+                payload_plain = {k: v for k, v in payload.items() if k != "response_format"}
+                resp = await client.post(base_url, headers=headers, json=payload_plain)
+        resp.raise_for_status()
+        raw_resp = resp.json()
+
+    content, _reasoning, _finish = _extract_choice_fields(raw_resp)
+    cleaned = _extract_json_content(content)
+    parsed = json.loads(cleaned)
+
+    status = str(parsed.get("status") or "VALID").strip().upper()
+    if status not in {"VALID", "WARNING", "INVALIDATED"}:
+        status = "WARNING"
+    summary_text = str(parsed.get("summary") or "").strip() or "Evaluasi AI selesai."
+    suggested_action = str(parsed.get("suggested_action") or "").strip().upper()
+
+    action_labels = {
+        "HOLD": "Saran: Pertahankan posisi sesuai rencana.",
+        "TUNGGU_ENTRY": "Saran: Tetap tunggu harga menyentuh area entry.",
+        "PERTIMBANGKAN_EXIT": "Saran: Pertimbangkan cut loss / kurangi risiko lebih awal.",
+        "BATALKAN_SETUP": "Saran: Batalkan / skip order entry setup ini.",
+    }
+    action_note = action_labels.get(suggested_action, "")
+    detail_text = f"{summary_text} {action_note}".strip()
+
+    now = utcnow()
+    setup.invalidation_status = status
+    setup.invalidation_detail = detail_text
+    setup.invalidation_source = "AI"
+    setup.invalidation_checked_at = now
+    db.commit()
+    db.refresh(setup)
+
+    return {
+        "setup_id": setup.id,
+        "symbol": setup.symbol,
+        "invalidation_status": setup.invalidation_status,
+        "invalidation_detail": setup.invalidation_detail,
+        "invalidation_source": setup.invalidation_source,
+        "invalidation_checked_at": setup.invalidation_checked_at.isoformat() if setup.invalidation_checked_at else None,
+        "suggested_action": suggested_action or None,
+        "live_price": live_price,
+        "llm_provider": provider,
+        "llm_model": model_id,
+    }

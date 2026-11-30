@@ -11,6 +11,37 @@ from ..schemas import AISetupDecision
 from .runtime_settings import resolve_runtime_settings
 
 
+_PLACEHOLDER_INVALIDATIONS = {
+    "",
+    "null",
+    "none",
+    "none.",
+    "n/a",
+    "n/a.",
+    "na",
+    "nil",
+    "-",
+    "tidak ada",
+    "tidak ada.",
+    "undefined",
+}
+
+
+def _build_fallback_invalidation(decision: str, stop_loss: float, ltf_interval: str = "") -> str:
+    """Build a concrete invalidation condition when the LLM outputs a blank/null placeholder."""
+    tf_str = f" {ltf_interval}" if ltf_interval else ""
+    sl_str = f"{stop_loss:.8f}".rstrip("0").rstrip(".")
+    if decision == "LONG":
+        return (
+            f"Setup batal jika candle{tf_str} close menembus di bawah Stop Loss ({sl_str}) "
+            f"atau struktur bullish patah sebelum entry tersentuh."
+        )
+    return (
+        f"Setup batal jika candle{tf_str} close menembus di atas Stop Loss ({sl_str}) "
+        f"atau struktur bearish patah sebelum entry tersentuh."
+    )
+
+
 def _clear_execution_levels(decision: AISetupDecision) -> AISetupDecision:
     """Return copy of decision normalized to NO_TRADE with null price levels."""
     return decision.model_copy(
@@ -205,6 +236,10 @@ def validate_and_guard_setup(
     updates: dict = {"entry_price": entry, "risk_reward_ratio": actual_rr}
     if ai_decision.entry_type == "NONE":
         updates["entry_type"] = "LIMIT"
+    raw_invalidation = (ai_decision.invalidation_reason or "").strip()
+    if raw_invalidation.lower() in _PLACEHOLDER_INVALIDATIONS:
+        ltf_iv = str(snap_ltf.get("interval") or "").strip()
+        updates["invalidation_reason"] = _build_fallback_invalidation(ai_decision.decision, sl, ltf_iv)
     normalized = ai_decision.model_copy(update=updates)
 
     if db is not None:

@@ -614,6 +614,7 @@
           </div>
 
           <div id="d-bep-suggest-banner" class="bep-suggest-banner hidden"></div>
+          <div id="d-invalidation-banner" class="invalidation-banner hidden"></div>
 
           <div class="detail-meta">
             <span>Regime: <strong id="d-regime">-</strong></span>
@@ -630,8 +631,15 @@
           <div class="rationale-box">
             <h4>AI Rationale</h4>
             <p id="d-rationale">-</p>
-            <h4>Invalidation Reason</h4>
+            <div class="invalidation-header-row">
+              <div class="invalidation-header-left">
+                <h4>Invalidation Reason</h4>
+                <span id="d-invalidation-badge" class="badge hidden"></span>
+              </div>
+              <button type="button" id="btn-check-invalidation-ai" class="btn btn-secondary btn-sm hidden" title="Evaluasi ulang kondisi Invalidation Reason terhadap candle terbaru menggunakan AI (1 request AI)">Cek Validitas (AI)</button>
+            </div>
             <p id="d-invalidation">-</p>
+            <div id="d-invalidation-meta" class="subtitle-sm hidden"></div>
           </div>
 
           <div class="snapshot-grid" id="d-indicators"></div>
@@ -797,6 +805,24 @@
                     <button type="button" class="info-btn" data-info-title="Saran SL ke BEP (% to TP)" data-info="Persentase progres menuju TP (0–95%) untuk memicu penanda, notifikasi, dan saran memindahkan SL ke BEP pada posisi yang sudah Entry (ENTRY_HIT, EXTENDED, MANUAL_TAKEN). Isi 0 untuk menonaktifkan.">i</button>
                   </label>
                   <input id="cfg-bep-suggest-tp-pct" type="number" min="0" max="95" value="50" />
+                </div>
+              </div>
+              <div class="settings-row-2" style="margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border);">
+                <div>
+                  <label class="checkbox-inline" style="margin-top: 4px;">
+                    <input id="cfg-invalidation-check-enabled" type="checkbox" checked />
+                    <span>
+                      <strong>Auto Cek Invalidasi Setup</strong> (Gratis / Non-AI)
+                      <button type="button" class="info-btn" data-info-title="Auto Cek Invalidasi Setup" data-info="Mengecek otomatis setup aktif (OPEN, ENTRY_HIT, EXTENDED, MANUAL_TAKEN) terhadap level invalidasi, Stop Loss, dan pembalikan tren HTF/LTF menggunakan candle live MEXC tanpa biaya token AI. Berjalan di loop terpisah dari Tracker.">i</button>
+                    </span>
+                  </label>
+                </div>
+                <div>
+                  <label for="cfg-invalidation-check-interval">
+                    Interval Cek Invalidasi (Detik)
+                    <button type="button" class="info-btn" data-info-title="Interval Cek Invalidasi (Detik)" data-info="Seberapa sering background checker memeriksa kondisi invalidasi setup aktif (30–3600 detik). Terpisah dari Tracker Interval agar hemat request MEXC. Default: 300 detik (5 menit).">i</button>
+                  </label>
+                  <input id="cfg-invalidation-check-interval" type="number" min="30" max="3600" value="300" />
                 </div>
               </div>
             </div>

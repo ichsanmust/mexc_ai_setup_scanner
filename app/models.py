@@ -153,6 +153,11 @@ class TradeSetup(Base):
     llm_provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
     llm_model: Mapped[str | None] = mapped_column(String(150), nullable=True)
     invalidation_reason: Mapped[str] = mapped_column(Text, nullable=False)
+    invalidation_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    invalidation_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    invalidation_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    invalidation_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    invalidation_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     rationale: Mapped[str] = mapped_column(Text, nullable=False)
 
     status: Mapped[str] = mapped_column(String(24), default="OPEN", nullable=False)

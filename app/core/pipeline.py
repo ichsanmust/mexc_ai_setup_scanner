@@ -556,6 +556,11 @@ class ScanPipeline:
                                 llm_provider=llm_cfg["provider"],
                                 llm_model=llm_cfg["model_id"],
                                 invalidation_reason=normalized.invalidation_reason,
+                                invalidation_price=(
+                                    Decimal(f"{normalized.invalidation_price:.8f}")
+                                    if normalized.invalidation_price is not None and normalized.invalidation_price > 0
+                                    else None
+                                ),
                                 rationale=normalized.rationale,
                                 status="OPEN",
                                 status_history=[

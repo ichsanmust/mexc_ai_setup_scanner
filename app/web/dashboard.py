@@ -31,6 +31,7 @@ from ..core.auth import (
     get_or_create_jwt_secret,
     resolve_user_from_bearer,
 )
+from ..core.invalidation_checker import check_setups_invalidation, evaluate_setup_invalidation_with_ai
 from ..core.market_mover import load_latest_btc_market_mover, scan_btc_market_mover
 from ..core.pipeline import scan_pipeline
 from ..core.runtime_settings import parse_selected_pairs, resolve_runtime_settings
@@ -205,6 +206,11 @@ def _setup_to_out(
         llm_provider=row.llm_provider,
         llm_model=row.llm_model,
         invalidation_reason=row.invalidation_reason,
+        invalidation_price=float(row.invalidation_price) if row.invalidation_price is not None else None,
+        invalidation_status=row.invalidation_status,
+        invalidation_detail=row.invalidation_detail,
+        invalidation_source=row.invalidation_source,
+        invalidation_checked_at=row.invalidation_checked_at,
         rationale=row.rationale,
         status=row.status,
         entry_hit_at=row.entry_hit_at,
@@ -297,6 +303,36 @@ async def _scheduler_tracker_loop() -> None:
         await asyncio.sleep(interval_sec)
 
 
+async def _scheduler_invalidation_loop() -> None:
+    """Dedicated background loop for deterministic setup invalidation checks (independent of tracker)."""
+    await asyncio.sleep(20)
+    while True:
+        sleep_sec = max(30, settings.invalidation_check_interval_seconds)
+        try:
+            db = SessionLocal()
+            try:
+                rt_cfg = resolve_runtime_settings(db)
+                enabled = bool(rt_cfg.get("invalidation_check_enabled", True))
+                interval_sec = max(30, int(rt_cfg.get("invalidation_check_interval_seconds", 300)))
+                if enabled:
+                    async with MexcPublicClient(
+                        base_url=rt_cfg["mexc_base_url"],
+                        proxy_url=rt_cfg["mexc_proxy_url"],
+                        max_concurrency=rt_cfg["mexc_max_concurrency"],
+                    ) as mexc:
+                        await check_setups_invalidation(db, mexc)
+                    sleep_sec = interval_sec
+                else:
+                    sleep_sec = min(30, interval_sec)
+            finally:
+                db.close()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("Scheduled invalidation checker loop error: %s", exc)
+        await asyncio.sleep(sleep_sec)
+
+
 def _ensure_schema_columns() -> None:
     """Safely add new optional columns on existing MySQL/SQLite tables without dropping data."""
     inspector = inspect(engine)
@@ -325,6 +361,16 @@ def _ensure_schema_columns() -> None:
                 conn.execute(text("ALTER TABLE trade_setups ADD COLUMN tp50_hit_price DECIMAL(20, 8) NULL"))
             if "tp50_hit_pct" not in cols:
                 conn.execute(text("ALTER TABLE trade_setups ADD COLUMN tp50_hit_pct INT NULL"))
+            if "invalidation_price" not in cols:
+                conn.execute(text("ALTER TABLE trade_setups ADD COLUMN invalidation_price DECIMAL(20, 8) NULL"))
+            if "invalidation_status" not in cols:
+                conn.execute(text("ALTER TABLE trade_setups ADD COLUMN invalidation_status VARCHAR(24) NULL"))
+            if "invalidation_detail" not in cols:
+                conn.execute(text("ALTER TABLE trade_setups ADD COLUMN invalidation_detail TEXT NULL"))
+            if "invalidation_source" not in cols:
+                conn.execute(text("ALTER TABLE trade_setups ADD COLUMN invalidation_source VARCHAR(16) NULL"))
+            if "invalidation_checked_at" not in cols:
+                conn.execute(text("ALTER TABLE trade_setups ADD COLUMN invalidation_checked_at DATETIME NULL"))
             if engine.dialect.name == "mysql":
                 su_type = str(cols.get("strategy_used", {}).get("type", "")).upper()
                 if "40" in su_type:
@@ -384,9 +430,10 @@ async def lifespan(app: FastAPI):
 
     tasks: list[asyncio.Task] = []
     if settings.auto_start_scheduler:
-        log.info("Starting background scan & tracker schedulers...")
+        log.info("Starting background scan, tracker & invalidation schedulers...")
         tasks.append(asyncio.create_task(_scheduler_scan_loop()))
         tasks.append(asyncio.create_task(_scheduler_tracker_loop()))
+        tasks.append(asyncio.create_task(_scheduler_invalidation_loop()))
 
     yield
 
@@ -534,6 +581,8 @@ def get_scanner_status(db: Session = Depends(get_db)):
         "scan_interval_minutes": rt_cfg["scan_interval_minutes"],
         "top_n_pairs": rt_cfg["top_n_pairs"],
         "tracker_interval_seconds": rt_cfg["tracker_interval_seconds"],
+        "invalidation_check_enabled": rt_cfg["invalidation_check_enabled"],
+        "invalidation_check_interval_seconds": rt_cfg["invalidation_check_interval_seconds"],
         "bep_suggest_tp_pct": rt_cfg["bep_suggest_tp_pct"],
         "mexc_base_url": rt_cfg["mexc_base_url"],
         "active_strategies": rt_cfg["active_strategies"],
@@ -635,6 +684,18 @@ def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Depends(g
         _upsert_setting(db, "scan_interval_minutes", str(body.scan_interval_minutes))
     if body.tracker_interval_seconds is not None:
         _upsert_setting(db, "tracker_interval_seconds", str(body.tracker_interval_seconds))
+    if body.invalidation_check_enabled is not None:
+        _upsert_setting(
+            db,
+            "invalidation_check_enabled",
+            "true" if body.invalidation_check_enabled else "false",
+        )
+    if body.invalidation_check_interval_seconds is not None:
+        _upsert_setting(
+            db,
+            "invalidation_check_interval_seconds",
+            str(body.invalidation_check_interval_seconds),
+        )
     if body.bep_suggest_tp_pct is not None:
         _upsert_setting(db, "bep_suggest_tp_pct", str(body.bep_suggest_tp_pct))
     if body.active_strategies is not None:
@@ -900,6 +961,49 @@ async def trigger_tracker_now(db: Session = Depends(get_db)):
     except Exception as exc:
         _last_tracker_error = f"Tracker gagal memeriksa MEXC ({rt_cfg['mexc_base_url']}): {exc}"
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=_last_tracker_error) from exc
+
+
+@app.post("/api/setups/check-invalidation")
+async def trigger_invalidation_check_now(db: Session = Depends(get_db)):
+    """Manually trigger deterministic invalidation check (Option 1) for all active setups."""
+    rt_cfg = resolve_runtime_settings(db)
+    try:
+        async with MexcPublicClient(
+            base_url=rt_cfg["mexc_base_url"],
+            proxy_url=rt_cfg["mexc_proxy_url"],
+            max_concurrency=rt_cfg["mexc_max_concurrency"],
+        ) as mexc:
+            stats = await check_setups_invalidation(db, mexc)
+        return {"status": "COMPLETED", **stats}
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Gagal memeriksa invalidasi setup: {exc}",
+        ) from exc
+
+
+@app.post("/api/setups/{setup_id}/check-invalidation-ai")
+async def trigger_setup_invalidation_ai(setup_id: int, db: Session = Depends(get_db)):
+    """On-demand AI evaluation (Option 2) of whether an active setup is still valid or invalidated."""
+    setup = db.query(TradeSetup).filter(TradeSetup.id == setup_id).first()
+    if not setup:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Setup tidak ditemukan.")
+    rt_cfg = resolve_runtime_settings(db)
+    try:
+        async with MexcPublicClient(
+            base_url=rt_cfg["mexc_base_url"],
+            proxy_url=rt_cfg["mexc_proxy_url"],
+            max_concurrency=rt_cfg["mexc_max_concurrency"],
+        ) as mexc:
+            result = await evaluate_setup_invalidation_with_ai(db, setup, mexc)
+        return result
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Gagal evaluasi invalidasi AI: {exc}",
+        ) from exc
 
 
 # --- Trade Setups Endpoints ---

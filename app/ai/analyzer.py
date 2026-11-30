@@ -209,7 +209,21 @@ def _build_strict_decision_json_schema() -> dict[str, Any]:
         "take_profit": {"type": ["number", "null"]},
         "risk_reward_ratio": {"type": ["number", "null"]},
         "confidence": {"type": "integer", "minimum": 0, "maximum": 100},
-        "invalidation_reason": {"type": "string"},
+        "invalidation_reason": {
+            "type": "string",
+            "description": (
+                "Untuk LONG/SHORT: jelaskan kondisi konkret yang membatalkan setup ini "
+                "(mis. candle close menembus level SL/support/resistance kunci atau struktur tren patah sebelum entry). "
+                "Untuk NO_TRADE: jelaskan alasan utama setup ditolak. Dilarang mengisi null, None, N/A, atau string kosong."
+            ),
+        },
+        "invalidation_price": {
+            "type": ["number", "null"],
+            "description": (
+                "Opsional: level harga invalidasi spesifik jika berbeda dari stop_loss "
+                "(mis. support/resistance struktur yang membatalkan setup bila ditembus close candle); null jika sama dengan stop_loss atau NO_TRADE."
+            ),
+        },
         "rationale": {"type": "string"},
     }
     return {
@@ -323,6 +337,9 @@ async def analyze_market_snapshot(
         f"- market_ticker.open_interest_usdt, oi_to_volume_ratio, funding_rate_pct, funding_extreme: normalisasi OI & status funding.\n"
         f"Instruksi Evaluasi Berurutan: Isi terlebih dahulu htf_analysis, ltf_trigger_analysis, dan checklist secara objektif "
         f"berdasarkan aturan strategi, baru kemudian tentukan market_regime, decision, level harga, dan confidence. "
+        f"Aturan invalidation_reason: Untuk decision LONG/SHORT, WAJIB isi kondisi konkret yang membatalkan setup "
+        f"(mis. candle close menembus level SL atau struktur kunci sebelum entry) dalam Bahasa Indonesia singkat; "
+        f"JANGAN pernah mengisi 'null', 'None', 'N/A', '-', atau kosong. Untuk NO_TRADE, isi alasan utama penolakan. "
         f"{confidence_instruction}\n"
         f"Kembalikan HANYA JSON valid sesuai schema ini:\n{schema_json_str}\n\n"
         f"MARKET SNAPSHOT:\n{json.dumps(snapshot, ensure_ascii=False)}"

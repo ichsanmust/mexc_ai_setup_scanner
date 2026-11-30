@@ -277,6 +277,18 @@ def seed_all(db: Session) -> None:
         str(settings.tracker_interval_seconds),
         "Interval pengecekan outcome setup OPEN dalam detik",
     )
+    _upsert_default_setting(
+        db,
+        "invalidation_check_enabled",
+        "true" if settings.invalidation_check_enabled else "false",
+        "Aktifkan auto cek invalidasi setup aktif berbasis candle live (gratis/non-AI)",
+    )
+    _upsert_default_setting(
+        db,
+        "invalidation_check_interval_seconds",
+        str(settings.invalidation_check_interval_seconds),
+        "Interval auto cek invalidasi setup aktif dalam detik (30-3600)",
+    )
     # Remove obsolete global timeframe/kline/expiry records (now managed strictly per strategy)
     db.query(AppSetting).filter(
         AppSetting.key.in_(["htf_interval", "ltf_interval", "kline_limit", "setup_expiry_hours"])

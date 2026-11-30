@@ -2108,6 +2108,19 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
       }
 
       const freshTag = fresh ? `<span class="badge badge-fresh">BARU</span>` : "";
+      let invBadgeHtml = "";
+      if (ACTIVE_STATUS_SET.has(s.status) && s.invalidation_status) {
+        const invSt = String(s.invalidation_status).toUpperCase();
+        const invSrc = s.invalidation_source || "AUTO";
+        const invTip = `${s.invalidation_detail || s.invalidation_reason || ""}${
+          s.invalidation_checked_at ? ` • Dicek: ${formatJakartaDateTime(s.invalidation_checked_at)}` : ""
+        }`;
+        if (invSt === "INVALIDATED") {
+          invBadgeHtml = `<div class="inv-row-alert" title="${escapeHtml(invTip)}"><span class="badge badge-inv-invalid">&#9888; INVALID (${escapeHtml(invSrc)})</span></div>`;
+        } else if (invSt === "WARNING") {
+          invBadgeHtml = `<div class="inv-row-alert" title="${escapeHtml(invTip)}"><span class="badge badge-inv-warn">&#9888; WASPADA (${escapeHtml(invSrc)})</span></div>`;
+        }
+      }
 
       return `
         <tr class="${selectedCls} ${changedCls}" data-id="${s.id}">
@@ -2145,6 +2158,7 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
           </td>
           <td>
             ${statusBadge(s)}
+            ${invBadgeHtml}
             ${transitionHtml}
           </td>
           <td>
@@ -3209,7 +3223,13 @@ function selectSetup(setup) {
     bindEvalSettingsToggle(scanRefBox, "detailScanSettingsExpanded");
   }
   document.getElementById("d-rationale").textContent = setup.rationale;
-  document.getElementById("d-invalidation").textContent = setup.invalidation_reason;
+  const rawInv = String(setup.invalidation_reason ?? "").trim();
+  const isPlaceholderInv = /^(null|none|n\/a|na|nil|undefined|-|tidak ada)\.?$/i.test(rawInv);
+  document.getElementById("d-invalidation").textContent =
+    rawInv && !isPlaceholderInv
+      ? rawInv
+      : `Setup batal jika harga menembus Stop Loss (${fmtPrice(setup.stop_loss)}) atau struktur tren patah sebelum entry.`;
+  renderSetupInvalidationUI(setup);
 
   const reasonBox = document.getElementById("d-ai-reasoning");
   if (reasonBox) {
@@ -3260,6 +3280,125 @@ function selectSetup(setup) {
 
   renderSetupHistory(setup);
   renderSetupChart(setup);
+}
+
+function renderSetupInvalidationUI(setup) {
+  const banner = document.getElementById("d-invalidation-banner");
+  const badge = document.getElementById("d-invalidation-badge");
+  const metaEl = document.getElementById("d-invalidation-meta");
+  const aiBtn = document.getElementById("btn-check-invalidation-ai");
+  const isActive = Boolean(setup && ACTIVE_STATUS_SET.has(setup.status));
+
+  if (aiBtn) {
+    aiBtn.classList.toggle("hidden", !isActive);
+  }
+
+  const invSt = String(setup?.invalidation_status || "").toUpperCase();
+  const invSrc = setup?.invalidation_source || "AUTO";
+  const invDetail = String(setup?.invalidation_detail || "").trim();
+  const checkedStr = setup?.invalidation_checked_at
+    ? formatJakartaDateTime(setup.invalidation_checked_at)
+    : "";
+
+  if (badge) {
+    badge.className = "badge hidden";
+    if (invSt === "INVALIDATED") {
+      badge.className = "badge badge-inv-invalid";
+      badge.textContent = `INVALID (${invSrc})`;
+    } else if (invSt === "WARNING") {
+      badge.className = "badge badge-inv-warn";
+      badge.textContent = `WASPADA (${invSrc})`;
+    } else if (invSt === "VALID") {
+      badge.className = "badge badge-inv-valid";
+      badge.textContent = `VALID (${invSrc})`;
+    }
+  }
+
+  if (metaEl) {
+    if (invSt && (invDetail || checkedStr)) {
+      const parts = [];
+      if (checkedStr) parts.push(`Terakhir dicek (${invSrc}): ${checkedStr}`);
+      if (invDetail) parts.push(invDetail);
+      metaEl.textContent = parts.join(" • ");
+      metaEl.classList.remove("hidden");
+    } else {
+      metaEl.textContent = "";
+      metaEl.classList.add("hidden");
+    }
+  }
+
+  if (banner) {
+    if (isActive && (invSt === "INVALIDATED" || invSt === "WARNING")) {
+      const isInv = invSt === "INVALIDATED";
+      const stageTag =
+        setup.status === "OPEN" || setup.status === "EXTENDED"
+          ? "Setup Masih OPEN"
+          : `Posisi Sudah Entry (${setup.status})`;
+      const titleText = isInv
+        ? `Peringatan Invalidasi Setup (${invSrc}) — ${stageTag}`
+        : `Waspada Validitas Setup (${invSrc}) — ${stageTag}`;
+      banner.className = `invalidation-banner ${isInv ? "" : "is-warning"}`.trim();
+      banner.innerHTML = `
+        <div class="bep-suggest-text">
+          <strong>${escapeHtml(titleText)}</strong>
+          <span>${escapeHtml(invDetail || setup.invalidation_reason || "-")}${
+            checkedStr ? ` &bull; <b>${escapeHtml(checkedStr)}</b>` : ""
+          }</span>
+        </div>
+        <button type="button" id="btn-banner-recheck-ai" class="btn btn-secondary btn-sm">Cek Ulang (AI)</button>
+      `;
+      document.getElementById("btn-banner-recheck-ai")?.addEventListener("click", () => {
+        triggerSelectedSetupInvalidationAI();
+      });
+    } else {
+      banner.className = "invalidation-banner hidden";
+      banner.innerHTML = "";
+    }
+  }
+}
+
+async function triggerSelectedSetupInvalidationAI() {
+  const setup = state.selectedSetup;
+  if (!setup) return;
+  const aiBtn = document.getElementById("btn-check-invalidation-ai");
+  const bannerBtn = document.getElementById("btn-banner-recheck-ai");
+  const origLabel = aiBtn ? aiBtn.textContent : "Cek Validitas (AI)";
+  if (aiBtn) {
+    aiBtn.disabled = true;
+    aiBtn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span>Mengecek AI...`;
+  }
+  if (bannerBtn) {
+    bannerBtn.disabled = true;
+    bannerBtn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span>Mengecek AI...`;
+  }
+  try {
+    const res = await apiRequest(`/api/setups/${setup.id}/check-invalidation-ai`, {
+      method: "POST",
+    });
+    const updatedFields = {
+      invalidation_status: res.invalidation_status,
+      invalidation_detail: res.invalidation_detail,
+      invalidation_source: res.invalidation_source || "AI",
+      invalidation_checked_at: res.invalidation_checked_at,
+    };
+    Object.assign(setup, updatedFields);
+    const inList = (state.setups || []).find((x) => x.id === setup.id);
+    if (inList) Object.assign(inList, updatedFields);
+    renderSetupInvalidationUI(setup);
+    loadSetups({ silentSound: true });
+    const st = String(res.invalidation_status || "VALID").toUpperCase();
+    showToast(
+      `Hasil Cek AI (${setup.symbol}): ${st} — ${res.invalidation_detail || ""}`,
+      st === "INVALIDATED"
+    );
+  } catch (err) {
+    showToast(`Gagal cek invalidasi AI: ${err.message}`, true);
+  } finally {
+    if (aiBtn) {
+      aiBtn.disabled = false;
+      aiBtn.textContent = origLabel;
+    }
+  }
 }
 
 function renderSetupHistory(setup) {
@@ -3905,6 +4044,15 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   document.getElementById("cfg-scan-interval").value = scannerCfg.scan_interval_minutes;
   syncScanIntervalState();
   document.getElementById("cfg-tracker-interval").value = scannerCfg.tracker_interval_seconds;
+  const invEnabledEl = document.getElementById("cfg-invalidation-check-enabled");
+  const invIntervalEl = document.getElementById("cfg-invalidation-check-interval");
+  if (invEnabledEl) {
+    invEnabledEl.checked = scannerCfg.invalidation_check_enabled ?? true;
+  }
+  if (invIntervalEl) {
+    invIntervalEl.value = scannerCfg.invalidation_check_interval_seconds ?? 300;
+    invIntervalEl.disabled = invEnabledEl ? !invEnabledEl.checked : false;
+  }
   const bepPctEl = document.getElementById("cfg-bep-suggest-tp-pct");
   state.bepSuggestTpPct = scannerCfg.bep_suggest_tp_pct ?? 50;
   if (bepPctEl) bepPctEl.value = state.bepSuggestTpPct;
@@ -4387,6 +4535,8 @@ async function saveScannerSettings() {
     auto_scan_enabled: autoScan,
     scan_interval_minutes: parseNumField("cfg-scan-interval"),
     tracker_interval_seconds: parseNumField("cfg-tracker-interval"),
+    invalidation_check_enabled: document.getElementById("cfg-invalidation-check-enabled")?.checked ?? true,
+    invalidation_check_interval_seconds: parseNumField("cfg-invalidation-check-interval"),
     bep_suggest_tp_pct: parseNumField("cfg-bep-suggest-tp-pct"),
     pair_selection_mode: pairSelectionMode,
     selected_pairs: state.selectedPairs,
@@ -5090,6 +5240,13 @@ function wireEvents() {
   });
 
   document.getElementById("btn-mark-skipped").addEventListener("click", () => updateManualStatus("MANUAL_SKIPPED"));
+  document.getElementById("btn-check-invalidation-ai")?.addEventListener("click", () => {
+    triggerSelectedSetupInvalidationAI();
+  });
+  document.getElementById("cfg-invalidation-check-enabled")?.addEventListener("change", (ev) => {
+    const invInt = document.getElementById("cfg-invalidation-check-interval");
+    if (invInt) invInt.disabled = !ev.target.checked;
+  });
   document.getElementById("btn-open-edit-status").addEventListener("click", () => {
     if (state.selectedSetup) openEditStatusModal(state.selectedSetup);
   });

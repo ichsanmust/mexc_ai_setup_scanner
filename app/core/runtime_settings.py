@@ -20,6 +20,8 @@ RUNTIME_SETTING_KEYS = [
     "top_n_pairs",
     "scan_interval_minutes",
     "tracker_interval_seconds",
+    "invalidation_check_enabled",
+    "invalidation_check_interval_seconds",
     "bep_suggest_tp_pct",
     "active_strategies",
     "min_24h_quote_volume",
@@ -138,6 +140,15 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         "scan_interval_minutes": _parse_int(rows.get("scan_interval_minutes"), settings.scan_interval_minutes, 1, 1440),
         "tracker_interval_seconds": _parse_int(
             rows.get("tracker_interval_seconds"), settings.tracker_interval_seconds, 15, 3600
+        ),
+        "invalidation_check_enabled": _parse_bool(
+            rows.get("invalidation_check_enabled"), settings.invalidation_check_enabled
+        ),
+        "invalidation_check_interval_seconds": _parse_int(
+            rows.get("invalidation_check_interval_seconds"),
+            settings.invalidation_check_interval_seconds,
+            30,
+            3600,
         ),
         "bep_suggest_tp_pct": _parse_int(
             rows.get("bep_suggest_tp_pct"), settings.bep_suggest_tp_pct, 0, 95

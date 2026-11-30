@@ -63,6 +63,7 @@ class AISetupDecision(BaseModel):
     risk_reward_ratio: Optional[float] = None
     confidence: int = Field(..., ge=0, le=100)
     invalidation_reason: str
+    invalidation_price: Optional[float] = None
     rationale: str
 
 
@@ -86,6 +87,11 @@ class SetupOut(BaseModel):
     llm_provider: Optional[str] = None
     llm_model: Optional[str] = None
     invalidation_reason: str
+    invalidation_price: Optional[float] = None
+    invalidation_status: Optional[str] = None
+    invalidation_detail: Optional[str] = None
+    invalidation_source: Optional[str] = None
+    invalidation_checked_at: Optional[datetime] = None
     rationale: str
     status: str
     entry_hit_at: Optional[datetime] = None
@@ -410,6 +416,8 @@ class ScannerSettingsOut(BaseModel):
     auto_use_ai_ranking: bool = True
     scan_interval_minutes: int
     tracker_interval_seconds: int
+    invalidation_check_enabled: bool = True
+    invalidation_check_interval_seconds: int = 300
     bep_suggest_tp_pct: int = 50
     active_strategies: list[str]
     min_24h_quote_volume: float
@@ -437,6 +445,8 @@ class ScannerSettingsUpdate(BaseModel):
     top_n_pairs: Optional[int] = Field(default=None, ge=1, le=100)
     scan_interval_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
     tracker_interval_seconds: Optional[int] = Field(default=None, ge=15, le=3600)
+    invalidation_check_enabled: Optional[bool] = None
+    invalidation_check_interval_seconds: Optional[int] = Field(default=None, ge=30, le=3600)
     bep_suggest_tp_pct: Optional[int] = Field(default=None, ge=0, le=95)
     active_strategies: Optional[list[str]] = None
     min_24h_quote_volume: Optional[float] = Field(default=None, ge=0.0)
