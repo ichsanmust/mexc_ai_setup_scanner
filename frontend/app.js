@@ -6066,10 +6066,227 @@ async function ensureAuthenticated() {
   });
 }
 
+const GLOBAL_MARKET_SESSIONS = [
+  {
+    id: "sydney",
+    name: "Sydney",
+    exchange: "ASX",
+    timeZone: "Australia/Sydney",
+    openMin: 10 * 60,
+    closeMin: 16 * 60,
+  },
+  {
+    id: "tokyo",
+    name: "Tokyo",
+    exchange: "TSE",
+    timeZone: "Asia/Tokyo",
+    openMin: 9 * 60,
+    closeMin: 15 * 60 + 30,
+    breakStartMin: 11 * 60 + 30,
+    breakEndMin: 12 * 60 + 30,
+  },
+  {
+    id: "london",
+    name: "London",
+    exchange: "LSE",
+    timeZone: "Europe/London",
+    openMin: 8 * 60,
+    closeMin: 16 * 60 + 30,
+  },
+  {
+    id: "new_york",
+    name: "New York",
+    exchange: "NYSE",
+    timeZone: "America/New_York",
+    openMin: 9 * 60 + 30,
+    closeMin: 16 * 60,
+  },
+];
+
+let _marketSessionsTimer = null;
+
+function getTimezoneParts(date, timeZone) {
+  const fmt = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+  const map = {};
+  for (const p of fmt.formatToParts(date)) {
+    map[p.type] = p.value;
+  }
+  const hour = Number(map.hour) % 24;
+  const minute = Number(map.minute);
+  const second = Number(map.second);
+  const asUtc = Date.UTC(
+    Number(map.year),
+    Number(map.month) - 1,
+    Number(map.day),
+    hour,
+    minute,
+    second
+  );
+  return {
+    weekday: map.weekday,
+    hour,
+    minute,
+    second,
+    totalMin: hour * 60 + minute,
+    offsetMin: Math.round((asUtc - date.getTime()) / 60000),
+  };
+}
+
+function formatMinutesHHMM(totalMin) {
+  const norm = ((totalMin % 1440) + 1440) % 1440;
+  const h = String(Math.floor(norm / 60)).padStart(2, "0");
+  const m = String(norm % 60).padStart(2, "0");
+  return `${h}:${m}`;
+}
+
+function formatSessionCountdown(totalMinutes) {
+  const mins = Math.max(1, Math.round(totalMinutes));
+  const days = Math.floor(mins / 1440);
+  const hours = Math.floor((mins % 1440) / 60);
+  const remMins = mins % 60;
+  if (days >= 1) {
+    return hours > 0 ? `${days}h ${hours}j` : `${days} hari`;
+  }
+  if (hours >= 1) {
+    return remMins > 0 ? `${hours}j ${remMins}m` : `${hours}j`;
+  }
+  return `${remMins}m`;
+}
+
+function evaluateMarketSession(session, now, wibOffsetMin) {
+  const local = getTimezoneParts(now, session.timeZone);
+  const deltaMin = wibOffsetMin - local.offsetMin;
+  const wibRange = `${formatMinutesHHMM(session.openMin + deltaMin)}–${formatMinutesHHMM(
+    session.closeMin + deltaMin
+  )} WIB`;
+  const localClock = `${String(local.hour).padStart(2, "0")}:${String(local.minute).padStart(2, "0")}`;
+
+  const isWeekend = local.weekday === "Sat" || local.weekday === "Sun";
+  let status = "closed"; // open | break | soon | closed
+  let pillLabel = "TUTUP";
+  let countdownText = "";
+
+  if (isWeekend) {
+    const daysToMon = local.weekday === "Sat" ? 2 : 1;
+    const minsToOpen = daysToMon * 1440 - local.totalMin + session.openMin;
+    countdownText = `Buka ${formatSessionCountdown(minsToOpen)}`;
+  } else if (
+    session.breakStartMin !== undefined &&
+    local.totalMin >= session.breakStartMin &&
+    local.totalMin < session.breakEndMin
+  ) {
+    status = "break";
+    pillLabel = "ISTIRAHAT";
+    countdownText = `Lanjut ${formatSessionCountdown(session.breakEndMin - local.totalMin)}`;
+  } else if (local.totalMin >= session.openMin && local.totalMin < session.closeMin) {
+    status = "open";
+    pillLabel = "BUKA";
+    countdownText = `Tutup ${formatSessionCountdown(session.closeMin - local.totalMin)}`;
+  } else if (local.totalMin < session.openMin) {
+    const diff = session.openMin - local.totalMin;
+    if (diff <= 30) {
+      status = "soon";
+      pillLabel = "SEGERA";
+    }
+    countdownText = `Buka ${formatSessionCountdown(diff)}`;
+  } else {
+    const daysToNext = local.weekday === "Fri" ? 3 : 1;
+    const minsToNext = daysToNext * 1440 - local.totalMin + session.openMin;
+    countdownText = `Buka ${formatSessionCountdown(minsToNext)}`;
+  }
+
+  return {
+    ...session,
+    status,
+    pillLabel,
+    countdownText,
+    wibRange,
+    localClock,
+    localWeekday: local.weekday,
+  };
+}
+
+function renderMarketSessionsBar() {
+  const clockEl = document.getElementById("market-wib-clock");
+  const listEl = document.getElementById("market-sessions-list");
+  const overlapEl = document.getElementById("market-overlap-badge");
+  if (!clockEl || !listEl) return;
+
+  const now = new Date();
+  const wib = getTimezoneParts(now, JAKARTA_TZ);
+  clockEl.textContent = `${String(wib.hour).padStart(2, "0")}:${String(wib.minute).padStart(
+    2,
+    "0"
+  )}:${String(wib.second).padStart(2, "0")} WIB`;
+
+  const evaluated = GLOBAL_MARKET_SESSIONS.map((s) => evaluateMarketSession(s, now, wib.offsetMin));
+
+  if (overlapEl) {
+    const byId = Object.fromEntries(evaluated.map((s) => [s.id, s]));
+    if (byId.london?.status === "open" && byId.new_york?.status === "open") {
+      overlapEl.textContent = "Overlap London–NY";
+      overlapEl.title = "Bursa London & New York sedang buka bersamaan (volatilitas tertinggi)";
+      overlapEl.classList.remove("hidden");
+    } else if (byId.sydney?.status === "open" && byId.tokyo?.status === "open") {
+      overlapEl.textContent = "Overlap Asia–Pasifik";
+      overlapEl.title = "Bursa Sydney & Tokyo sedang buka bersamaan";
+      overlapEl.classList.remove("hidden");
+    } else {
+      overlapEl.classList.add("hidden");
+    }
+  }
+
+  listEl.innerHTML = evaluated
+    .map((s) => {
+      const cls =
+        s.status === "open"
+          ? "is-open"
+          : s.status === "break"
+            ? "is-break"
+            : s.status === "soon"
+              ? "is-soon"
+              : "";
+      const tip = `${s.name} (${s.exchange}) • Jam lokal: ${s.localWeekday} ${s.localClock} • Jadwal WIB: ${s.wibRange} • ${s.pillLabel} (${s.countdownText})`;
+      return `
+        <div class="market-session-item ${cls}" title="${escapeHtml(tip)}">
+          <div class="market-session-main">
+            <span class="market-session-dot" aria-hidden="true"></span>
+            <div class="market-session-info">
+              <span class="market-session-name">${escapeHtml(s.name)} <small>(${escapeHtml(s.exchange)})</small></span>
+              <span class="market-session-hours">${escapeHtml(s.wibRange)}</span>
+            </div>
+          </div>
+          <div class="market-session-status">
+            <span class="market-session-pill">${escapeHtml(s.pillLabel)}</span>
+            <span class="market-session-countdown">${escapeHtml(s.countdownText)}</span>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function initMarketSessionsBar() {
+  renderMarketSessionsBar();
+  if (_marketSessionsTimer) clearInterval(_marketSessionsTimer);
+  _marketSessionsTimer = setInterval(renderMarketSessionsBar, 1000);
+}
+
 async function bootstrap() {
   wireAuthUI();
   renderThemeToggleButton();
   renderSoundToggleButton();
+  initMarketSessionsBar();
   document.addEventListener("pointerdown", unlockAudioContext, { once: true, passive: true });
   document.addEventListener("keydown", unlockAudioContext, { once: true, passive: true });
   const savedBtcCollapsed = localStorage.getItem(BTC_MOVER_COLLAPSED_KEY) === "1";
