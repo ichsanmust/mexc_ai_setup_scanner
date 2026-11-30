@@ -545,7 +545,14 @@ async function loadHealthAndStatus() {
     hideErrorBanner();
   }
   updateTopbarOverflow();
-  syncScanButtonsState(scannerStatus.is_running);
+  if (scannerStatus.is_running) {
+    state.scanStartingUntilMs = 0;
+  }
+  const effectiveRunning = Boolean(
+    scannerStatus.is_running ||
+    (state.scanStartingUntilMs && Date.now() < state.scanStartingUntilMs)
+  );
+  syncScanButtonsState(effectiveRunning);
   return scannerStatus;
 }
 
@@ -5056,26 +5063,37 @@ function wireEvents() {
   async function executeRunScan() {
     try {
       hideErrorBanner();
+      state.scanStartingUntilMs = Date.now() + 8000;
       syncScanButtonsState(true);
       const res = await apiRequest("/api/scanner/run", { method: "POST" });
       showToast(res.message);
 
       if (!res.started) {
+        state.scanStartingUntilMs = 0;
         const stNow = await loadHealthAndStatus();
         syncScanButtonsState(stNow?.is_running);
         return;
       }
 
+      if (state.scanPollTimer) {
+        clearInterval(state.scanPollTimer);
+        state.scanPollTimer = null;
+      }
+
       const prevRunId = res.prev_run_id || 0;
       let checks = 0;
+      let consecutiveErrors = 0;
       const timer = setInterval(async () => {
         checks += 1;
         try {
           const st = await loadHealthAndStatus();
+          consecutiveErrors = 0;
           const latest = st.recent_runs && st.recent_runs[0];
           const hasFinishedNewRun = latest && latest.id > prevRunId && latest.status !== "RUNNING";
-          if ((!st.is_running && (hasFinishedNewRun || checks >= 5)) || checks >= 300) {
+          if (!st.is_running && (hasFinishedNewRun || checks >= 5)) {
             clearInterval(timer);
+            if (state.scanPollTimer === timer) state.scanPollTimer = null;
+            state.scanStartingUntilMs = 0;
             syncScanButtonsState(false);
             await Promise.all([loadSetups({ silentSound: true }), loadAnalytics()]);
             if (latest && latest.status === "FAILED") {
@@ -5092,12 +5110,16 @@ function wireEvents() {
             }
           }
         } catch (pollErr) {
-          clearInterval(timer);
-          syncScanButtonsState(false);
-          showErrorBanner("Gagal Memantau Status Scan", pollErr.message);
+          consecutiveErrors += 1;
+          if (consecutiveErrors >= 5) {
+            showErrorBanner("Gangguan Koneksi Memantau Scan", pollErr.message);
+          }
+          // Jangan paksa enable tombol saat koneksi sempat putus; tunggu poll berikutnya memulihkan status aktual.
         }
       }, 2000);
+      state.scanPollTimer = timer;
     } catch (err) {
+      state.scanStartingUntilMs = 0;
       syncScanButtonsState(false);
       showErrorBanner("Gagal Menjalankan Scan", err.message);
       showToast(err.message, true);
