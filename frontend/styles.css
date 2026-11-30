@@ -1660,7 +1660,7 @@ textarea:focus {
   border-radius: 8px;
   padding: 8px 10px;
 }
-.level-box span { display: block; font-size: 11.5px; color: var(--muted); }
+.level-box > span { display: block; font-size: 11.5px; color: var(--muted); }
 .level-box strong { font-size: 14px; color: var(--text); }
 .level-value-row {
   display: flex;
@@ -2728,15 +2728,40 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  margin-top: 5px;
-  padding-top: 5px;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
   border-top: 1px dashed var(--border);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+}
+.level-sub-row .subtitle-sm {
+  display: block;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.level-sub-row .subtitle-sm span {
+  display: inline;
+  font-size: inherit;
+  color: inherit;
+}
+.level-sub-row strong {
+  font-size: 12px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.level-box .level-sub-row strong.text-amber {
+  color: #b45309;
 }
 .copy-btn-xs {
-  padding: 1px 6px;
+  padding: 2px 8px;
   font-size: 10.5px;
+  line-height: 1.2;
+  flex-shrink: 0;
 }
 
 .confirm-scan-summary {
@@ -3652,6 +3677,9 @@ html[data-theme="dark"] .text-green,
 html[data-theme="dark"] .level-tp strong,
 html[data-theme="dark"] .key-status {
   color: #4ade80;
+}
+html[data-theme="dark"] .level-box .level-sub-row strong.text-amber {
+  color: #fbbf24;
 }
 html[data-theme="dark"] .text-red,
 html[data-theme="dark"] .level-sl strong,
