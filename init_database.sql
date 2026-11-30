@@ -172,7 +172,17 @@ INSERT IGNORE INTO `ai_models` (`name`, `model_id`, `provider`, `description`, `
 ('Google Gemma 4 26B A4B [Free]', 'google/gemma-4-26b-a4b-it:free', 'openrouter', 'Free - Google Gemma 4 26B MoE cepat & gratis, mendukung response_format.', 0, 0),
 ('Ling 3.2 Flash [Free]', 'inclusionai/ling-3.2-flash:free', 'openrouter', 'Free - Gratis, mendukung response_format & structured_outputs (context 1M).', 0, 0),
 ('NVIDIA Nemotron 3.5 Lightning [Free]', 'nvidia/nemotron-3.5-lightning:free', 'openrouter', 'Free - Gratis, inferensi cepat (fallback JSON prompt).', 0, 0),
-('NVIDIA Nemotron 3 Ultra [Free]', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'openrouter', 'Free - Gratis, model reasoning besar (fallback JSON prompt).', 0, 0);
+('NVIDIA Nemotron 3 Ultra [Free]', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'openrouter', 'Free - Gratis, model reasoning besar (fallback JSON prompt).', 0, 0),
+('anthropic/claude-haiku-5.5', 'anthropic/claude-haiku-5.5', 'openrouter', NULL, 0, 1),
+('deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash-1017', 'custom', 'Flash', 0, 1),
+('deepseek/deepseek-v3.2', 'deepseek/deepseek-v3.2', 'custom', 'Menengah', 0, 1),
+('deepseek/deepseek-v4-pro-20260423', 'deepseek/deepseek-v4-pro-20260423', 'custom', 'Terbaik', 0, 1),
+('qwen/qwen3.5-397b-a17b', 'qwen/qwen3.5-397b-a17b', 'custom', 'Terbaik', 0, 1),
+('qwen/qwen3-next-80b-a3b-instruct', 'qwen/qwen3-next-80b-a3b-instruct', 'custom', 'Seimbang', 0, 1),
+('qwen/qwen3.6-35b-a3b', 'qwen/qwen3.6-35b-a3b', 'custom', 'Terbaik', 0, 1),
+('qwen/qwen3.8-27b', 'qwen/qwen3.8-27b', 'custom', 'Menengah', 0, 1),
+('qwen/qwen3.8-flash', 'qwen/qwen3.8-flash', 'commandcode', 'flash', 0, 1),
+('qwen/qwen3.6-35b-a3b', 'qwen/qwen3.6-35b-a3b', 'commandcode', NULL, 0, 1);
 
 INSERT IGNORE INTO `app_settings` (`key`, `value`, `description`) VALUES
 ('llm_active_provider', 'commandcode', 'Provider LLM aktif: commandcode, openrouter, atau custom'),
@@ -195,6 +205,7 @@ INSERT IGNORE INTO `app_settings` (`key`, `value`, `description`) VALUES
 ('top_n_pairs', '30', 'Jumlah Top N pair berdasarkan volume 24 jam'),
 ('scan_interval_minutes', '15', 'Interval auto-scan dalam menit'),
 ('tracker_interval_seconds', '60', 'Interval pengecekan outcome setup OPEN (detik)'),
+('bep_suggest_tp_pct', '50', 'Persentase progres menuju TP (0-95%) untuk penanda & saran pindahkan SL ke BEP'),
 ('active_strategies', 'INTRADAY_BREAKOUT_RETEST', 'Daftar strategi aktif'),
 ('min_24h_quote_volume', '5000000', 'Filter minimal volume quote 24 jam (USDT)'),
 ('max_24h_quote_volume', '0', 'Filter maksimal volume quote 24 jam (USDT, 0 = tanpa batas)'),
