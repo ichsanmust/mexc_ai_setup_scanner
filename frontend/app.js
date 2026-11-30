@@ -808,7 +808,6 @@ function buildScanSettingsHtml(cfg, fallbackStrategy) {
           ${item("Mode Scan", escapeHtml(cfg.scan_mode || "-"))}
           ${pairItem}
           ${item("Interval Scan", `<b>${cfg.scan_interval_minutes ?? "-"}m</b>`)}
-          ${item("Tracker", `<b>${cfg.tracker_interval_seconds ?? "-"}s</b>`)}
           ${item("Strategi Aktif", `<code>${escapeHtml(stratLabel)}</code>`)}
           ${item("Profil Risiko", `<b>${escapeHtml(cfg.risk_profile || "CONSERVATIVE")}</b>`)}
           ${volumeItem}
