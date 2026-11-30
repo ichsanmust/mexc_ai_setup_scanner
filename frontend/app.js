@@ -1754,7 +1754,12 @@ function renderRecentChangesStrip(changes = []) {
       if (isVeryRecent) freshCount += 1;
       const fromTxt = c.from_status && c.from_status !== c.to_status ? `${escapeHtml(c.from_status)} ` : "";
       const arrowTxt = fromTxt ? `<span class="change-arrow">&rarr;</span> ` : "";
-      const toLabel = c.event === "TP_BEFORE_ENTRY" && c.to_status === "OPEN" ? "TP NO ENTRY" : c.to_status;
+      const toLabel =
+        c.event === "TP_BEFORE_ENTRY" && c.to_status === "OPEN"
+          ? "TP NO ENTRY"
+          : c.event === "TP_50_REACHED"
+            ? "≥TP • Saran SL→BEP"
+            : c.to_status;
       const rel = formatRelativeTimeId(c.at);
       return `
         <button type="button" class="change-chip ${isVeryRecent ? "is-fresh" : ""}" data-change-idx="${idx}" title="${escapeHtml(c.note || "Klik untuk fokus ke setup ini")}">
@@ -1832,10 +1837,13 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
     data = await apiRequest(`/api/setups?${params.toString()}`);
   }
 
-  // Detect live status transitions across refreshes or manual tracker runs
+  // Detect live status transitions & TP milestone (Saran SL->BEP) across refreshes or manual tracker runs
   const liveTransitions = [];
   const liveNewSetups = [];
+  const liveTp50Alerts = [];
   const nextKnown = { ...state.knownSetupStatuses };
+  const prevKnownTp50 = state.knownSetupTp50 || {};
+  const nextKnownTp50 = { ...prevKnownTp50 };
   for (const s of data.items || []) {
     const prevSt = state.knownSetupStatuses[s.id];
     if (state.hasLoadedSetupsOnce && prevSt && prevSt !== s.status) {
@@ -1846,7 +1854,18 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
       state.justChangedSetups[s.id] = { fromStatus: null, toStatus: s.status, atMs: Date.now(), isNew: true };
       liveNewSetups.push(`${s.symbol} ${s.decision}`);
     }
+    if (
+      state.hasLoadedSetupsOnce &&
+      s.tp50_hit_at &&
+      !prevKnownTp50[s.id] &&
+      !s.sl_bep_price &&
+      ACTIVE_STATUS_SET.has(s.status)
+    ) {
+      const pctTxt = s.tp50_hit_pct || 50;
+      liveTp50Alerts.push(`${s.symbol} (≥${pctTxt}% TP)`);
+    }
     nextKnown[s.id] = s.status;
+    if (s.tp50_hit_at) nextKnownTp50[s.id] = s.tp50_hit_at;
   }
   for (const ch of data.recent_changes || []) {
     const prevSt = state.knownSetupStatuses[ch.setup_id];
@@ -1860,6 +1879,7 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
     nextKnown[ch.setup_id] = ch.to_status;
   }
   state.knownSetupStatuses = nextKnown;
+  state.knownSetupTp50 = nextKnownTp50;
   state.hasLoadedSetupsOnce = true;
 
   if (liveTransitions.length) {
@@ -1868,6 +1888,14 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
     showToast(`Perubahan status: ${preview}${extra}`);
     if (!silentSound) {
       playNotificationSound(resolveTransitionSoundKind(liveTransitions));
+    }
+  }
+  if (liveTp50Alerts.length) {
+    const preview = liveTp50Alerts.slice(0, 2).join(", ");
+    const extra = liveTp50Alerts.length > 2 ? ` (+${liveTp50Alerts.length - 2} lagi)` : "";
+    showToast(`Saran SL \u2192 BEP: ${preview}${extra}`);
+    if (!silentSound && !liveTransitions.length) {
+      playNotificationSound("tp");
     }
   }
   if (liveNewSetups.length) {
@@ -1906,6 +1934,15 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
         const toTp = pnl >= 0;
         pnlHtml = `<div class="subtitle-sm" title="Pnl Persentase: progres harga dari Entry. 100% = TP tercapai, 100% ke SL = SL tercapai. Update mengikuti interval Check Outcomes.">Pnl Persentase:</div>
           <div class="${toTp ? "text-green" : "text-red"}"><b>${Math.abs(pnl).toFixed(2)}%</b> ${toTp ? "to TP" : "to SL"}</div>`;
+      }
+      let tp50Html = "";
+      if (s.tp50_hit_at) {
+        const pctLbl = s.tp50_hit_pct || 50;
+        const hitTime = formatJakartaShortTime(s.tp50_hit_at);
+        const needsBep = !s.sl_bep_price && ACTIVE_STATUS_SET.has(s.status);
+        tp50Html = needsBep
+          ? `<div class="tp50-row-alert" title="Sudah mencapai ${pctLbl}% menuju TP pada ${escapeHtml(formatJakartaDateTime(s.tp50_hit_at))}. Disarankan pindahkan SL ke BEP."><span class="badge badge-tp50">&ge;${pctLbl}% TP &bull; Saran SL&rarr;BEP</span><span class="subtitle-sm">${escapeHtml(hitTime)}</span></div>`
+          : `<div class="tp50-row-alert" title="Pernah mencapai ${pctLbl}% menuju TP pada ${escapeHtml(formatJakartaDateTime(s.tp50_hit_at))}."><span class="badge badge-tp50-done">&ge;${pctLbl}% TP (${escapeHtml(hitTime)})</span></div>`;
       }
       const meta = resolveSetupStrategyMeta(s);
       const holdHtml = meta.holdingPeriod
@@ -1983,6 +2020,7 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
             <strong>${Number(s.risk_reward_ratio).toFixed(2)}x</strong>
             <div class="subtitle-sm">Conf: <b>${s.confidence}%</b></div>
             ${pnlHtml}
+            ${tp50Html}
           </td>
           <td>
             ${statusBadge(s)}
@@ -2893,6 +2931,43 @@ function selectSetup(setup) {
     : fmtPrice(setup.stop_loss);
   document.getElementById("d-tp").textContent = fmtPrice(setup.take_profit);
   document.getElementById("d-rr-conf").textContent = `${Number(setup.risk_reward_ratio).toFixed(2)}R / ${setup.confidence}%`;
+  const bepBanner = document.getElementById("d-bep-suggest-banner");
+  if (bepBanner) {
+    if (setup.tp50_hit_at) {
+      const pctLbl = setup.tp50_hit_pct || 50;
+      const pxStr = setup.tp50_hit_price ? ` (${fmtPrice(setup.tp50_hit_price)})` : "";
+      const timeStr = formatJakartaDateTime(setup.tp50_hit_at);
+      const needsBep = !setup.sl_bep_price && ACTIVE_STATUS_SET.has(setup.status);
+      bepBanner.classList.remove("hidden");
+      bepBanner.classList.toggle("is-done", !needsBep);
+      if (needsBep) {
+        bepBanner.innerHTML = `
+          <div class="bep-suggest-text">
+            <strong>Sudah pernah mencapai &ge;${pctLbl}% to TP${escapeHtml(pxStr)}</strong>
+            <span>Tercapai pada <b>${escapeHtml(timeStr)}</b> &bull; Saran tindakan: pindahkan Stop Loss ke BEP.</span>
+          </div>
+          <button type="button" id="btn-quick-move-bep" class="btn btn-primary btn-sm">Pindahkan SL ke BEP</button>
+        `;
+        document.getElementById("btn-quick-move-bep")?.addEventListener("click", () => {
+          openEditStatusModal(setup, "MOVE_SL_BEP");
+        });
+      } else {
+        const bepDoneTxt = setup.sl_bep_price
+          ? ` &bull; SL-BEP sudah terpasang (${fmtPrice(setup.sl_bep_price)})`
+          : "";
+        bepBanner.innerHTML = `
+          <div class="bep-suggest-text">
+            <strong>Pernah mencapai &ge;${pctLbl}% to TP${escapeHtml(pxStr)}</strong>
+            <span>Tercapai pada <b>${escapeHtml(timeStr)}</b>${escapeHtml(bepDoneTxt)}</span>
+          </div>
+        `;
+      }
+    } else {
+      bepBanner.classList.add("hidden");
+      bepBanner.innerHTML = "";
+    }
+  }
+
   document.getElementById("d-regime").textContent = setup.market_regime;
   document.getElementById("d-ai-model").textContent = `${setup.llm_provider || "-"} / ${setup.llm_model || "-"}`;
   document.getElementById("d-expires").textContent = formatJakartaDateTime(setup.expires_at);
@@ -3143,14 +3218,18 @@ function syncEditStatusFields(setup) {
   }
 }
 
-function openEditStatusModal(setup) {
+function openEditStatusModal(setup, presetStatus = null) {
   if (!setup) return;
   state.editingSetup = setup;
   document.getElementById("edit-status-title").textContent = `Edit Status: ${setup.symbol} (${setup.decision})`;
 
   const sel = document.getElementById("edit-status-select");
-  const allowed = new Set(["OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN", "MANUAL_SKIPPED", "CLOSED_MANUAL_TP", "CLOSED_MANUAL_CL", "EXPIRED"]);
-  sel.value = allowed.has(setup.status) ? setup.status : "MANUAL_TAKEN";
+  const allowed = new Set(["OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN", "MANUAL_SKIPPED", "CLOSED_MANUAL_TP", "CLOSED_MANUAL_CL", "EXPIRED", "MOVE_SL_BEP"]);
+  if (presetStatus && allowed.has(presetStatus)) {
+    sel.value = presetStatus;
+  } else {
+    sel.value = allowed.has(setup.status) ? setup.status : "MANUAL_TAKEN";
+  }
 
   const meta = resolveSetupStrategyMeta(setup);
   const extInput = document.getElementById("edit-extend-hours");
@@ -3633,6 +3712,8 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   document.getElementById("cfg-scan-interval").value = scannerCfg.scan_interval_minutes;
   syncScanIntervalState();
   document.getElementById("cfg-tracker-interval").value = scannerCfg.tracker_interval_seconds;
+  const bepPctEl = document.getElementById("cfg-bep-suggest-tp-pct");
+  if (bepPctEl) bepPctEl.value = scannerCfg.bep_suggest_tp_pct ?? 50;
   document.getElementById("cfg-top-n-pairs").value = scannerCfg.top_n_pairs;
   document.getElementById("cfg-mexc-base-url").value = scannerCfg.mexc_base_url || "";
   document.getElementById("cfg-mexc-proxy-url").value = scannerCfg.mexc_proxy_url || "";
@@ -4112,6 +4193,7 @@ async function saveScannerSettings() {
     auto_scan_enabled: autoScan,
     scan_interval_minutes: parseNumField("cfg-scan-interval"),
     tracker_interval_seconds: parseNumField("cfg-tracker-interval"),
+    bep_suggest_tp_pct: parseNumField("cfg-bep-suggest-tp-pct"),
     pair_selection_mode: pairSelectionMode,
     selected_pairs: state.selectedPairs,
     top_n_pairs: parseNumField("cfg-top-n-pairs"),

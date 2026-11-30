@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     kline_limit: int = 250
     scan_interval_minutes: int = 15
     tracker_interval_seconds: int = 60
+    bep_suggest_tp_pct: int = 50
     setup_expiry_hours: int = 12
     active_strategies: str = "TREND_PULLBACK,BREAKOUT_MOMENTUM,MEAN_REVERSION_SCALP"
 

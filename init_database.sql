@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS `app_settings` (
   PRIMARY KEY (`key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 2b. Akun User Login (Bearer JWT Auth; akun default di-seed otomatis oleh app/seed.py atau via scripts/reset_password.py)
+-- 2b. Akun User Login (Bearer JWT Auth; buat/reset akun via scripts/reset_password.py --create)
 CREATE TABLE IF NOT EXISTS `users` (
   `id` INT NOT NULL AUTO_INCREMENT,
   `username` VARCHAR(64) NOT NULL,
@@ -119,6 +119,9 @@ CREATE TABLE IF NOT EXISTS `trade_setups` (
   `manual_entry_price` DECIMAL(20, 8) NULL,
   `sl_bep_price` DECIMAL(20, 8) NULL,
   `sl_bep_at` DATETIME NULL,
+  `tp50_hit_at` DATETIME NULL,
+  `tp50_hit_price` DECIMAL(20, 8) NULL,
+  `tp50_hit_pct` INT NULL,
   `manual_notes` TEXT NULL,
   `resolved_price` DECIMAL(20, 8) NULL,
   `resolved_at` DATETIME NULL,

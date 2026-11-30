@@ -214,6 +214,9 @@ def _setup_to_out(
         manual_entry_price=float(row.manual_entry_price) if row.manual_entry_price is not None else None,
         sl_bep_price=float(row.sl_bep_price) if row.sl_bep_price is not None else None,
         sl_bep_at=row.sl_bep_at,
+        tp50_hit_at=row.tp50_hit_at,
+        tp50_hit_price=float(row.tp50_hit_price) if row.tp50_hit_price is not None else None,
+        tp50_hit_pct=row.tp50_hit_pct,
         manual_notes=row.manual_notes,
         resolved_price=float(row.resolved_price) if row.resolved_price is not None else None,
         resolved_at=row.resolved_at,
@@ -316,6 +319,12 @@ def _ensure_schema_columns() -> None:
                 conn.execute(text("ALTER TABLE trade_setups ADD COLUMN sl_bep_price DECIMAL(20, 8) NULL"))
             if "sl_bep_at" not in cols:
                 conn.execute(text("ALTER TABLE trade_setups ADD COLUMN sl_bep_at DATETIME NULL"))
+            if "tp50_hit_at" not in cols:
+                conn.execute(text("ALTER TABLE trade_setups ADD COLUMN tp50_hit_at DATETIME NULL"))
+            if "tp50_hit_price" not in cols:
+                conn.execute(text("ALTER TABLE trade_setups ADD COLUMN tp50_hit_price DECIMAL(20, 8) NULL"))
+            if "tp50_hit_pct" not in cols:
+                conn.execute(text("ALTER TABLE trade_setups ADD COLUMN tp50_hit_pct INT NULL"))
             if engine.dialect.name == "mysql":
                 su_type = str(cols.get("strategy_used", {}).get("type", "")).upper()
                 if "40" in su_type:
@@ -625,6 +634,8 @@ def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Depends(g
         _upsert_setting(db, "scan_interval_minutes", str(body.scan_interval_minutes))
     if body.tracker_interval_seconds is not None:
         _upsert_setting(db, "tracker_interval_seconds", str(body.tracker_interval_seconds))
+    if body.bep_suggest_tp_pct is not None:
+        _upsert_setting(db, "bep_suggest_tp_pct", str(body.bep_suggest_tp_pct))
     if body.active_strategies is not None:
         selected_upper = [s.strip().upper() for s in body.active_strategies if s.strip()]
         if not selected_upper:

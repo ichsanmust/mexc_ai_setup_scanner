@@ -95,6 +95,9 @@ class SetupOut(BaseModel):
     manual_entry_price: Optional[float] = None
     sl_bep_price: Optional[float] = None
     sl_bep_at: Optional[datetime] = None
+    tp50_hit_at: Optional[datetime] = None
+    tp50_hit_price: Optional[float] = None
+    tp50_hit_pct: Optional[int] = None
     manual_notes: Optional[str] = None
     resolved_price: Optional[float] = None
     resolved_at: Optional[datetime] = None
@@ -407,6 +410,7 @@ class ScannerSettingsOut(BaseModel):
     auto_use_ai_ranking: bool = True
     scan_interval_minutes: int
     tracker_interval_seconds: int
+    bep_suggest_tp_pct: int = 50
     active_strategies: list[str]
     min_24h_quote_volume: float
     max_24h_quote_volume: float = 0.0
@@ -433,6 +437,7 @@ class ScannerSettingsUpdate(BaseModel):
     top_n_pairs: Optional[int] = Field(default=None, ge=1, le=100)
     scan_interval_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
     tracker_interval_seconds: Optional[int] = Field(default=None, ge=15, le=3600)
+    bep_suggest_tp_pct: Optional[int] = Field(default=None, ge=0, le=95)
     active_strategies: Optional[list[str]] = None
     min_24h_quote_volume: Optional[float] = Field(default=None, ge=0.0)
     max_24h_quote_volume: Optional[float] = Field(default=None, ge=0.0)

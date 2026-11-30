@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261130m" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261130n" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -538,6 +538,8 @@
             </div>
           </div>
 
+          <div id="d-bep-suggest-banner" class="bep-suggest-banner hidden"></div>
+
           <div class="detail-meta">
             <span>Regime: <strong id="d-regime">-</strong></span>
             <span>AI: <strong id="d-ai-model">-</strong></span>
@@ -713,6 +715,13 @@
                     <button type="button" class="info-btn" data-info-title="Tracker Interval (Detik)" data-info="Seberapa sering background tracker memeriksa harga live MEXC untuk mengubah status setup OPEN menjadi HIT_TP, HIT_SL, atau EXPIRED. Default: 60 detik.">i</button>
                   </label>
                   <input id="cfg-tracker-interval" type="number" min="15" max="3600" value="60" />
+                </div>
+                <div>
+                  <label for="cfg-bep-suggest-tp-pct">
+                    Saran SL&rarr;BEP (% to TP)
+                    <button type="button" class="info-btn" data-info-title="Saran SL ke BEP (% to TP)" data-info="Persentase progres menuju TP (0–95%) untuk memicu penanda, notifikasi, dan saran memindahkan SL ke BEP pada posisi yang sudah Entry (ENTRY_HIT, EXTENDED, MANUAL_TAKEN). Isi 0 untuk menonaktifkan.">i</button>
+                  </label>
+                  <input id="cfg-bep-suggest-tp-pct" type="number" min="0" max="95" value="50" />
                 </div>
               </div>
             </div>
@@ -1381,6 +1390,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261130m"></script>
+  <script src="/static/app.js?v=20261130n"></script>
 </body>
 </html>

@@ -299,7 +299,7 @@ async def test_check_open_setups_uses_min1_and_marks_short_entry_hit(db_session)
     db.refresh(setup_short)
 
     assert seen_calls and seen_calls[0][1] == "Min1"
-    assert stats == {"checked": 1, "entry_hit": 1, "hit_tp": 0, "hit_sl": 0, "hit_bep": 0, "expired": 0}
+    assert stats == {"checked": 1, "entry_hit": 1, "tp50_hit": 0, "hit_tp": 0, "hit_sl": 0, "hit_bep": 0, "expired": 0}
     assert setup_short.status == "ENTRY_HIT"
     assert setup_short.entry_hit_at is not None
 
@@ -635,3 +635,93 @@ def test_reset_open_ignores_historical_sl_before_entry():
         candle_interval="Min1",
     )
     assert st is None
+
+
+@pytest.mark.asyncio
+async def test_tp50_milestone_detected_on_entered_setups_and_persisted(db_session, api_client):
+    from datetime import timedelta
+    from app.models import utcnow
+
+    # Verify setting can be updated via API (e.g. 50%)
+    r_set = api_client.post("/api/scanner/settings", json={"bep_suggest_tp_pct": 50})
+    assert r_set.status_code == 200
+    assert r_set.json()["bep_suggest_tp_pct"] == 50
+
+    db, _, _ = db_session
+    now = utcnow()
+    c_ts = int((now - timedelta(minutes=2)).replace(tzinfo=timezone.utc).timestamp())
+
+    # 1. Entered LONG (ENTRY_HIT) hits 105.0 (50% to TP 110) then pulls back to 102.0 -> still recorded!
+    s_long = _make_custom_setup(
+        symbol="BTC_USDT",
+        decision="LONG",
+        status="ENTRY_HIT",
+        entry=100.0,
+        sl=95.0,
+        tp=110.0,
+        created_at=now - timedelta(minutes=10),
+        expires_at=now + timedelta(hours=6),
+    )
+    s_long.entry_hit_at = now - timedelta(minutes=8)
+
+    # 2. MANUAL_TAKEN SHORT hits 95.0 (50% to TP 90)
+    s_short = _make_custom_setup(
+        symbol="ETH_USDT",
+        decision="SHORT",
+        status="MANUAL_TAKEN",
+        entry=100.0,
+        sl=105.0,
+        tp=90.0,
+        created_at=now - timedelta(minutes=10),
+        expires_at=now + timedelta(hours=6),
+    )
+    s_short.manual_action_at = now - timedelta(minutes=5)
+
+    # 3. OPEN LIMIT LONG that has NOT touched entry yet -> must NOT trigger TP50
+    s_open = _make_custom_setup(
+        symbol="SOL_USDT",
+        decision="LONG",
+        status="OPEN",
+        entry=100.0,
+        sl=95.0,
+        tp=110.0,
+        created_at=now - timedelta(minutes=10),
+        expires_at=now + timedelta(hours=6),
+    )
+    db.add_all([s_long, s_short, s_open])
+    db.commit()
+
+    class FakeMexcTp50:
+        async def get_all_tickers(self):
+            return {
+                "BTC_USDT": {"lastPrice": "102.0"},
+                "ETH_USDT": {"lastPrice": "94.5"},
+                "SOL_USDT": {"lastPrice": "106.0"},
+            }
+
+        async def get_kline(self, symbol, interval="Min1", limit=60):
+            if symbol == "BTC_USDT":
+                return [{"time": c_ts, "open": 101.0, "high": 105.5, "low": 100.5, "close": 102.0}]
+            if symbol == "ETH_USDT":
+                return [{"time": c_ts, "open": 98.0, "high": 98.5, "low": 94.5, "close": 95.0}]
+            if symbol == "SOL_USDT":
+                return [{"time": c_ts, "open": 103.0, "high": 106.5, "low": 102.0, "close": 106.0}]
+            return []
+
+    stats = await check_open_setups(db, FakeMexcTp50())
+    assert stats["tp50_hit"] == 2
+
+    db.refresh(s_long)
+    db.refresh(s_short)
+    db.refresh(s_open)
+
+    assert s_long.tp50_hit_at is not None
+    assert float(s_long.tp50_hit_price) == 105.0
+    assert s_long.tp50_hit_pct == 50
+    assert any(ev.get("event") == "TP_50_REACHED" for ev in (s_long.status_history or []))
+
+    assert s_short.tp50_hit_at is not None
+    assert float(s_short.tp50_hit_price) == 95.0
+    assert s_short.tp50_hit_pct == 50
+
+    assert s_open.tp50_hit_at is None

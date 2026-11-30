@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..models import TradeSetup, utcnow
 from ..scanner.mexc_public import MexcPublicClient
+from .runtime_settings import resolve_runtime_settings
 
 log = logging.getLogger(__name__)
 
@@ -123,10 +124,16 @@ def evaluate_setup_trace(
     candles_since_open: list[dict[str, Any]],
     now: datetime | None = None,
     candle_interval: str = "Min1",
+    bep_suggest_tp_pct: int = 50,
 ) -> dict[str, Any]:
-    """Chronologically evaluate a setup against candles and live ticker, capturing entry/missed-TP trace."""
+    """Chronologically evaluate a setup against candles and live ticker, capturing entry/missed-TP/TP-milestone trace."""
     current_time = now or utcnow()
     entry = float(setup.entry_price)
+    eff_entry = (
+        float(setup.manual_entry_price)
+        if setup.manual_entry_price is not None and float(setup.manual_entry_price) > 0
+        else entry
+    )
     sl = float(setup.stop_loss)
     tp = float(setup.take_profit)
     bep_price = (
@@ -134,6 +141,9 @@ def evaluate_setup_trace(
         if setup.sl_bep_price is not None and float(setup.sl_bep_price) > 0
         else None
     )
+    tp_milestone_price: float | None = None
+    if bep_suggest_tp_pct and bep_suggest_tp_pct > 0 and eff_entry > 0:
+        tp_milestone_price = round(eff_entry + (float(bep_suggest_tp_pct) / 100.0) * (tp - eff_entry), 8)
     direction = setup.decision
     already_entered = (
         setup.status in ("ENTRY_HIT", "MANUAL_TAKEN")
@@ -148,6 +158,25 @@ def evaluate_setup_trace(
     )
     detected_missed_tp_dt: datetime | None = None
     detected_missed_tp_price: float | None = None
+    detected_tp50_dt: datetime | None = None
+    detected_tp50_price: float | None = None
+
+    def _result(
+        new_status: str | None,
+        resolved_price: float | None,
+        resolved_dt: datetime | None,
+        entry_hit_dt: datetime | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "new_status": new_status,
+            "resolved_price": resolved_price,
+            "resolved_dt": resolved_dt,
+            "entry_hit_dt": entry_hit_dt,
+            "missed_tp_dt": detected_missed_tp_dt,
+            "missed_tp_price": detected_missed_tp_price,
+            "tp50_hit_dt": detected_tp50_dt,
+            "tp50_hit_price": detected_tp50_price,
+        }
 
     since_dt, is_reactivated = _get_tracking_since_dt(setup)
     since_ts = _to_utc_ts(since_dt)
@@ -199,43 +228,23 @@ def evaluate_setup_trace(
             hit_sl = low <= sl and entry_touched
             # On coarse candles (> Min1), don't assume LIMIT entry filled before TP inside the same bar
             allow_tp = entry_touched and not (entered_this_candle and candle_interval != "Min1")
+            if (
+                tp_milestone_price is not None
+                and allow_tp
+                and detected_tp50_dt is None
+                and high >= tp_milestone_price
+            ):
+                detected_tp50_dt = c_dt
+                detected_tp50_price = tp_milestone_price
             hit_tp = high >= tp and allow_tp
             if hit_bep:
-                return {
-                    "new_status": "BEP",
-                    "resolved_price": bep_price,
-                    "resolved_dt": c_dt,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("BEP", bep_price, c_dt, detected_entry_dt)
             if hit_sl and hit_tp:
-                return {
-                    "new_status": "HIT_SL",
-                    "resolved_price": sl,
-                    "resolved_dt": c_dt,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("HIT_SL", sl, c_dt, detected_entry_dt)
             if hit_sl:
-                return {
-                    "new_status": "HIT_SL",
-                    "resolved_price": sl,
-                    "resolved_dt": c_dt,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("HIT_SL", sl, c_dt, detected_entry_dt)
             if hit_tp:
-                return {
-                    "new_status": "HIT_TP",
-                    "resolved_price": tp,
-                    "resolved_dt": c_dt,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("HIT_TP", tp, c_dt, detected_entry_dt)
         elif direction == "SHORT":
             entered_this_candle = False
             if not entry_touched and high >= entry:
@@ -252,57 +261,30 @@ def evaluate_setup_trace(
             hit_bep = bep_active and high >= bep_price and entry_touched
             hit_sl = high >= sl and entry_touched
             allow_tp = entry_touched and not (entered_this_candle and candle_interval != "Min1")
+            if (
+                tp_milestone_price is not None
+                and allow_tp
+                and detected_tp50_dt is None
+                and low <= tp_milestone_price
+            ):
+                detected_tp50_dt = c_dt
+                detected_tp50_price = tp_milestone_price
             hit_tp = low <= tp and allow_tp
             if hit_bep:
-                return {
-                    "new_status": "BEP",
-                    "resolved_price": bep_price,
-                    "resolved_dt": c_dt,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("BEP", bep_price, c_dt, detected_entry_dt)
             if hit_sl and hit_tp:
-                return {
-                    "new_status": "HIT_SL",
-                    "resolved_price": sl,
-                    "resolved_dt": c_dt,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("HIT_SL", sl, c_dt, detected_entry_dt)
             if hit_sl:
-                return {
-                    "new_status": "HIT_SL",
-                    "resolved_price": sl,
-                    "resolved_dt": c_dt,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("HIT_SL", sl, c_dt, detected_entry_dt)
             if hit_tp:
-                return {
-                    "new_status": "HIT_TP",
-                    "resolved_price": tp,
-                    "resolved_dt": c_dt,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("HIT_TP", tp, c_dt, detected_entry_dt)
 
     # Check live ticker lastPrice (catches movement between candle buckets)
     if last_price is not None and last_price > 0:
         if direction == "LONG":
             sl_before_entry = last_price <= sl and not entry_touched and detected_entry_dt is None
             if sl_before_entry:
-                return {
-                    "new_status": "HIT_SL",
-                    "resolved_price": last_price,
-                    "resolved_dt": current_time,
-                    "entry_hit_dt": None,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("HIT_SL", last_price, current_time, None)
             if not entry_touched and last_price <= entry:
                 entry_touched = True
                 detected_entry_dt = detected_entry_dt or current_time
@@ -312,44 +294,24 @@ def evaluate_setup_trace(
             if not entry_touched and _prev_missed_tp_valid() and detected_missed_tp_dt is None:
                 detected_missed_tp_dt = previous_missed_tp_dt
                 detected_missed_tp_price = previous_missed_tp_price or tp
+            if (
+                tp_milestone_price is not None
+                and entry_touched
+                and detected_tp50_dt is None
+                and last_price >= tp_milestone_price
+            ):
+                detected_tp50_dt = current_time
+                detected_tp50_price = tp_milestone_price
             if bep_price is not None and last_price <= bep_price and entry_touched:
-                return {
-                    "new_status": "BEP",
-                    "resolved_price": last_price,
-                    "resolved_dt": current_time,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("BEP", last_price, current_time, detected_entry_dt)
             if last_price <= sl and entry_touched:
-                return {
-                    "new_status": "HIT_SL",
-                    "resolved_price": last_price,
-                    "resolved_dt": current_time,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("HIT_SL", last_price, current_time, detected_entry_dt)
             if last_price >= tp and entry_touched:
-                return {
-                    "new_status": "HIT_TP",
-                    "resolved_price": last_price,
-                    "resolved_dt": current_time,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("HIT_TP", last_price, current_time, detected_entry_dt)
         elif direction == "SHORT":
             sl_before_entry = last_price >= sl and not entry_touched and detected_entry_dt is None
             if sl_before_entry:
-                return {
-                    "new_status": "HIT_SL",
-                    "resolved_price": last_price,
-                    "resolved_dt": current_time,
-                    "entry_hit_dt": None,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("HIT_SL", last_price, current_time, None)
             if not entry_touched and last_price >= entry:
                 entry_touched = True
                 detected_entry_dt = detected_entry_dt or current_time
@@ -359,65 +321,31 @@ def evaluate_setup_trace(
             if not entry_touched and _prev_missed_tp_valid() and detected_missed_tp_dt is None:
                 detected_missed_tp_dt = previous_missed_tp_dt
                 detected_missed_tp_price = previous_missed_tp_price or tp
+            if (
+                tp_milestone_price is not None
+                and entry_touched
+                and detected_tp50_dt is None
+                and last_price <= tp_milestone_price
+            ):
+                detected_tp50_dt = current_time
+                detected_tp50_price = tp_milestone_price
             if bep_price is not None and last_price >= bep_price and entry_touched:
-                return {
-                    "new_status": "BEP",
-                    "resolved_price": last_price,
-                    "resolved_dt": current_time,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("BEP", last_price, current_time, detected_entry_dt)
             if last_price >= sl and entry_touched:
-                return {
-                    "new_status": "HIT_SL",
-                    "resolved_price": last_price,
-                    "resolved_dt": current_time,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("HIT_SL", last_price, current_time, detected_entry_dt)
             if last_price <= tp and entry_touched:
-                return {
-                    "new_status": "HIT_TP",
-                    "resolved_price": last_price,
-                    "resolved_dt": current_time,
-                    "entry_hit_dt": detected_entry_dt,
-                    "missed_tp_dt": detected_missed_tp_dt,
-                    "missed_tp_price": detected_missed_tp_price,
-                }
+                return _result("HIT_TP", last_price, current_time, detected_entry_dt)
 
     if setup.expires_at:
         exp_ts = _to_utc_ts(setup.expires_at)
         now_ts = _to_utc_ts(current_time)
         if now_ts >= exp_ts:
-            return {
-                "new_status": "EXPIRED",
-                "resolved_price": last_price,
-                "resolved_dt": current_time,
-                "entry_hit_dt": detected_entry_dt,
-                "missed_tp_dt": detected_missed_tp_dt,
-                "missed_tp_price": detected_missed_tp_price,
-            }
+            return _result("EXPIRED", last_price, current_time, detected_entry_dt)
 
     if setup.status == "OPEN" and entry_touched:
-        return {
-            "new_status": "ENTRY_HIT",
-            "resolved_price": None,
-            "resolved_dt": None,
-            "entry_hit_dt": detected_entry_dt or current_time,
-            "missed_tp_dt": detected_missed_tp_dt,
-            "missed_tp_price": detected_missed_tp_price,
-        }
+        return _result("ENTRY_HIT", None, None, detected_entry_dt or current_time)
 
-    return {
-        "new_status": None,
-        "resolved_price": None,
-        "resolved_dt": None,
-        "entry_hit_dt": detected_entry_dt,
-        "missed_tp_dt": detected_missed_tp_dt,
-        "missed_tp_price": detected_missed_tp_price,
-    }
+    return _result(None, None, None, detected_entry_dt)
 
 
 def evaluate_setup_against_market(
@@ -460,7 +388,10 @@ async def check_open_setups(db: Session, mexc_client: MexcPublicClient) -> dict[
         .all()
     )
     if not open_setups:
-        return {"checked": 0, "entry_hit": 0, "hit_tp": 0, "hit_sl": 0, "hit_bep": 0, "expired": 0}
+        return {"checked": 0, "entry_hit": 0, "tp50_hit": 0, "hit_tp": 0, "hit_sl": 0, "hit_bep": 0, "expired": 0}
+
+    rt_cfg = resolve_runtime_settings(db)
+    bep_suggest_tp_pct = int(rt_cfg.get("bep_suggest_tp_pct", 50))
 
     tickers = await mexc_client.get_all_tickers()
     now = utcnow()
@@ -483,7 +414,7 @@ async def check_open_setups(db: Session, mexc_client: MexcPublicClient) -> dict[
             log.warning("Tracker failed to fetch kline for %s: %s", sym, exc)
             kline_map[sym] = []
 
-    stats = {"checked": len(open_setups), "entry_hit": 0, "hit_tp": 0, "hit_sl": 0, "hit_bep": 0, "expired": 0}
+    stats = {"checked": len(open_setups), "entry_hit": 0, "tp50_hit": 0, "hit_tp": 0, "hit_sl": 0, "hit_bep": 0, "expired": 0}
 
     for setup in open_setups:
         ticker = tickers.get(setup.symbol, {})
@@ -496,6 +427,7 @@ async def check_open_setups(db: Session, mexc_client: MexcPublicClient) -> dict[
             candles_since_open=candles,
             now=now,
             candle_interval=interval_by_symbol.get(setup.symbol, "Min1"),
+            bep_suggest_tp_pct=bep_suggest_tp_pct,
         )
 
         # Record intermediate events even if overall status remains OPEN
@@ -526,6 +458,31 @@ async def check_open_setups(db: Session, mexc_client: MexcPublicClient) -> dict[
                 note=f"Harga menyentuh Entry ({setup.entry_type})",
                 at_dt=trace["entry_hit_dt"],
             )
+            setup.updated_at = now
+
+        if (
+            bep_suggest_tp_pct > 0
+            and trace.get("tp50_hit_dt") is not None
+            and setup.tp50_hit_at is None
+        ):
+            tp50_px = trace["tp50_hit_price"]
+            setup.tp50_hit_at = trace["tp50_hit_dt"]
+            setup.tp50_hit_price = Decimal(f"{tp50_px:.8f}") if tp50_px is not None else None
+            setup.tp50_hit_pct = bep_suggest_tp_pct
+            _append_setup_history(
+                setup,
+                event="TP_50_REACHED",
+                status=trace["new_status"] if trace["new_status"] == "ENTRY_HIT" else setup.status,
+                price=tp50_px,
+                note=(
+                    f"Sudah mencapai {bep_suggest_tp_pct}% menuju TP ({float(tp50_px):g}) — "
+                    "Saran: Pindahkan SL ke BEP"
+                    if tp50_px is not None
+                    else f"Sudah mencapai {bep_suggest_tp_pct}% menuju TP — Saran: Pindahkan SL ke BEP"
+                ),
+                at_dt=trace["tp50_hit_dt"],
+            )
+            stats["tp50_hit"] += 1
             setup.updated_at = now
 
         new_status = trace["new_status"]

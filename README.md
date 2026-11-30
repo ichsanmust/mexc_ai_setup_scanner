@@ -18,22 +18,27 @@ Aplikasi lokal berbasis Python untuk memindai peluang trading **Crypto Futures d
 - **Deterministic Risk & Math Guard + Reasoning-First AI:**
   - Skema output AI (`AISetupDecision`) menempatkan `htf_analysis`, `ltf_trigger_analysis`, dan `checklist` konfluensi sebelum `decision` & level harga, dilengkapi 1× retry otomatis bila JSON/validasi gagal, serta pelacakan `prompt_version` & endpoint kalibrasi `GET /api/analytics/calibration`.
   - Validator menolak `confidence < min_confidence`, memverifikasi konsistensi `checklist`, memvalidasi jarak SL (`0.35x–5.0x ATR14 LTF`) dan kewajaran jarak `LIMIT`/`MARKET` (entry `MARKET` di-re-anchor ke `last_price` aktual), menghitung ulang R:R (termasuk buffer fee round-trip `0.04%`) terhadap `min_rr` strategi (disesuaikan oleh **Risk Profile**: `CONSERVATIVE` standar, `MODERATE` `-0.2` min `1.3`, `AGGRESSIVE` `-0.3` min `1.2`), serta mencegah duplikasi maupun konflik arah berlawanan (`LONG` vs `SHORT`) pada pair yang sama.
-- **Outcome Tracker Adaptif & Manajemen Status Lengkap:**
+- **Autentikasi Login Database & Bearer JWT (`users`):**
+  - Seluruh endpoint `/api/*` (kecuali `/api/health` & `/api/auth/login`) dilindungi header `Authorization: Bearer <token>` (HS256 JWT, masa aktif default 30 hari agar nyaman di desktop & tablet) dengan CORS tetap terbuka (`allow_origin_regex=".*"`).
+  - Password disimpan dalam bentuk hash **`PBKDF2-HMAC-SHA256`** di tabel MySQL `users` (tanpa kredensial hardcoded di source code). Pembuatan akun, reset password, dan pencabutan token lama (`--revoke-tokens`) dilakukan lewat CLI [`scripts/reset_password.py`](scripts/reset_password.py).
+  - Background **Auto Scan** & **Auto Tracker** berjalan internal di backend sehingga tetap aktif penuh meskipun browser ditutup/logout.
+- **Outcome Tracker Adaptif, Saran SL → BEP & Manajemen Status Lengkap:**
   - Mendukung **11 status**: `OPEN`, `ENTRY_HIT`, `EXTENDED`, `MANUAL_TAKEN`, `MANUAL_SKIPPED`, `HIT_TP`, `HIT_SL`, `BEP`, `EXPIRED`, `CLOSED_MANUAL_TP`, `CLOSED_MANUAL_CL`.
-  - Mendukung fitur **Pindah SL ke BEP (`SL-BEP`)** tanpa mengubah `stop_loss` awal maupun status utama (tervalidasi harga live sudah profit, tampil sebagai garis putus-putus oranye di chart, dan otomatis berubah menjadi status akhir **`BEP`** oleh Tracker bila harga menyentuh `sl_bep_price`).
+  - Mendukung fitur **Pindah SL ke BEP (`SL-BEP`)** tanpa mengubah `stop_loss` awal maupun status utama (tervalidasi harga live sudah profit, tampil sebagai garis putus-putus oranye di chart, dan otomatis berubah menjadi status akhir **`BEP`** oleh Tracker bila harga menyentuh `sl_bep_price`). Di Dashboard, **Win Rate** memiliki toggle **Include BEP** untuk menyertakan/mengecualikan hasil `BEP`.
+  - **Penanda & Saran `SL → BEP` (% to TP, default `50%`):** Dapat diatur di **Settings & AI** (`bep_suggest_tp_pct`, `0–95%`). Tracker mendeteksi secara kronologis (candle + live ticker) kapan posisi yang sudah Entry (`ENTRY_HIT`, `EXTENDED`, `MANUAL_TAKEN`) pertama kali mencapai target progres ke TP (tetap tercatat walau harga kemudian pullback), menyimpan waktu & harga (`tp50_hit_at`, `tp50_hit_price`, `tp50_hit_pct`), memicu toast + suara notifikasi, menampilkan badge **`≥50% TP • Saran SL→BEP`** di tabel, serta banner aksi cepat 1-klik **`Pindahkan SL ke BEP`** di detail setup.
   - Tracker menggunakan interval adaptif (`Min1` / `Min5` / `Min15`) dan live ticker `lastPrice` sehingga perubahan Entry, SL, dan TP pada posisi `LONG` maupun `SHORT` tetap akurat bahkan saat harga bergerak cepat antar siklus cek (min 15 detik). Status `EXTENDED` mempertahankan statusnya walaupun Entry tersentuh (`entry_hit_at` tetap dicatat + badge `ENTRY`) dan memprioritaskan `expiry_hours` dari snapshot scan run terkait.
-- **Audit Snapshot Setting per Scan Run (`scan_runs.settings_snapshot`):** Setiap eksekusi scan merekam snapshot lengkap strategi beserta `strategy_timeframes` (`HTF/LTF`, `kline_limit`, `expiry_hours` tiap strategi), filter ATR/volume, ringkasan `btc_market_mover`, dan konfigurasi AI yang dipakai untuk diaudit di modal **Detail Evaluasi** dan sebagai referensi perpanjangan expiry setup terkait.
+- **Audit & Isolasi Snapshot Setting per Scan Run (`scan_runs.settings_snapshot`):** Setiap eksekusi scan merekam snapshot lengkap strategi beserta `strategy_timeframes` (`HTF/LTF`, `kline_limit`, `expiry_hours`, dan `min_rr` tiap strategi), filter ATR/volume, ringkasan `btc_market_mover`, dan konfigurasi AI yang dipakai. Seluruh konfigurasi termasuk `min_rr` terisolasi penuh di memori selama scan berjalan, sehingga mengubah setting di tengah scan tidak memengaruhi scan yang sedang aktif.
 - **BTC_USDT Market Mover & Sugesti Strategi (`app/core/market_mover.py`):**
   - Memindai `BTC_USDT` sebagai penggerak pasar utama secara deterministik (tanpa memakan token LLM) pada 3 gaya trading: **Scalp** (`Min30`/`Min5`), **Intraday / Harian** (`Min60`/`Min15`), dan **Swing** (`Hour4`/`Min60` + konteks makro `Day1`).
   - Menyimpulkan kondisi settingan scan saat ini (`SELARAS`, `PERLU_PENYESUAIAN`, atau `KURANG_OPTIMAL`) dan memberikan **Sugesti Settingan** (`active_strategies`, `risk_profile`, `min_confidence`, `min_atr_pct`, `max_atr_pct`, `scan_interval_minutes`) yang dapat diterapkan dengan 1 klik sebelum menjalankan **Run Scan Now**.
-- **Navigasi Halaman Terpisah, Filter Date Range, & Chart TradingView Lightweight Charts (WIB):**
-  - Topbar 1 baris konsisten menampilkan info **Provider & Model AI aktif** tepat di sebelah kanan judul, serta auto-overflow **`Menu ▾`** untuk 4 halaman terpisah (**`Scanner`**, **`Dashboard`**, **`Riwayat Scan`**, dan **`Settings & AI`**) plus tautan **`Alur Scan ↗`** (`/flow`).
-  - **Daftar Setup Trading** diurutkan default berdasarkan **Perubahan Terbaru (`updated_at`)**, dilengkapi tab **`AKTIF`** (`OPEN + ENTRY_HIT + EXTENDED + MANUAL_TAKEN`) dengan penghitung jumlah per tab, strip **`Perubahan Terbaru`** yang dapat diklik untuk fokus langsung ke setup, serta **Date Range Picker 2 bulan** (default *7 Hari Terakhir*).
-  - **Pnl Persentase** per setup aktif (`ENTRY_HIT`, `EXTENDED`, `MANUAL_TAKEN`) ditampilkan di kolom *R:R, Conf & PnL* sebagai progres harga dari Entry: positif **`% to TP`** (100% = TP tercapai) dan negatif **`% to SL`** (100% = SL tercapai). Nilai dihitung dan disimpan oleh Outcome Tracker (kolom `trade_setups.unrealized_pnl_pct`), sehingga load tabel tidak lagi memanggil MEXC.
+- **UI Responsif Desktop & Tablet (11" & 8.8" Landscape/Portrait), Navigasi Cepat, & Chart TradingView Lightweight Charts (WIB):**
+  - Topbar adaptif: 1 baris di desktop & tablet landscape lebar (dengan info **Provider & Model AI aktif**, tombol **Logout**, dan tautan **`Alur Scan ↗`** ke `/flow`), serta 2 baris rapi dengan tab 1-tap pada tablet 11" portrait & 8.8" landscape/portrait.
+  - **Daftar Setup Trading** diurutkan default berdasarkan **Perubahan Terbaru (`updated_at`)**, dilengkapi tab **`AKTIF`** (`OPEN + ENTRY_HIT + EXTENDED + MANUAL_TAKEN`) yang dapat di-swipe horizontal di layar tablet, strip **`Perubahan Terbaru`** yang dapat di-**collapse/expand** (saat collapse hanya tampil ikon lonceng + jumlah info baru), **Date Range Picker 2 bulan** (default *7 Hari Terakhir*), tombol **`View Chart`** di sebelah `Edit` untuk memilih setup sekaligus *smooth scroll* ke chart, serta tombol **`↑ Daftar Setup`** di header chart untuk kembali ke atas.
+  - **Pnl Persentase** per setup aktif (`ENTRY_HIT`, `EXTENDED`, `MANUAL_TAKEN`) ditampilkan di kolom *R:R, Conf & PnL* sebagai progres harga dari Entry: positif **`% to TP`** (100% = TP tercapai) dan negatif **`% to SL`** (100% = SL tercapai), lengkap dengan penanda **`≥50% TP • Saran SL→BEP`** + jam kejadian bila target tercapai. Nilai dihitung dan disimpan oleh Outcome Tracker (`trade_setups.unrealized_pnl_pct`).
   - Indikator loading: spinner saat pertama kali memuat tabel, dan bar biru tipis + tabel redup saat refresh data.
-  - **Dashboard** & **Riwayat Scan** dilengkapi **Date Range Picker 2 bulan** (default *Bulan Ini*) dengan preset cepat (`Bulan Ini`, `Hari Ini`, `7 Hari Terakhir`, `Sebulan Lalu`, `3 Bulan Lalu`, `Semua Waktu`). Win Rate Dashboard hanya menghitung trade yang **Sudah Entry** (termasuk `CLOSED_MANUAL_TP` & `CLOSED_MANUAL_CL`) dan memisahkan `SL No Entry` serta `TP No Entry`.
+  - **Dashboard** & **Riwayat Scan** dilengkapi **Date Range Picker 2 bulan** (default *Bulan Ini*) dengan preset cepat (`Bulan Ini`, `Hari Ini`, `7 Hari Terakhir`, `Sebulan Lalu`, `3 Bulan Lalu`, `Semua Waktu`). Win Rate Dashboard hanya menghitung trade yang **Sudah Entry** (termasuk `CLOSED_MANUAL_TP` & `CLOSED_MANUAL_CL`), memisahkan `SL No Entry` serta `TP No Entry`, dan menyediakan toggle **Include BEP**.
   - Chart Candlestick + histogram **Volume** + overlay **EMA 21/50/200** + panel **DSS Bressert (`10 9 5 80 20 60`)** tersinkronisasi, **drag bebas** vertikal/horizontal (`Auto Fit` untuk reset), **zona waktu `Asia/Jakarta` (WIB)** di seluruh chart & UI, **badge LONG/SHORT berwarna** pada judul chart, serta **presisi harga otomatis hingga `10` desimal** untuk koin bernilai kecil (`0.00000xxx`).
-  - Mendukung 3 mode visualisasi level: **`Mode Biasa`** (garis horizontal penuh), **`Kotak Setup`** (*view-only* kotak posisi Long/Short langsung dari Entry AI/Manual + SL + TP dengan *hover* R:R), dan **`Mode Gambar`** (gambar 1 kotak posisi kustom otomatis mengikuti arah setup, tombol `Dari Setup`, `Terapkan ke Taken`, dan hapus via tombol / `Delete`).
+  - Mendukung 3 mode visualisasi level: **`Mode Biasa`** (garis horizontal penuh), **`Kotak Setup`** (*view-only* kotak posisi Long/Short langsung dari Entry AI/Manual + SL + TP dengan *hover* R:R), dan **`Mode Gambar`** (gambar 1 kotak posisi kustom otomatis mengikuti arah setup, lengkap dengan **garis bantu horizontal + label harga live di sumbu Y** saat menggeser TP/SL/Entry, tombol `Dari Setup`, `Terapkan ke Taken`, dan hapus via tombol / `Delete`).
   - **Notifikasi Suara:** efek suara otomatis saat status setup berubah atau ada setup baru/hasil scan, dengan tombol toggle suara di topbar.
   - **Kontrol Scan Berjalan:** scan yang sedang berjalan dapat dibatalkan lewat tombol **Stop Scan** (dengan modal konfirmasi).
   - **Ketahanan MEXC API:** respons rate limit MEXC (kode `510`) ditangani dengan retry otomatis dan pengaturan jeda request (*request pacing*) pada pengambilan kline.
@@ -48,7 +53,7 @@ Buat database kosong bernama `mexc_scanner` (atau jalankan skrip `init_database.
 ```sql
 CREATE DATABASE IF NOT EXISTS mexc_scanner CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
-> **Catatan:** Saat aplikasi dijalankan, seluruh tabel (`ai_models`, `app_settings`, `strategies`, `scan_runs`, `trade_setups`, `scan_evaluations`), migrasi kolom baru, dan seed data awal otomatis dibuat/diperbarui jika belum ada.
+> **Catatan:** Saat aplikasi dijalankan, seluruh tabel (`ai_models`, `app_settings`, `users`, `strategies`, `scan_runs`, `trade_setups`, `scan_evaluations`), migrasi kolom baru, dan seed data awal otomatis dibuat/diperbarui jika belum ada.
 
 ### B. Virtual Environment & Dependencies (Python 3.11+)
 ```bash
@@ -67,6 +72,22 @@ Sesuaikan `DATABASE_URL` pada `.env` sesuai kredensial MySQL Anda:
 DATABASE_URL=mysql+pymysql://root:password@localhost:3306/mexc_scanner?charset=utf8mb4
 ```
 *(Pengaturan provider LLM, API key, model aktif, interval scanner, serta strategi disimpan di database MySQL dan diatur melalui Dashboard UI. Jika ISP/jaringan memblokir `contract.mexc.com`, gunakan mirror `https://contract.mexc.fm` atau isi MEXC Proxy URL di menu Settings.)*
+
+### D. Buat / Reset Akun Login (Database `users`)
+Karena aplikasi menggunakan autentikasi Bearer JWT tanpa kredensial hardcoded, buat akun login pertama Anda (atau reset password kapan saja jika lupa) melalui CLI:
+```bash
+# Buat akun baru secara interaktif (password tersembunyi saat diketik)
+.venv/bin/python scripts/reset_password.py --create
+
+# Reset password akun yang sudah ada
+.venv/bin/python scripts/reset_password.py
+
+# Reset password sekaligus paksa logout semua sesi lama di perangkat lain
+.venv/bin/python scripts/reset_password.py --username <username> --revoke-tokens
+
+# Lihat daftar user di database
+.venv/bin/python scripts/reset_password.py --list
+```
 
 ---
 
@@ -107,10 +128,10 @@ Setelah aplikasi berjalan pada port default `8001`:
 
 | Layanan | URL Lokal | Keterangan |
 |---|---|---|
-| **Scanner & Dashboard UI** | `http://127.0.0.1:8001` | Navigasi halaman terpisah: **`#scanner`** (Setup & Chart), **`#dashboard`** (KPI & Analitik), **`#runs`** (Riwayat Scan), dan **`#settings`** (Pengaturan & AI Models) |
-| **Visualisasi Alur Scan** | `http://127.0.0.1:8001/flow` | Halaman terpisah (**`Alur Scan ↗`**): diagram interaktif alur data MEXC → Indikator → Strategi → AI → Risk Guard |
-| **Swagger API Docs** | `http://127.0.0.1:8001/docs` | Dokumentasi interaktif seluruh endpoint REST API |
-| **Health Check API** | `http://127.0.0.1:8001/api/health` | Status server, provider/model AI aktif, dan status scanner |
+| **Scanner & Dashboard UI** | `http://127.0.0.1:8001` | Navigasi halaman terpisah: **`#scanner`** (Setup & Chart), **`#dashboard`** (KPI & Analitik), **`#runs`** (Riwayat Scan), dan **`#settings`** (Pengaturan & AI Models). Dapat diakses dari tablet/HP di Wi-Fi yang sama via `http://<IP-LAPTOP>:8001` |
+| **Visualisasi Alur Scan** | `http://127.0.0.1:8001/flow` | Halaman terpisah (**`Alur Scan ↗`**): diagram interaktif 7 tahap pipeline (Pair Selector, BTC Mover, Closed-Candle Features, Streaming Prescreen, AI v2, Risk Guard, Tracker & PnL) |
+| **Swagger API Docs** | `http://127.0.0.1:8001/docs` | Dokumentasi interaktif seluruh endpoint REST API (endpoint `/api/*` memerlukan `Authorization: Bearer <token>` dari `POST /api/auth/login`) |
+| **Health Check API** | `http://127.0.0.1:8001/api/health` | Status server, provider/model AI aktif, dan status scanner (publik, tanpa token) |
 
 ---
 
@@ -132,7 +153,7 @@ Setelah aplikasi berjalan pada port default `8001`:
    > **Perubahan Parameter Global → Per-Strategi:** Parameter global **HTF Interval**, **LTF Interval**, **Kline Limit (Candles)**, dan **Setup Expiry (Jam)** telah **dihilangkan dari pengaturan global** karena tiap strategi punya kebutuhan timeframe, panjang candle indikator, dan durasi trade berbeda. Keempatnya kini diatur **per strategi** di tabel **Kelola Strategi & Prompt Aturan AI**.
 
    **Parameter Global yang Aktif di `app_settings`:**
-   - **Mode Scanner & Jadwal:** `Mode Scanner` (`Auto` / `Manual`), `Scan Interval (Menit)`, dan `Tracker Interval (Detik)` *(minimal `15` detik; background tracker berjalan otomatis di backend selama server hidup)*.
+   - **Mode Scanner, Jadwal & Alert BEP:** `Mode Scanner` (`Auto` / `Manual`), `Scan Interval (Menit)`, `Tracker Interval (Detik)` *(minimal `15` detik; background tracker berjalan otomatis di backend selama server hidup)*, dan **`Saran SL→BEP (% to TP)`** (`bep_suggest_tp_pct`, default `50%`, rentang `0–95%`, `0` = nonaktif).
    - **Market Scanner & Strategi:**
      - `Mode Pemilihan Pair` (`pair_selection_mode`): **`Top N by Volume` (`TOP_N`)** mengambil `Top N Pairs` (`1–100`) berdasarkan volume 24 jam & filter Min/Max 24h Volume; atau **`Auto Opportunity` (`AUTO`)** yang memberi skor peluang 0–100 ke semua pair MEXC Futures (likuiditas, range volatilitas 24h, momentum, posisi harga di range, funding rate, dikurangi penalti spread lebar) lalu memindai `Top N Pairs` berskor tertinggi tanpa perlu mengatur Min/Max volume (hanya `auto_pair_min_volume` sebagai batas likuiditas; opsional `auto_use_ai_ranking`: pool kandidat 3× Top N dikirim ke LLM untuk dipilih Top N terbaik, otomatis fallback ke skor rumus jika AI gagal; skor, alasan, dan status AI direkam di `scan_runs.settings_snapshot.auto_selection`); atau **`Pilih Pair Manual` (`CUSTOM`)** memindai hanya pair yang dipilih lewat searchable pair picker (`GET /api/mexc/pairs`, disimpan di `selected_pairs`) dan otomatis melewati filter Min/Max 24h Volume. Info mode & target pair juga ditampilkan pada popup **Konfirmasi Run Scan** dan direkam ke `scan_runs.settings_snapshot`.
      - Checklist `Active Strategies` (diambil dari tabel `strategies` di MySQL).
@@ -146,8 +167,8 @@ Setelah aplikasi berjalan pada port default `8001`:
 - Klik baris setup di tabel untuk melihat chart Candlestick + Volume + EMA 21/50/200 + **DSS Bressert (`10 9 5 80 20 60`)** dalam waktu **WIB (`Asia/Jakarta`)** dan presisi harga otomatis hingga `10` desimal:
   - **`Mode Biasa`**: drag bebas chart atas/bawah/kiri/kanan + garis horizontal penuh `ENTRY`, `STOP LOSS`, `TAKE PROFIT` (klik **`Auto Fit`** untuk pas-kan ulang skala).
   - **`Kotak Setup`**: tampilan *view-only* kotak posisi Long/Short langsung dari Entry (AI/Manual), SL, dan TP setup (menggantikan garis penuh; arahkan kursor ke kotak untuk melihat **rasio R:R**).
-  - **`Mode Gambar`**: klik/drag di chart (atau klik **`↺ Dari Setup`**) untuk membuat 1 kotak posisi yang bisa digeser level Entry/SL/TP-nya (otomatis mengikuti arah LONG/SHORT setup), lalu klik **Terapkan ke Taken** untuk menyalin nilainya ke modal status, atau hapus lewat **`× Hapus (Del)`** / tombol keyboard **`Delete`**.
-- Gunakan **Mark Taken**, **Skip**, atau **Edit Status / Close** (untuk ubah status, isi `manual_entry_price`, sesuaikan SL/TP baru, atau tutup manual `CLOSED_MANUAL_TP` / `CLOSED_MANUAL_CL`).
+  - **`Mode Gambar`**: klik/drag di chart (atau klik **`↺ Dari Setup`**) untuk membuat 1 kotak posisi yang bisa digeser level Entry/SL/TP-nya (otomatis mengikuti arah LONG/SHORT setup; saat menggeser TP/SL/Entry muncul **garis bantu horizontal + label harga live di sisi kanan**), lalu klik **Terapkan ke Taken** untuk menyalin nilainya ke modal status, atau hapus lewat **`× Hapus (Del)`** / tombol keyboard **`Delete`**.
+- Gunakan tombol **View Chart** di baris setup untuk langsung *slide down* ke chart, tombol **↑ Daftar Setup** di header chart untuk kembali ke atas, serta tombol **Skip** atau **Edit Status / Close** (untuk `MANUAL_TAKEN`, isi `manual_entry_price`, **Pindah SL ke BEP**, sesuaikan SL/TP baru, atau tutup manual `CLOSED_MANUAL_TP` / `CLOSED_MANUAL_CL`).
 - Klik ikon **`i`** di sebelah *Daftar Setup Trading* untuk melihat Legend status, dan klik **Run ID (`Run #...` / `#...`)** atau **Detail Evaluasi** untuk membuka popup settingan snapshot scan & evaluasi tiap pair.
 
 ### Cara Kerja Outcome Tracker & Daftar 11 Status Setup
@@ -181,6 +202,7 @@ Background tracker ([app/core/tracker.py](app/core/tracker.py)) berjalan otomati
   - **`TP NO ENTRY`** *(hijau putus-putus)*: harga sudah menembus `TP` duluan (`missed_tp_at`, `missed_tp_price`) sebelum menyentuh Limit Entry — menandakan analisa arah AI benar, hanya level limit terlalu dalam.
   - **`TAKEN`** *(ungu)*: setup sempat ditandai `MANUAL_TAKEN` oleh user (bisa juga dipakai pada setup yang sudah `HIT_SL` atau `EXPIRED` dengan mengisi **Harga Entry Aktual**, **SL Baru**, & **TP Baru** di modal Edit Status untuk dipantau ulang oleh Tracker).
   - **`SL-BEP`** *(biru)*: setup aktif sudah dipindahkan SL-nya ke **Break-Even Point** (`sl_bep_price`) melalui modal Edit Status → **Pindah SL ke BEP** (hanya diizinkan saat posisi `LONG`/`SHORT` sudah dalam kondisi profit terhadap harga live MEXC; `stop_loss` awal dan status utama tetap dipertahankan, dicatat ke `status_history`, serta tampil sebagai garis `LargeDashed` oranye di chart `Mode Biasa`).
+  - **`≥50% TP • Saran SL→BEP`** *(kuning/amber)*: muncul otomatis ketika posisi aktif yang sudah Entry (`ENTRY_HIT`, `EXTENDED`, `MANUAL_TAKEN`) pernah mencapai target persentase menuju TP sesuai setting `bep_suggest_tp_pct` (beserta jam kejadian WIB dan banner tombol cepat **`Pindahkan SL ke BEP`** di detail setup; berubah menjadi badge hijau ringkas begitu `SL-BEP` terpasang).
 
 ---
 
@@ -324,12 +346,15 @@ SET FOREIGN_KEY_CHECKS = 1;
 
 ---
 
-### Catatan Migrasi Kolom (Pnl Persentase)
+### Catatan Migrasi Kolom & Tabel Baru
 
-Untuk database yang sudah ada sebelum fitur ini, tambahkan kolom berikut sekali saja (database baru sudah otomatis memilikinya dari `init_database.sql`):
+Saat server dijalankan, `Base.metadata.create_all()` dan `_ensure_schema_columns()` otomatis membuat tabel `users` serta menambahkan kolom baru yang belum ada (database baru juga sudah memilikinya di `init_database.sql`). Jika ingin menjalankan migrasi kolom secara manual di MySQL lama:
 
 ```sql
 ALTER TABLE trade_setups ADD COLUMN unrealized_pnl_pct DECIMAL(10, 4) NULL;
+ALTER TABLE trade_setups ADD COLUMN tp50_hit_at DATETIME NULL;
+ALTER TABLE trade_setups ADD COLUMN tp50_hit_price DECIMAL(20, 8) NULL;
+ALTER TABLE trade_setups ADD COLUMN tp50_hit_pct INT NULL;
 ```
 
 ---
