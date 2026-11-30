@@ -250,6 +250,8 @@ const state = {
   includeBepInWinRate: localStorage.getItem("mexc_dash_include_bep") === "1",
   chart: null,
   chartRefreshing: false,
+  chartLoading: false,
+  chartRequestSeq: 0,
   renderedSetupId: null,
   renderedInterval: null,
   liveChartTimer: null,
@@ -2885,8 +2887,47 @@ function fitAndUnlockChart() {
   });
 }
 
-async function renderSetupChart(setup, isLiveRefresh = false) {
-  if (!setup || state.chartRefreshing) return;
+function formatChartIntervalLabel(interval) {
+  const map = {
+    Min1: "1m",
+    Min5: "5m",
+    Min15: "15m",
+    Min60: "1H",
+    Hour4: "4H",
+    Day1: "1D",
+  };
+  return map[interval] || interval || "";
+}
+
+function setChartLoading(isLoading, message = "Memuat data chart...") {
+  state.chartLoading = Boolean(isLoading);
+  const stage = document.getElementById("candlestick-stage");
+  const overlay = document.getElementById("chart-loading-overlay");
+  const textEl = document.getElementById("chart-loading-text");
+  const dssWrap = document.getElementById("dss-chart-wrap");
+  const subtitle = document.getElementById("chart-subtitle");
+
+  if (stage) stage.classList.toggle("is-loading", state.chartLoading);
+  if (dssWrap) dssWrap.classList.toggle("is-loading", state.chartLoading);
+  if (overlay) {
+    overlay.classList.toggle("hidden", !state.chartLoading);
+    overlay.setAttribute("aria-busy", state.chartLoading ? "true" : "false");
+  }
+  if (state.chartLoading) {
+    const label = message || "Memuat data chart...";
+    if (textEl) textEl.textContent = label;
+    if (subtitle) {
+      subtitle.innerHTML = `<span class="setups-loader" aria-hidden="true"></span><span class="chart-subtitle-loading">${escapeHtml(label)}</span>`;
+    }
+  }
+}
+
+async function renderSetupChart(setup, isLiveRefresh = false, loadingLabel = "") {
+  if (!setup) return;
+  if (isLiveRefresh && (state.chartRefreshing || state.chartLoading)) return;
+
+  const reqSeq = ++state.chartRequestSeq;
+  const requestedInterval = state.chartInterval;
   state.chartRefreshing = true;
   initChartIfNeeded();
   const dirCls = setup.decision === "LONG" ? "badge-long" : "badge-short";
@@ -2894,10 +2935,18 @@ async function renderSetupChart(setup, isLiveRefresh = false) {
     `${escapeHtml(setup.symbol)} <span class="badge ${dirCls}">${escapeHtml(setup.decision)}</span> &mdash; ${escapeHtml(setup.strategy_used)}`;
 
   const isNewContext =
-    state.renderedSetupId !== setup.id || state.renderedInterval !== state.chartInterval;
+    state.renderedSetupId !== setup.id || state.renderedInterval !== requestedInterval;
+
+  if (!isLiveRefresh) {
+    const msg =
+      loadingLabel || `Memuat chart ${setup.symbol} (${formatChartIntervalLabel(requestedInterval)})...`;
+    setChartLoading(true, msg);
+  }
 
   try {
-    const chartData = await apiRequest(`/api/charts/${setup.symbol}?interval=${state.chartInterval}&limit=300`);
+    const chartData = await apiRequest(`/api/charts/${setup.symbol}?interval=${requestedInterval}&limit=300`);
+    if (reqSeq !== state.chartRequestSeq) return;
+
     const candles = chartData.candles || [];
     state.chartCandles = candles;
     state.chartBarsCount = candles.length || 300;
@@ -3006,23 +3055,34 @@ async function renderSetupChart(setup, isLiveRefresh = false) {
     const lastCandle = latestCandle;
     const liveStr = lastCandle ? ` • Live: ${fmtPrice(lastCandle.close)}` : "";
     document.getElementById("chart-subtitle").textContent =
-      `Interval ${state.chartInterval}${liveStr} • Status: ${setup.status} • Update ${formatJakartaTime()}`;
+      `Interval ${requestedInterval}${liveStr} • Status: ${setup.status} • Update ${formatJakartaTime()}`;
 
     if (isNewContext || !isLiveRefresh) {
+      if (state.drawMode === "setup") {
+        ensureSetupPositionBox();
+      }
       syncSetupPriceLines();
       if (isNewContext) {
         fitAndUnlockChart();
       }
       state.renderedSetupId = setup.id;
-      state.renderedInterval = state.chartInterval;
+      state.renderedInterval = requestedInterval;
     }
     scheduleOverlayRender();
   } catch (err) {
+    if (reqSeq !== state.chartRequestSeq) return;
     if (!isLiveRefresh) {
+      document.getElementById("chart-subtitle").textContent =
+        `Gagal memuat chart ${setup.symbol} (${formatChartIntervalLabel(requestedInterval)})`;
       showToast(`Gagal memuat chart ${setup.symbol}: ${err.message}`, true);
     }
   } finally {
-    state.chartRefreshing = false;
+    if (reqSeq === state.chartRequestSeq) {
+      state.chartRefreshing = false;
+      if (!isLiveRefresh || state.chartLoading) {
+        setChartLoading(false);
+      }
+    }
   }
 }
 
@@ -5003,18 +5063,30 @@ function wireEvents() {
       document.querySelectorAll(".btn-chip[data-interval]").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       state.chartInterval = btn.dataset.interval;
-      if (state.selectedSetup) renderSetupChart(state.selectedSetup);
+      if (state.selectedSetup) {
+        renderSetupChart(
+          state.selectedSetup,
+          false,
+          `Memuat timeframe ${btn.textContent.trim()} (${state.selectedSetup.symbol})...`
+        );
+      }
     });
   });
 
   document.getElementById("toggle-ema").addEventListener("change", () => {
-    if (state.selectedSetup) renderSetupChart(state.selectedSetup);
+    if (state.selectedSetup) {
+      renderSetupChart(state.selectedSetup, false, "Memperbarui indikator EMA 21/50/200...");
+    }
   });
   document.getElementById("toggle-volume").addEventListener("change", () => {
-    if (state.selectedSetup) renderSetupChart(state.selectedSetup);
+    if (state.selectedSetup) {
+      renderSetupChart(state.selectedSetup, false, "Memperbarui indikator Volume...");
+    }
   });
   document.getElementById("toggle-dss").addEventListener("change", () => {
-    if (state.selectedSetup) renderSetupChart(state.selectedSetup);
+    if (state.selectedSetup) {
+      renderSetupChart(state.selectedSetup, false, "Memperbarui indikator DSS Bressert...");
+    }
   });
 
   document.getElementById("btn-mark-skipped").addEventListener("click", () => updateManualStatus("MANUAL_SKIPPED"));

@@ -536,6 +536,12 @@
         <div id="candlestick-stage" class="chart-stage">
           <div id="candlestick-chart" class="chart-box"></div>
           <div id="position-overlay" class="position-overlay"></div>
+          <div id="chart-loading-overlay" class="chart-loading-overlay hidden" role="status" aria-live="polite" aria-busy="true">
+            <div class="chart-loading-pill">
+              <span class="chart-loading-spinner" aria-hidden="true"></span>
+              <span id="chart-loading-text">Memuat data chart...</span>
+            </div>
+          </div>
         </div>
         <div id="position-tool-bar" class="position-tool-bar hidden">
           <div id="pos-bar-summary">Klik di area chart untuk meletakkan posisi, atau muat dari setup.</div>
