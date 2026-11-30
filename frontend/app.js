@@ -4732,6 +4732,16 @@ function wireEvents() {
     });
   }
 
+  document.getElementById("btn-back-to-setups")?.addEventListener("click", () => {
+    const setupsEl = document.querySelector("#view-scanner .setups-panel");
+    if (setupsEl) {
+      const topbar = document.querySelector(".topbar");
+      const offset = (topbar ? topbar.getBoundingClientRect().height : 0) + 12;
+      const targetY = setupsEl.getBoundingClientRect().top + window.scrollY - offset;
+      window.scrollTo({ top: Math.max(0, targetY), behavior: "smooth" });
+    }
+  });
+
   document.getElementById("btn-reset-chart-view")?.addEventListener("click", () => {
     fitAndUnlockChart();
     showToast("Tampilan & skala harga chart di-reset (mode drag bebas tetap aktif).");

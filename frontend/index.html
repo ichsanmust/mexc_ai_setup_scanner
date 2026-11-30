@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261130i" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261130m" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -430,7 +430,10 @@
       <div class="card detail-panel">
         <div class="card-header wrap">
           <div>
-            <h3 id="chart-title">Pilih setup untuk melihat chart</h3>
+            <div class="chart-title-row">
+              <h3 id="chart-title">Pilih setup untuk melihat chart</h3>
+              <button type="button" id="btn-back-to-setups" class="btn btn-secondary btn-sm" title="Slide ke atas menuju Daftar Setup Trading">&uarr; Daftar Setup</button>
+            </div>
             <span id="chart-subtitle" class="subtitle-sm">Candlestick MEXC Futures + Entry / SL / TP Levels</span>
           </div>
           <div class="chart-controls">
@@ -1378,6 +1381,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261130l"></script>
+  <script src="/static/app.js?v=20261130m"></script>
 </body>
 </html>

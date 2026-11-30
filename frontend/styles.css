@@ -288,6 +288,12 @@ button, a, .btn, .nav-tab, .btn-chip {
 .card-header.wrap { flex-wrap: wrap; }
 .card-header h3 { margin: 0; font-size: 16px; font-weight: 700; color: var(--text); }
 #chart-title { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chart-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 
 .dash-filter-bar {
   display: flex;
