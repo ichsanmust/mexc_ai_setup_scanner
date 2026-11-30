@@ -4655,6 +4655,24 @@ function wireEvents() {
       const startLogical = state.chart.timeScale().coordinateToLogical(e.clientX - rect.left);
       const orig = { ...pos };
 
+      // Temporary full-width horizontal guide line with live price label on the Y-axis while dragging TP / SL / Entry
+      let dragGuideLine = null;
+      const guideMeta = {
+        tp: { color: "#089981", title: "TP" },
+        sl: { color: "#f23645", title: "SL" },
+        entry: { color: "#1877f2", title: "ENTRY" },
+      }[handle];
+      if (guideMeta && state.candleSeries) {
+        dragGuideLine = state.candleSeries.createPriceLine({
+          price: pos[handle],
+          color: guideMeta.color,
+          lineWidth: 2,
+          lineStyle: LightweightCharts.LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: guideMeta.title,
+        });
+      }
+
       const onMove = (ev) => {
         if (!state.candleSeries || !state.chart) return;
         const curRect = chartEl.getBoundingClientRect();
@@ -4665,12 +4683,15 @@ function wireEvents() {
 
         if (handle === "tp" && curPrice !== null) {
           pos.tp = roundPositionPrice(isLong ? Math.max(pos.entry + minGap, curPrice) : Math.min(pos.entry - minGap, curPrice));
+          if (dragGuideLine) dragGuideLine.applyOptions({ price: pos.tp });
         } else if (handle === "sl" && curPrice !== null) {
           pos.sl = roundPositionPrice(isLong ? Math.min(pos.entry - minGap, curPrice) : Math.max(pos.entry + minGap, curPrice));
+          if (dragGuideLine) dragGuideLine.applyOptions({ price: pos.sl });
         } else if (handle === "entry" && curPrice !== null) {
           const lowBound = isLong ? pos.sl + minGap : pos.tp + minGap;
           const highBound = isLong ? pos.tp - minGap : pos.sl - minGap;
           pos.entry = roundPositionPrice(Math.min(highBound, Math.max(lowBound, curPrice)));
+          if (dragGuideLine) dragGuideLine.applyOptions({ price: pos.entry });
         } else if (handle === "resize-r" && curLogical !== null) {
           pos.endIdx = Math.max(pos.startIdx + 4, curLogical);
         } else if (handle === "move") {
@@ -4692,12 +4713,22 @@ function wireEvents() {
       };
 
       const onUp = () => {
+        if (dragGuideLine && state.candleSeries) {
+          try {
+            state.candleSeries.removePriceLine(dragGuideLine);
+          } catch (_err) {
+            // ignore if series was recreated
+          }
+          dragGuideLine = null;
+        }
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
       };
       renderPositionOverlay();
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
     });
   }
 
