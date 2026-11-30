@@ -486,6 +486,9 @@ async function loadHealthAndStatus() {
     apiRequest("/api/scanner/status"),
     loadScanRuns(),
   ]);
+  if (scannerStatus && scannerStatus.bep_suggest_tp_pct !== undefined) {
+    state.bepSuggestTpPct = scannerStatus.bep_suggest_tp_pct;
+  }
 
   const pill = document.getElementById("active-llm-pill");
   const label = document.getElementById("active-llm-label");
@@ -1727,6 +1730,20 @@ function wireRecentChangesToggle() {
   });
 }
 
+function computeSetupTpMilestone(setup) {
+  if (!setup) return null;
+  const pct = Number(setup.tp50_hit_pct ?? state.bepSuggestTpPct ?? 50);
+  if (!Number.isFinite(pct) || pct <= 0) return null;
+  if (setup.tp50_hit_price !== null && setup.tp50_hit_price !== undefined && Number(setup.tp50_hit_price) > 0) {
+    return { pct, price: Number(setup.tp50_hit_price) };
+  }
+  const effEntry = Number(setup.manual_entry_price || setup.entry_price || 0);
+  const tp = Number(setup.take_profit || 0);
+  if (!Number.isFinite(effEntry) || !Number.isFinite(tp) || effEntry <= 0 || tp <= 0) return null;
+  const price = Number((effEntry + (pct / 100) * (tp - effEntry)).toFixed(8));
+  return { pct, price };
+}
+
 function renderRecentChangesStrip(changes = []) {
   const bar = document.getElementById("recent-changes-strip");
   const wrap = document.getElementById("recent-changes-chips");
@@ -1927,6 +1944,10 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
       const dirBadge = s.decision === "LONG" ? "badge-long" : "badge-short";
       const meLine = s.manual_entry_price ? `<div class="text-accent">ME: ${fmtPrice(s.manual_entry_price)}</div>` : "";
       const bepLine = s.sl_bep_price ? `<div class="text-bep">SL-BEP: ${fmtPrice(s.sl_bep_price)}</div>` : "";
+      const tpMs = computeSetupTpMilestone(s);
+      const tpMsLine = tpMs
+        ? `<div class="text-amber subtitle-sm" title="Target ${tpMs.pct}% menuju TP (saran pindah SL ke BEP)">TP ${tpMs.pct}%: ${fmtPrice(tpMs.price)}</div>`
+        : "";
       const closeLine = s.resolved_price ? `<div>Close: ${fmtPrice(s.resolved_price)}</div>` : "";
       let pnlHtml = "";
       if (s.unrealized_pnl_pct !== null && s.unrealized_pnl_pct !== undefined) {
@@ -2014,6 +2035,7 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
             <div class="text-red">SL: ${fmtPrice(s.stop_loss)}</div>
             ${bepLine}
             <div class="text-green">TP: ${fmtPrice(s.take_profit)}</div>
+            ${tpMsLine}
             ${closeLine}
           </td>
           <td>
@@ -2930,6 +2952,19 @@ function selectSetup(setup) {
     ? `${fmtPrice(setup.stop_loss)} (BEP: ${fmtPrice(setup.sl_bep_price)})`
     : fmtPrice(setup.stop_loss);
   document.getElementById("d-tp").textContent = fmtPrice(setup.take_profit);
+  const dTp50Row = document.getElementById("d-tp50-row");
+  const dTp50Label = document.getElementById("d-tp50-label");
+  const dTp50Val = document.getElementById("d-tp50");
+  const tpMsDetail = computeSetupTpMilestone(setup);
+  if (dTp50Row && dTp50Val) {
+    if (tpMsDetail) {
+      if (dTp50Label) dTp50Label.textContent = `TP ${tpMsDetail.pct}%`;
+      dTp50Val.textContent = fmtPrice(tpMsDetail.price);
+      dTp50Row.classList.remove("hidden");
+    } else {
+      dTp50Row.classList.add("hidden");
+    }
+  }
   document.getElementById("d-rr-conf").textContent = `${Number(setup.risk_reward_ratio).toFixed(2)}R / ${setup.confidence}%`;
   const bepBanner = document.getElementById("d-bep-suggest-banner");
   if (bepBanner) {
@@ -3713,7 +3748,8 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   syncScanIntervalState();
   document.getElementById("cfg-tracker-interval").value = scannerCfg.tracker_interval_seconds;
   const bepPctEl = document.getElementById("cfg-bep-suggest-tp-pct");
-  if (bepPctEl) bepPctEl.value = scannerCfg.bep_suggest_tp_pct ?? 50;
+  state.bepSuggestTpPct = scannerCfg.bep_suggest_tp_pct ?? 50;
+  if (bepPctEl) bepPctEl.value = state.bepSuggestTpPct;
   document.getElementById("cfg-top-n-pairs").value = scannerCfg.top_n_pairs;
   document.getElementById("cfg-mexc-base-url").value = scannerCfg.mexc_base_url || "";
   document.getElementById("cfg-mexc-proxy-url").value = scannerCfg.mexc_proxy_url || "";
@@ -4220,6 +4256,23 @@ async function saveScannerSettings() {
       body: JSON.stringify(payload),
     });
     state.scannerSettings = saved;
+    state.bepSuggestTpPct = saved.bep_suggest_tp_pct ?? 50;
+    loadSetups({ silentSound: true });
+    if (state.selectedSetup) {
+      const dTp50Row = document.getElementById("d-tp50-row");
+      const dTp50Label = document.getElementById("d-tp50-label");
+      const dTp50Val = document.getElementById("d-tp50");
+      const ms = computeSetupTpMilestone(state.selectedSetup);
+      if (dTp50Row && dTp50Val) {
+        if (ms) {
+          if (dTp50Label) dTp50Label.textContent = `TP ${ms.pct}%`;
+          dTp50Val.textContent = fmtPrice(ms.price);
+          dTp50Row.classList.remove("hidden");
+        } else {
+          dTp50Row.classList.add("hidden");
+        }
+      }
+    }
     const pairInfo = saved.pair_selection_mode === "CUSTOM"
       ? `${(saved.selected_pairs || []).length} Custom Pairs`
       : saved.pair_selection_mode === "AUTO"
@@ -4523,6 +4576,9 @@ function wireEvents() {
         rawVal = String(state.selectedSetup.symbol || "").replace(/_/g, "");
       } else if (field === "entry_price") {
         rawVal = state.selectedSetup.manual_entry_price ?? state.selectedSetup.entry_price;
+      } else if (field === "tp_milestone_price") {
+        const ms = computeSetupTpMilestone(state.selectedSetup);
+        rawVal = ms ? ms.price : null;
       } else {
         rawVal = state.selectedSetup[field];
       }
@@ -4551,6 +4607,19 @@ function wireEvents() {
     document.getElementById("qc-entry-type").textContent = s.manual_entry_price ? "MANUAL" : s.entry_type;
     document.getElementById("qc-entry").textContent = fmtPrice(effEntry);
     document.getElementById("qc-tp").textContent = fmtPrice(s.take_profit);
+    const qcTp50Row = document.getElementById("qc-tp50-row");
+    const qcTp50Label = document.getElementById("qc-tp50-label");
+    const qcTp50Val = document.getElementById("qc-tp50");
+    const qcTpMs = computeSetupTpMilestone(s);
+    if (qcTp50Row && qcTp50Val) {
+      if (qcTpMs) {
+        if (qcTp50Label) qcTp50Label.textContent = `TP ${qcTpMs.pct}% (Saran SL→BEP)`;
+        qcTp50Val.textContent = fmtPrice(qcTpMs.price);
+        qcTp50Row.classList.remove("hidden");
+      } else {
+        qcTp50Row.classList.add("hidden");
+      }
+    }
     document.getElementById("qc-sl").textContent = fmtPrice(s.stop_loss);
     const bepRow = document.getElementById("qc-bep-row");
     const bepVal = document.getElementById("qc-bep");
@@ -4576,10 +4645,12 @@ function wireEvents() {
     if (!s) return;
     const pairMexc = String(s.symbol || "").replace(/_/g, "");
     const effEntry = s.manual_entry_price ?? s.entry_price;
+    const qcTpMsAll = computeSetupTpMilestone(s);
     const lines = [
       `Pair: ${pairMexc} (${s.decision})`,
       `Entry: ${effEntry}`,
       `TP: ${s.take_profit}`,
+      ...(qcTpMsAll ? [`TP ${qcTpMsAll.pct}%: ${qcTpMsAll.price}`] : []),
       `SL: ${s.stop_loss}`,
     ];
     if (s.sl_bep_price) lines.push(`SL-BEP: ${s.sl_bep_price}`);

@@ -534,6 +534,7 @@ def get_scanner_status(db: Session = Depends(get_db)):
         "scan_interval_minutes": rt_cfg["scan_interval_minutes"],
         "top_n_pairs": rt_cfg["top_n_pairs"],
         "tracker_interval_seconds": rt_cfg["tracker_interval_seconds"],
+        "bep_suggest_tp_pct": rt_cfg["bep_suggest_tp_pct"],
         "mexc_base_url": rt_cfg["mexc_base_url"],
         "active_strategies": rt_cfg["active_strategies"],
         "active_provider": llm_cfg["provider"],

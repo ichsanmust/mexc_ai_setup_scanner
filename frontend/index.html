@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261130n" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261130o" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -527,6 +527,10 @@
               <div class="level-value-row">
                 <strong id="d-tp">-</strong>
                 <button type="button" class="copy-btn" data-copy-field="take_profit" title="Copy Take Profit">Copy</button>
+              </div>
+              <div id="d-tp50-row" class="level-sub-row hidden">
+                <span class="subtitle-sm"><span id="d-tp50-label">TP 50%</span>: <strong id="d-tp50" class="text-amber">-</strong></span>
+                <button type="button" class="copy-btn copy-btn-xs" data-copy-field="tp_milestone_price" title="Copy Harga Target % TP">Copy</button>
               </div>
             </div>
             <div class="level-box">
@@ -1366,6 +1370,13 @@
             </div>
             <button type="button" class="copy-btn" data-copy-field="take_profit">Copy</button>
           </div>
+          <div id="qc-tp50-row" class="quick-copy-row hidden">
+            <div>
+              <span id="qc-tp50-label" class="subtitle-sm">TP 50% (Saran SL&rarr;BEP)</span>
+              <div><strong id="qc-tp50" class="text-amber">-</strong></div>
+            </div>
+            <button type="button" class="copy-btn" data-copy-field="tp_milestone_price">Copy</button>
+          </div>
           <div class="quick-copy-row">
             <div>
               <span class="subtitle-sm">Stop Loss (SL)</span>
@@ -1390,6 +1401,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261130n"></script>
+  <script src="/static/app.js?v=20261130o"></script>
 </body>
 </html>

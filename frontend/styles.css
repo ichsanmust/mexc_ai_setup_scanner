@@ -2533,6 +2533,24 @@ code {
   color: #0284c7;
   font-weight: 600;
 }
+.text-amber {
+  color: #b45309;
+  font-weight: 600;
+}
+.level-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border);
+  flex-wrap: wrap;
+}
+.copy-btn-xs {
+  padding: 1px 6px;
+  font-size: 10.5px;
+}
 
 .confirm-scan-summary {
   background: var(--panel-2);
