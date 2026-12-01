@@ -392,7 +392,7 @@ Sebelum mengaktifkan `MEXC_TRADING_ENABLED=true`, uji koneksi dan izin order men
 | **Preview Order di Modal** *(Limit/Market)* | `GET /private/account/assets` & `GET /private/position/open_positions` | Baca saja |
 | **Konfirmasi & Kirim Order** *(Limit / Market)* | `POST /private/position/change_leverage`, `POST /private/order/submit`, `GET /private/order/get/{id}` *(+ `POST /private/order/submit` Limit Close 50% jika **Auto TP50+BEP** dicentang & langsung filled)* | **Eksekusi Live** |
 | **Cancel MEXC** *(dengan modal konfirmasi)* | `POST /private/order/cancel` *(membatalkan order `LIMIT_PENDING`)* | **Eksekusi Live** |
-| **Pindahkan SL ke BEP (`MOVE_SL_BEP`)** | `GET /private/stoporder/list/orders` & `POST /private/stoporder/change_price` *(hanya jika setup punya posisi MEXC aktif `FILLED`/`PARTIAL`)* | **Eksekusi Live** |
+| **Pindahkan SL ke BEP (`MOVE_SL_BEP`)** | `GET /private/stoporder/list/orders` & `POST /private/stoporder/change_plan_price` *(hanya jika setup punya posisi MEXC aktif `FILLED`/`PARTIAL`)* | **Eksekusi Live** |
 
 #### 2. Action Otomatis dari Background Tracker *(hanya setup dengan order MEXC aktif)*
 | Kondisi di Tracker | Endpoint Private MEXC | Sifat |
@@ -400,7 +400,7 @@ Sebelum mengaktifkan `MEXC_TRADING_ENABLED=true`, uji koneksi dan izin order men
 | Cek order `LIMIT_PENDING` | `GET /private/order/get/{id}` | Baca saja |
 | Limit Entry baru saja `FILLED` & **Auto TP50+BEP** aktif | `POST /private/order/submit` *(pasang Limit Close 50% di harga TP 50%)* | **Eksekusi Live** |
 | Pantau posisi `FILLED` / `PARTIAL` *(partial close & SL dari HP MEXC)* | `GET /private/position/open_positions` & `GET /private/stoporder/list/orders` | Baca saja |
-| **Auto TP50+BEP** tercapai *(TP 50% terisi / harga sentuh TP 50%)* | `POST /private/stoporder/change_price` *(geser SL ke BEP + 0.1% buffer fee)* | **Eksekusi Live** |
+| **Auto TP50+BEP** tercapai *(TP parsial terisi / harga sentuh target)* | `POST /private/stoporder/change_plan_price` *(geser SL ke BEP + 0.1% buffer fee; tidak menimpa bila SL-BEP sudah diset manual)* | **Eksekusi Live** |
 | Posisi terdeteksi tertutup penuh di MEXC | `GET /private/position/list/history_positions` *(+ `POST /private/order/cancel` bila masih ada sisa Limit TP 50%)* | Baca + Cleanup |
 
 #### 3. Aksi Ubah Status (`Edit Status`) — Menyentuh MEXC vs 100% Lokal
@@ -413,7 +413,10 @@ Sebelum mengaktifkan `MEXC_TRADING_ENABLED=true`, uji koneksi dan izin order men
 - **Konfirmasi 2-Tahap:** tombol kirim order hanya aktif jika preview valid (`can_execute=true`), `MEXC_TRADING_ENABLED=true`, dan checkbox konfirmasi eksplisit dicentang (`confirm_execute=true`).
 - **Anti-Double-Order & Idempotensi:** menolak order ganda pada setup yang sama (HTTP `409`), menggunakan `externalOid` unik per eksekusi, serta **tidak pernah melakukan blind-retry pada request `POST`** (retry otomatis `429`/`510` hanya berlaku untuk request baca `GET`).
 - **Position Sizing, Slippage Guard & Liquidation Guard:** default mode **Margin USDT** (juga mendukung **Risk USDT**), pembulatan presisi `Decimal` ke `priceUnit` & `floor` ke `volUnit`, memperhitungkan estimasi fee API pada R:R aktual, memblokir Market Order bila slippage melebihi batas (`> 0.5%` atau `> 0.5x ATR14 LTF`), serta menampilkan **`Est. Liq Price`** dan memblokir Isolated order jika harga likuidasi lebih dekat dari Stop Loss (dilengkapi tombol cepat 1-klik **`↺ Turunkan ke {x}x`**).
-- **Auto Partial TP 50% + Auto SL → BEP (Opsi Hybrid):** checkbox opsional di modal order (minimal `2 kontrak`, otomatis nonaktif jika hanya `1 kontrak`). Memasang Limit Close 50% langsung di orderbook MEXC pada harga TP 50%, lalu saat tercapai Tracker otomatis memindahkan SL sisa posisi ke **BEP + 0.1% buffer fee** di MEXC.
+- **Auto Partial TP 50% + Auto SL → BEP (Opsi Hybrid):** checkbox opsional di modal order (minimal `2 kontrak`, otomatis nonaktif jika hanya `1 kontrak`). Memasang Limit Close 50% langsung di orderbook MEXC, lalu saat tercapai Tracker otomatis memindahkan SL sisa posisi ke **BEP + 0.1% buffer fee** di MEXC (tidak menimpa bila Anda sudah memindahkan SL ke BEP secara manual sebelumnya).
+  - **Perbedaan 2 persentase yang perlu dipahami:**
+    - **Target harga trigger** → **mengikuti setting `Saran SL→BEP (% to TP)`** (`bep_suggest_tp_pct`, default `50%`, misal bila diubah ke `60%` maka harga Limit Close & trigger Auto SL→BEP otomatis menyesuaikan ke `60% to TP`).
+    - **Porsi kontrak yang ditutup (*partial close*)** → **tetap `50%` dari jumlah kontrak** (separuh posisi ambil untung di harga target setting tersebut, separuh sisanya lanjut ke TP 100% dengan SL di BEP).
 
 ### E. Sinkronisasi 2-Arah di Outcome Tracker (MEXC sebagai *Source of Truth*)
 Untuk setup yang terhubung ke `order_executions` aktif (`LIMIT_PENDING`, `FILLED`, `PARTIAL`), Outcome Tracker ([app/core/tracker.py](app/core/tracker.py)) menjadikan data aktual MEXC sebagai acuan utama (menggantikan simulasi candle lokal dan tidak menandai `EXPIRED` selama order/posisi MEXC masih aktif):
