@@ -133,12 +133,13 @@ def evaluate_setup_trace(
 ) -> dict[str, Any]:
     """Chronologically evaluate a setup against candles and live ticker, capturing entry/missed-TP/TP-milestone trace."""
     current_time = now or utcnow()
-    entry = float(setup.entry_price)
+    base_entry = float(setup.entry_price)
     eff_entry = (
         float(setup.manual_entry_price)
         if setup.manual_entry_price is not None and float(setup.manual_entry_price) > 0
-        else entry
+        else base_entry
     )
+    entry = eff_entry
     sl = float(setup.stop_loss)
     tp = float(setup.take_profit)
     bep_price = (
@@ -937,12 +938,18 @@ async def check_open_setups(
 
         if setup.status in ("OPEN", "ENTRY_HIT", "EXTENDED") and trace["entry_hit_dt"] is not None and setup.entry_hit_at is None:
             setup.entry_hit_at = trace["entry_hit_dt"]
+            eff_entry_px = (
+                float(setup.manual_entry_price)
+                if setup.manual_entry_price is not None and float(setup.manual_entry_price) > 0
+                else float(setup.entry_price)
+            )
+            entry_lbl = "ME" if setup.manual_entry_price is not None else setup.entry_type
             _append_setup_history(
                 setup,
                 event="ENTRY_HIT",
                 status="EXTENDED" if setup.status == "EXTENDED" else "ENTRY_HIT",
-                price=float(setup.entry_price),
-                note=f"Harga menyentuh Entry ({setup.entry_type})",
+                price=eff_entry_px,
+                note=f"Harga menyentuh Entry ({entry_lbl} @ {eff_entry_px:g})",
                 at_dt=trace["entry_hit_dt"],
             )
             setup.updated_at = now
