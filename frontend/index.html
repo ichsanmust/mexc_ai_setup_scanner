@@ -1542,19 +1542,19 @@
           <div class="mexc-field">
             <label for="mo-sizing-mode">Mode Sizing</label>
             <select id="mo-sizing-mode">
-              <option value="RISK_USDT">Risk USDT (Rekomendasi)</option>
-              <option value="MARGIN_USDT">Margin USDT</option>
+              <option value="MARGIN_USDT" selected>Margin USDT</option>
+              <option value="RISK_USDT">Risk USDT</option>
             </select>
-            <span class="mexc-field-help">Risk = batas rugi di SL • Margin = modal posisi</span>
+            <span class="mexc-field-help">Margin = modal posisi • Risk = batas rugi di SL</span>
           </div>
           <div class="mexc-field">
-            <label for="mo-amount-usdt" id="mo-amount-label">Risk per Trade (USDT)</label>
+            <label for="mo-amount-usdt" id="mo-amount-label">Margin (USDT)</label>
             <input id="mo-amount-usdt" type="number" step="0.1" min="0.1" value="1" />
             <span class="mexc-field-help">Nominal dalam USDT (menyesuaikan saldo Futures)</span>
           </div>
           <div class="mexc-field">
             <label for="mo-leverage">Leverage (x)</label>
-            <input id="mo-leverage" type="number" step="1" min="1" max="125" value="5" />
+            <input id="mo-leverage" type="number" step="1" min="1" max="125" value="50" />
             <span class="mexc-field-help">Batas aman backend mengikuti MEXC_MAX_LEVERAGE</span>
           </div>
           <div class="mexc-field">
@@ -1603,7 +1603,27 @@
     </div>
   </div>
 
+  <div id="confirm-cancel-mexc-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-cancel-mexc-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="confirm-cancel-mexc-title">Konfirmasi Batalkan Order MEXC</h2>
+        <button type="button" id="btn-close-confirm-cancel-mexc" class="btn-icon" title="Tutup">&times;</button>
+      </div>
+      <div class="modal-body mexc-order-body">
+        <p id="confirm-cancel-mexc-msg" style="margin:0; font-size:13.5px;">Apakah Anda yakin ingin membatalkan LIMIT Order MEXC ini?</p>
+        <div id="confirm-cancel-mexc-detail" class="mexc-submit-hint"></div>
+        <div class="mexc-modal-footer">
+          <span></span>
+          <div class="mexc-modal-footer-right">
+            <button type="button" id="btn-cancel-confirm-cancel-mexc" class="btn btn-secondary btn-sm">Tutup</button>
+            <button type="button" id="btn-confirm-cancel-mexc-ok" class="btn btn-danger btn-sm">Ya, Batalkan Order</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261201d"></script>
+  <script src="/static/app.js?v=20261201g"></script>
 </body>
 </html>

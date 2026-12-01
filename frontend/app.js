@@ -6943,9 +6943,9 @@ function updateMexcSubmitButtonState() {
 
 function _buildMexcOrderPayload(confirmExecute = false) {
   return {
-    sizing_mode: document.getElementById("mo-sizing-mode")?.value || "RISK_USDT",
+    sizing_mode: document.getElementById("mo-sizing-mode")?.value || "MARGIN_USDT",
     amount_usdt: Number(document.getElementById("mo-amount-usdt")?.value || 0),
-    leverage: parseInt(document.getElementById("mo-leverage")?.value || "5", 10),
+    leverage: parseInt(document.getElementById("mo-leverage")?.value || "50", 10),
     open_type: document.getElementById("mo-open-type")?.value || "ISOLATED",
     order_type: document.getElementById("mo-order-type")?.value || "AUTO",
     max_slippage_pct: Number(document.getElementById("mo-max-slippage")?.value || 0.5),
@@ -7068,17 +7068,59 @@ async function submitMexcOrder() {
   }
 }
 
-async function cancelMexcOrder(setup) {
+let _mexcCancelTargetSetup = null;
+
+function cancelMexcOrder(setup) {
   if (!setup) return;
-  if (!window.confirm(`Batalkan LIMIT Order MEXC untuk ${setup.symbol}?`)) return;
+  _mexcCancelTargetSetup = setup;
+  const modal = document.getElementById("confirm-cancel-mexc-modal");
+  const msgEl = document.getElementById("confirm-cancel-mexc-msg");
+  const detailEl = document.getElementById("confirm-cancel-mexc-detail");
+  const okBtn = document.getElementById("btn-confirm-cancel-mexc-ok");
+  const ord = setup.latest_order;
+
+  if (msgEl) {
+    msgEl.innerHTML = `Batalkan <strong>LIMIT Order MEXC</strong> untuk <strong>${escapeHtml(setup.symbol)} (${escapeHtml(setup.decision)})</strong>?`;
+  }
+  if (detailEl) {
+    detailEl.textContent = ord
+      ? `Entry: ${fmtPrice(ord.entry_price)} • Vol: ${Number(ord.vol)} kontrak • ${ord.open_type} ${ord.leverage}x • Order ID: ${ord.mexc_order_id || "-"}`
+      : `Setup #${setup.id}`;
+  }
+  if (okBtn) {
+    okBtn.disabled = false;
+    okBtn.textContent = "Ya, Batalkan Order";
+  }
+  if (modal) modal.classList.remove("hidden");
+}
+
+function closeConfirmCancelMexcModal() {
+  const modal = document.getElementById("confirm-cancel-mexc-modal");
+  if (modal) modal.classList.add("hidden");
+  _mexcCancelTargetSetup = null;
+}
+
+async function executeCancelMexcOrder() {
+  const setup = _mexcCancelTargetSetup;
+  if (!setup) return;
+  const okBtn = document.getElementById("btn-confirm-cancel-mexc-ok");
+  if (okBtn) {
+    okBtn.disabled = true;
+    okBtn.textContent = "Membatalkan...";
+  }
   try {
     await apiRequest(`/api/setups/${setup.id}/order/cancel`, { method: "POST" });
     showToast(`Order MEXC ${setup.symbol} berhasil dibatalkan.`);
+    closeConfirmCancelMexcModal();
     await Promise.all([loadMexcAccountStatus(), loadSetups()]);
     const refreshed = state.setups.find((x) => x.id === setup.id);
     if (refreshed) selectSetup(refreshed);
   } catch (err) {
     showToast(`Gagal membatalkan order MEXC: ${err.message}`, true);
+    if (okBtn) {
+      okBtn.disabled = false;
+      okBtn.textContent = "Ya, Batalkan Order";
+    }
   }
 }
 
@@ -7113,6 +7155,13 @@ function wireMexcOrderUI() {
 
   document.getElementById("mexc-order-modal")?.addEventListener("click", (e) => {
     if (e.target && e.target.id === "mexc-order-modal") closeMexcOrderModal();
+  });
+
+  document.getElementById("btn-close-confirm-cancel-mexc")?.addEventListener("click", closeConfirmCancelMexcModal);
+  document.getElementById("btn-cancel-confirm-cancel-mexc")?.addEventListener("click", closeConfirmCancelMexcModal);
+  document.getElementById("btn-confirm-cancel-mexc-ok")?.addEventListener("click", executeCancelMexcOrder);
+  document.getElementById("confirm-cancel-mexc-modal")?.addEventListener("click", (e) => {
+    if (e.target && e.target.id === "confirm-cancel-mexc-modal") closeConfirmCancelMexcModal();
   });
 }
 
