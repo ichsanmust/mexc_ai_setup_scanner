@@ -255,6 +255,10 @@ class OrderExecution(Base):
 
     mexc_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     mexc_stop_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    auto_tp50_bep: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    tp50_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    tp50_target_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    auto_tp50_executed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     status: Mapped[str] = mapped_column(String(24), default="LIMIT_PENDING", nullable=False, index=True)
     filled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

@@ -16,7 +16,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261201d" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261201i" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -1585,6 +1585,14 @@
           <div class="subtitle-sm">Menghitung preview kontrak &amp; risiko dari MEXC...</div>
         </div>
 
+        <label class="mexc-auto-tp50-check">
+          <input type="checkbox" id="mo-auto-tp50-cb" />
+          <div>
+            <strong>Auto Partial TP 50% (Limit di MEXC) + Auto SL &rarr; BEP</strong>
+            <div id="mo-auto-tp50-info" class="mexc-field-help">Saat posisi terisi, pasang Limit Close 50% di target 50% to TP dan otomatis geser SL ke BEP (+0.1% buffer fee) saat tercapai.</div>
+          </div>
+        </label>
+
         <label id="mo-confirm-wrap" class="mexc-confirm-check hidden">
           <input type="checkbox" id="mo-confirm-cb" />
           <span>Saya paham order ini akan dikirim ke akun <strong>MEXC Futures asli</strong> sesuai rincian preview di atas.</span>
@@ -1624,6 +1632,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261201g"></script>
+  <script src="/static/app.js?v=20261201i"></script>
 </body>
 </html>

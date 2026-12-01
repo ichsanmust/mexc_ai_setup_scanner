@@ -33,7 +33,12 @@ from ..core.auth import (
 )
 from ..core.invalidation_checker import check_setups_invalidation, evaluate_setup_invalidation_with_ai
 from ..core.market_mover import load_latest_btc_market_mover, scan_btc_market_mover
-from ..core.order_sizing import compute_order_preview, round_price_to_step
+from ..core.order_sizing import (
+    compute_order_preview,
+    compute_partial_close_vol,
+    compute_tp50_price,
+    round_price_to_step,
+)
 from ..core.pipeline import scan_pipeline
 from ..core.runtime_settings import parse_selected_pairs, resolve_runtime_settings
 from ..core.tracker import check_open_setups, ensure_created_history
@@ -425,6 +430,18 @@ def _ensure_schema_columns() -> None:
         if "settings_snapshot" not in run_cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE scan_runs ADD COLUMN settings_snapshot JSON NULL"))
+    if "order_executions" in table_names:
+        ord_cols = {c["name"] for c in inspector.get_columns("order_executions")}
+        ord_ddls = [
+            ("auto_tp50_bep", "TINYINT(1) NOT NULL DEFAULT 0"),
+            ("tp50_order_id", "VARCHAR(64) NULL"),
+            ("tp50_target_price", "DECIMAL(20, 8) NULL"),
+            ("auto_tp50_executed_at", "DATETIME NULL"),
+        ]
+        with engine.begin() as conn:
+            for col_name, col_type in ord_ddls:
+                if col_name not in ord_cols:
+                    conn.execute(text(f"ALTER TABLE order_executions ADD COLUMN {col_name} {col_type}"))
 
 
 @asynccontextmanager
@@ -1169,6 +1186,48 @@ async def execute_setup_order(
             deal_avg = float(order_info.get("dealAvgPrice") or 0.0) if isinstance(order_info, dict) else 0.0
             is_filled = preview.order_type == "MARKET" or mexc_state == 3
             now = utcnow()
+            eff_fill_px = (deal_avg or preview.exec_entry_price) if is_filled else preview.exec_entry_price
+
+            tp50_target_px: float | None = None
+            tp50_order_id: str | None = None
+            tp50_note: str | None = None
+            effective_auto_tp50_bep = False
+            if payload.auto_tp50_bep:
+                close_vol = compute_partial_close_vol(preview.vol, preview.vol_unit, preview.min_vol)
+                if close_vol > 0:
+                    effective_auto_tp50_bep = True
+                    bep_pct = int(rt_cfg.get("bep_suggest_tp_pct") or 50)
+                    tp50_target_px = compute_tp50_price(
+                        eff_fill_px,
+                        preview.take_profit,
+                        preview.price_unit,
+                        tp_pct=bep_pct if bep_pct > 0 else 50,
+                    )
+                    if is_filled:
+                        close_side_int = 4 if setup.decision == "LONG" else 2  # 4=close long, 2=close short
+                        try:
+                            tp50_resp = await client.submit_order(
+                                symbol=setup.symbol,
+                                price=tp50_target_px,
+                                vol=close_vol,
+                                side=close_side_int,
+                                order_type=1,  # LIMIT close
+                                open_type=open_type_int,
+                                leverage=preview.leverage,
+                                external_oid=f"tp50_{setup.id}_{int(time.time() * 1000)}",
+                            )
+                            tp50_order_id = (
+                                str(tp50_resp.get("orderId") or tp50_resp.get("data") or tp50_resp)
+                                if isinstance(tp50_resp, dict)
+                                else str(tp50_resp)
+                            )
+                            tp50_note = (
+                                f"Auto Partial TP 50% Limit dipasang di MEXC @ {tp50_target_px:g} "
+                                f"({close_vol:g} kontrak, id={tp50_order_id})"
+                            )
+                        except Exception as tp50_exc:
+                            log.warning("Failed to place Auto TP 50%% limit order for %s: %s", setup.symbol, tp50_exc)
+                            tp50_note = f"Gagal pasang Limit Partial TP 50% di MEXC ({tp50_exc}); Auto SL→BEP tetap aktif."
 
             order_row = OrderExecution(
                 setup_id=setup.id,
@@ -1182,10 +1241,13 @@ async def execute_setup_order(
                 margin_usdt=Decimal(f"{preview.estimated_margin_usdt:.8f}"),
                 risk_usdt=Decimal(f"{preview.estimated_loss_usdt:.8f}"),
                 entry_price=Decimal(f"{preview.exec_entry_price:.8f}"),
-                avg_fill_price=Decimal(f"{(deal_avg or preview.exec_entry_price):.8f}") if is_filled else None,
+                avg_fill_price=Decimal(f"{eff_fill_px:.8f}") if is_filled else None,
                 stop_loss=Decimal(f"{preview.stop_loss:.8f}"),
                 take_profit=Decimal(f"{preview.take_profit:.8f}"),
                 mexc_order_id=mexc_order_id,
+                auto_tp50_bep=effective_auto_tp50_bep,
+                tp50_order_id=tp50_order_id,
+                tp50_target_price=Decimal(f"{tp50_target_px:.8f}") if tp50_target_px is not None else None,
                 status="FILLED" if is_filled else "LIMIT_PENDING",
                 filled_at=now if is_filled else None,
                 raw_response={"submit": raw_resp, "order": order_info},
@@ -1194,7 +1256,7 @@ async def execute_setup_order(
 
             hist = ensure_created_history(setup)
             if is_filled:
-                fill_px = deal_avg or preview.exec_entry_price
+                fill_px = eff_fill_px
                 setup.manual_entry_price = Decimal(f"{fill_px:.8f}")
                 setup.entry_hit_at = setup.entry_hit_at or now
                 if setup.status == "OPEN":
@@ -1211,7 +1273,18 @@ async def execute_setup_order(
                         ),
                     }
                 )
+                if tp50_note:
+                    hist.append(
+                        {
+                            "at": now.isoformat(),
+                            "event": "MEXC_TP50_ORDER_PLACED",
+                            "status": setup.status,
+                            "price": round(tp50_target_px, 8) if tp50_target_px else round(fill_px, 8),
+                            "note": tp50_note,
+                        }
+                    )
             else:
+                auto_txt = f" • Auto TP50+BEP aktif (target {tp50_target_px:g})" if payload.auto_tp50_bep and tp50_target_px else ""
                 hist.append(
                     {
                         "at": now.isoformat(),
@@ -1220,7 +1293,7 @@ async def execute_setup_order(
                         "price": round(preview.exec_entry_price, 8),
                         "note": (
                             f"MEXC LIMIT Order dipasang @ {preview.exec_entry_price:g} "
-                            f"(vol={preview.vol:g}, {preview.leverage}x {preview.open_type}, id={mexc_order_id})"
+                            f"(vol={preview.vol:g}, {preview.leverage}x {preview.open_type}, id={mexc_order_id}){auto_txt}"
                         ),
                     }
                 )

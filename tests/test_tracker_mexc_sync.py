@@ -30,6 +30,9 @@ class FakePrivateClient:
         self._open_positions = open_positions or []
         self._history_positions = history_positions or {}
         self._stop_orders = stop_orders or {}
+        self.submitted_orders: list[dict] = []
+        self.changed_stops: list[dict] = []
+        self.canceled_orders: list[str] = []
 
     async def __aenter__(self):
         return self
@@ -48,6 +51,21 @@ class FakePrivateClient:
 
     async def get_stop_orders(self, symbol: str, is_finished: int = 0):
         return list(self._stop_orders.get(symbol, []))
+
+    async def get_contract_detail(self, symbol: str, use_cache: bool = True):
+        return {"symbol": symbol, "priceUnit": 0.1, "volUnit": 1, "minVol": 1}
+
+    async def submit_order(self, **kwargs):
+        self.submitted_orders.append(kwargs)
+        return "tp50_auto_999"
+
+    async def change_stop_order_price(self, **kwargs):
+        self.changed_stops.append(kwargs)
+        return {"ok": True}
+
+    async def cancel_order(self, order_ids):
+        self.canceled_orders.append(str(order_ids))
+        return {"ok": True}
 
 
 def _make_setup_with_order(db, *, setup_status="OPEN", order_status="LIMIT_PENDING", sl_bep=None):
@@ -237,3 +255,46 @@ async def test_tracker_detects_partial_tp_and_sl_bep_moved_in_mexc_app(db_sessio
     events_after = [h.get("event") for h in (setup.status_history or [])]
     assert events_after.count("MEXC_PARTIAL_CLOSE") == 1
     assert events_after.count("SL_MOVED_TO_BEP") == 1
+
+
+@pytest.mark.asyncio
+async def test_tracker_opsi_b_places_tp50_limit_on_fill_and_auto_moves_sl_to_bep(db_session, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "mexc_trading_enabled", True)
+    db, _, _ = db_session
+    setup, order = _make_setup_with_order(db, setup_status="OPEN", order_status="LIMIT_PENDING")
+    order.auto_tp50_bep = True
+    db.commit()
+
+    # Step 1: LIMIT entry fills -> tracker automatically places Limit Close 50% at 61000.0 (50 contracts)
+    pub = FakePublicClient({"BTC_USDT": {"lastPrice": "60100"}})
+    priv = FakePrivateClient(orders={"mexc_1001": {"orderId": "mexc_1001", "state": 3, "dealAvgPrice": 60000.0}})
+    await check_open_setups(db, pub, private_client=priv)
+    db.refresh(order)
+    assert order.status == "FILLED"
+    assert order.tp50_order_id == "tp50_auto_999"
+    assert float(order.tp50_target_price) == pytest.approx(61000.0)
+    assert len(priv.submitted_orders) == 1
+    assert priv.submitted_orders[0]["side"] == 4  # Close Long
+    assert priv.submitted_orders[0]["vol"] == 50.0
+
+    # Step 2: TP 50% Limit order fills in MEXC (holdVol drops 100 -> 50) -> tracker moves SL to BEP (+0.1% = 60060.0)
+    pub2 = FakePublicClient({"BTC_USDT": {"lastPrice": "61050"}})
+    priv2 = FakePrivateClient(
+        open_positions=[{"symbol": "BTC_USDT", "positionType": 1, "holdVol": 50}],
+        stop_orders={"BTC_USDT": [{"id": "so_888", "positionType": 1, "stopLossPrice": 59000.0}]},
+    )
+    await check_open_setups(db, pub2, private_client=priv2)
+    db.refresh(setup)
+    db.refresh(order)
+
+    assert order.auto_tp50_executed_at is not None
+    assert len(priv2.changed_stops) == 1
+    assert priv2.changed_stops[0]["stop_order_id"] == "so_888"
+    assert priv2.changed_stops[0]["stop_loss_price"] == pytest.approx(60060.0)
+    assert float(setup.sl_bep_price) == pytest.approx(60060.0)
+
+    # Step 3: Next cycle must NOT call change_stop_order_price again (idempotent)
+    await check_open_setups(db, pub2, private_client=priv2)
+    assert len(priv2.changed_stops) == 1

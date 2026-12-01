@@ -33,6 +33,44 @@ def floor_vol_to_step(vol: float, vol_unit: float) -> float:
     return float(units * d_step)
 
 
+def compute_tp50_price(
+    entry_price: float,
+    take_profit: float,
+    price_unit: float,
+    tp_pct: float = 50.0,
+) -> float:
+    """Compute rounded price for the partial TP milestone (default 50% of Entry -> TP)."""
+    ratio = max(0.05, min(0.95, float(tp_pct) / 100.0))
+    raw_px = entry_price + (take_profit - entry_price) * ratio
+    return round_price_to_step(raw_px, price_unit)
+
+
+def compute_bep_price_with_buffer(
+    decision: str,
+    entry_price: float,
+    price_unit: float,
+    fee_buffer_pct: float = 0.1,
+) -> float:
+    """Compute Break-Even SL price including a small fee buffer (+0.1% LONG / -0.1% SHORT)."""
+    buf = max(0.0, float(fee_buffer_pct)) / 100.0
+    is_long = decision.strip().upper() != "SHORT"
+    raw_bep = entry_price * (1.0 + buf) if is_long else entry_price * (1.0 - buf)
+    return round_price_to_step(raw_bep, price_unit)
+
+
+def compute_partial_close_vol(
+    total_vol: float,
+    vol_unit: float,
+    min_vol: float,
+    close_fraction: float = 0.5,
+) -> float:
+    """Compute half-position contract volume for partial TP; returns 0.0 if total_vol cannot be split."""
+    half = floor_vol_to_step(total_vol * close_fraction, vol_unit)
+    if half < min_vol or half >= total_vol:
+        return 0.0
+    return half
+
+
 @dataclass
 class OrderPreviewResult:
     """Computed order sizing, precision-rounded levels, fees, and guard validations."""

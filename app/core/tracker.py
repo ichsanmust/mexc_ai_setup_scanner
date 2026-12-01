@@ -3,14 +3,17 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 import logging
+import time
 from typing import Any
 
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..models import OrderExecution, TradeSetup, utcnow
 from ..scanner.mexc_private import MexcPrivateClient, MexcPrivateError
 from ..scanner.mexc_public import MexcPublicClient
+from .order_sizing import compute_bep_price_with_buffer, compute_partial_close_vol, compute_tp50_price
 from .runtime_settings import resolve_runtime_settings
 
 log = logging.getLogger(__name__)
@@ -517,6 +520,57 @@ async def _sync_mexc_orders_for_setups(
                         note=f"MEXC LIMIT Order terisi @ {fill_px:g} (id={order.mexc_order_id})",
                         at_dt=now,
                     )
+
+                    # Opsi B: Automatically place Limit Close 50% on MEXC once LIMIT entry is filled
+                    if order.auto_tp50_bep and not order.tp50_order_id and settings.mexc_trading_enabled:
+                        try:
+                            detail = await client.get_contract_detail(order.symbol)
+                            price_unit = float(detail.get("priceUnit") or 0.0001)
+                            vol_unit = float(detail.get("volUnit") or 1.0)
+                            min_vol = float(detail.get("minVol") or 1.0)
+                            tp_pct = bep_suggest_tp_pct if bep_suggest_tp_pct > 0 else 50
+                            tp50_px = compute_tp50_price(fill_px, float(order.take_profit), price_unit, tp_pct=tp_pct)
+                            order.tp50_target_price = Decimal(f"{tp50_px:.8f}")
+                            close_vol = compute_partial_close_vol(float(order.vol), vol_unit, min_vol)
+                            if close_vol > 0:
+                                close_side_int = 4 if order.side == "OPEN_LONG" else 2
+                                open_type_int = 1 if order.open_type == "ISOLATED" else 2
+                                tp50_resp = await client.submit_order(
+                                    symbol=order.symbol,
+                                    price=tp50_px,
+                                    vol=close_vol,
+                                    side=close_side_int,
+                                    order_type=1,  # LIMIT close
+                                    open_type=open_type_int,
+                                    leverage=int(order.leverage),
+                                    external_oid=f"tp50_{setup.id}_{int(time.time() * 1000)}",
+                                )
+                                tp50_oid = (
+                                    str(tp50_resp.get("orderId") or tp50_resp.get("data") or tp50_resp)
+                                    if isinstance(tp50_resp, dict)
+                                    else str(tp50_resp)
+                                )
+                                order.tp50_order_id = tp50_oid
+                                _append_setup_history(
+                                    setup,
+                                    event="MEXC_TP50_ORDER_PLACED",
+                                    status=setup.status,
+                                    price=tp50_px,
+                                    note=f"Auto Partial TP 50% Limit dipasang di MEXC @ {tp50_px:g} ({close_vol:g} kontrak, id={tp50_oid})",
+                                    at_dt=now,
+                                )
+                            else:
+                                _append_setup_history(
+                                    setup,
+                                    event="MEXC_TP50_ORDER_PLACED",
+                                    status=setup.status,
+                                    price=tp50_px,
+                                    note=f"Vol ({float(order.vol):g} kontrak) terlalu kecil untuk dibagi 50% — Auto SL→BEP tetap aktif @ {tp50_px:g}",
+                                    at_dt=now,
+                                )
+                        except Exception as tp50_exc:
+                            log.warning("Tracker failed to place Auto TP 50%% limit for %s: %s", order.symbol, tp50_exc)
+
                     setup.updated_at = now
                     managed_ids.add(setup_id)
                 elif state in (4, 5):
@@ -554,12 +608,14 @@ async def _sync_mexc_orders_for_setups(
                     )
                     setup.unrealized_pnl_pct = Decimal(f"{pnl_pct:.4f}") if pnl_pct is not None else None
 
-                    # 1) Detect partial close (holdVol reduced in MEXC app/web)
+                    # 1) Detect partial close (holdVol reduced in MEXC app/web or via Auto TP 50% Limit)
+                    partial_just_detected = False
                     curr_hold_vol = float(active_pos.get("holdVol") or 0.0)
                     raw_meta = dict(order.raw_response or {})
                     orig_vol = float(order.vol or 0.0)
                     last_synced_vol = float(raw_meta.get("synced_hold_vol") or orig_vol)
                     if curr_hold_vol > 0 and last_synced_vol > 0 and curr_hold_vol < last_synced_vol - 1e-9:
+                        partial_just_detected = True
                         reduced_vol = last_synced_vol - curr_hold_vol
                         reduced_pct = round((reduced_vol / orig_vol) * 100.0, 1) if orig_vol > 0 else 0.0
                         rem_pct = round((curr_hold_vol / orig_vol) * 100.0, 1) if orig_vol > 0 else 0.0
@@ -630,6 +686,76 @@ async def _sync_mexc_orders_for_setups(
                                     )
                                     setup.updated_at = now
 
+                    # 3) Opsi B: Auto move SL -> BEP (+0.1% fee buffer) once TP 50% Limit filled or price reached target
+                    if (
+                        order.auto_tp50_bep
+                        and order.auto_tp50_executed_at is None
+                        and settings.mexc_trading_enabled
+                    ):
+                        tp50_target = (
+                            float(order.tp50_target_price)
+                            if order.tp50_target_price is not None
+                            else None
+                        )
+                        is_long = setup.decision != "SHORT"
+                        tp50_filled = partial_just_detected
+                        if not tp50_filled and order.tp50_order_id:
+                            try:
+                                tp50_info = await client.get_order(order.tp50_order_id)
+                                if isinstance(tp50_info, dict) and int(tp50_info.get("state") or 0) == 3:
+                                    tp50_filled = True
+                            except Exception as exc:
+                                log.debug("Tracker could not check TP50 order %s: %s", order.tp50_order_id, exc)
+
+                        price_hit_tp50 = False
+                        if tp50_target is not None and last_price is not None and last_price > 0:
+                            price_hit_tp50 = (
+                                (is_long and last_price >= tp50_target)
+                                or (not is_long and last_price <= tp50_target)
+                            )
+
+                        if tp50_filled or price_hit_tp50:
+                            try:
+                                detail = await client.get_contract_detail(order.symbol)
+                                price_unit = float(detail.get("priceUnit") or 0.0001)
+                            except Exception:
+                                price_unit = 0.0001
+                            bep_px = compute_bep_price_with_buffer(setup.decision, eff_entry, price_unit, fee_buffer_pct=0.1)
+                            # Verify current live price is safely beyond BEP before updating MEXC stop-order
+                            price_safe_for_bep = (
+                                last_price is None
+                                or (is_long and last_price > bep_px)
+                                or (not is_long and last_price < bep_px)
+                            )
+                            stop_oid = order.mexc_stop_order_id
+                            if not stop_oid and matched_stop is not None:
+                                stop_oid = str(matched_stop.get("id") or matched_stop.get("orderId") or "")
+                            if stop_oid and price_safe_for_bep:
+                                try:
+                                    await client.change_stop_order_price(
+                                        stop_order_id=stop_oid,
+                                        stop_loss_price=bep_px,
+                                        take_profit_price=float(order.take_profit),
+                                    )
+                                    order.auto_tp50_executed_at = now
+                                    order.stop_loss = Decimal(f"{bep_px:.8f}")
+                                    order.updated_at = now
+                                    setup.sl_bep_price = Decimal(f"{bep_px:.8f}")
+                                    setup.sl_bep_at = setup.sl_bep_at or now
+                                    _append_setup_history(
+                                        setup,
+                                        event="AUTO_SL_MOVED_TO_BEP",
+                                        status=setup.status,
+                                        price=bep_px,
+                                        note=(
+                                            f"Auto TP 50% tercapai — SL otomatis dipindahkan ke BEP+fee ({bep_px:g}) di MEXC"
+                                        ),
+                                        at_dt=now,
+                                    )
+                                    setup.updated_at = now
+                                except Exception as bep_exc:
+                                    log.warning("Tracker failed Auto SL->BEP on MEXC for %s: %s", order.symbol, bep_exc)
+
                     if (
                         bep_suggest_tp_pct > 0
                         and pnl_pct is not None
@@ -686,6 +812,12 @@ async def _sync_mexc_orders_for_setups(
                 order.close_reason = close_reason
                 order.closed_at = now
                 order.updated_at = now
+                # Best-effort cleanup of any unexecuted Auto TP 50% Limit order on MEXC
+                if order.tp50_order_id and order.auto_tp50_executed_at is None and settings.mexc_trading_enabled:
+                    try:
+                        await client.cancel_order(order.tp50_order_id)
+                    except Exception as cancel_exc:
+                        log.debug("Could not cancel remaining TP50 order %s: %s", order.tp50_order_id, cancel_exc)
                 raw = dict(order.raw_response or {})
                 raw["closed_position"] = hist_pos
                 order.raw_response = raw

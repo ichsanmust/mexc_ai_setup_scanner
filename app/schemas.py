@@ -635,6 +635,10 @@ class OrderExecuteRequest(OrderPreviewRequest):
         default=False,
         description="Wajib true sebagai konfirmasi eksplisit pengiriman order asli ke MEXC.",
     )
+    auto_tp50_bep: bool = Field(
+        default=False,
+        description="Jika true, pasang Limit Close 50% di MEXC (TP 50%) & otomatis pindahkan SL ke BEP saat tersentuh.",
+    )
 
 
 class OrderExecutionOut(BaseModel):
@@ -663,6 +667,10 @@ class OrderExecutionOut(BaseModel):
     close_reason: Optional[str] = None
     mexc_order_id: Optional[str] = None
     mexc_stop_order_id: Optional[str] = None
+    auto_tp50_bep: bool = False
+    tp50_order_id: Optional[str] = None
+    tp50_target_price: Optional[float] = None
+    auto_tp50_executed_at: Optional[datetime] = None
     status: str
     filled_at: Optional[datetime] = None
     closed_at: Optional[datetime] = None

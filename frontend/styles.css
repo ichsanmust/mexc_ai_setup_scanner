@@ -4669,6 +4669,32 @@ html[data-theme="dark"] .toast {
   flex-wrap: wrap;
   color: var(--text, inherit);
 }
+.mexc-auto-tp50-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.08);
+}
+.mexc-auto-tp50-check.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  border-color: var(--border, rgba(148, 163, 184, 0.25));
+  background: var(--panel-2, rgba(148, 163, 184, 0.06));
+}
+.mexc-auto-tp50-check input[type="checkbox"] {
+  width: 17px !important;
+  height: 17px !important;
+  flex: 0 0 17px;
+  margin-top: 2px;
+  accent-color: #0ea5e9;
+  cursor: pointer;
+}
 .mexc-confirm-check {
   display: flex;
   align-items: center;
