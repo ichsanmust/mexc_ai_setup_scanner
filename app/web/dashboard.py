@@ -2078,7 +2078,10 @@ async def update_setup_manual_status(
         )
     elif body.status == "OPEN":
         row.manual_action_at = None
-        row.manual_entry_price = None
+        if body.manual_entry_price is not None and abs(body.manual_entry_price - float(row.entry_price)) > 1e-12:
+            row.manual_entry_price = Decimal(f"{body.manual_entry_price:.8f}")
+        else:
+            row.manual_entry_price = None
         row.sl_bep_price = None
         row.sl_bep_at = None
         row.resolved_price = None

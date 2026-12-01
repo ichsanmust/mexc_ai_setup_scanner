@@ -3550,6 +3550,8 @@ function syncEditStatusFields(setup) {
   const closeInput = document.getElementById("edit-close-price");
 
   const showEntry =
+    statusVal === "OPEN" ||
+    statusVal === "EXTENDED" ||
     statusVal === "MANUAL_TAKEN" ||
     statusVal === "ENTRY_HIT" ||
     statusVal === "CLOSED_MANUAL_TP" ||
@@ -5570,6 +5572,8 @@ function wireEvents() {
     const canSendRisk = statusVal === "MANUAL_TAKEN" || statusVal === "ENTRY_HIT" || statusVal === "EXTENDED" || statusVal === "OPEN";
     const ok = await updateManualStatus(statusVal, {
       manual_entry_price:
+        statusVal === "OPEN" ||
+        statusVal === "EXTENDED" ||
         statusVal === "MANUAL_TAKEN" ||
         statusVal === "ENTRY_HIT" ||
         statusVal === "CLOSED_MANUAL_TP" ||
