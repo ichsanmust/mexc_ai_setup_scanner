@@ -185,6 +185,11 @@ class TradeSetup(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     scan_run: Mapped[ScanRun | None] = relationship("ScanRun", back_populates="setups")
+    order_executions: Mapped[list["OrderExecution"]] = relationship(
+        "OrderExecution",
+        back_populates="setup",
+        order_by="desc(OrderExecution.created_at)",
+    )
 
     __table_args__ = (
         Index("idx_trade_setups_symbol_status", "symbol", "status"),
@@ -214,3 +219,53 @@ class ScanEvaluation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
 
     scan_run: Mapped[ScanRun] = relationship("ScanRun", back_populates="evaluations")
+
+
+class OrderExecution(Base):
+    """Audit and lifecycle record for live MEXC Futures orders linked to a TradeSetup."""
+
+    __tablename__ = "order_executions"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    setup_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        ForeignKey("trade_setups.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    external_oid: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    side: Mapped[str] = mapped_column(String(16), nullable=False)  # OPEN_LONG | OPEN_SHORT
+    order_type: Mapped[str] = mapped_column(String(16), nullable=False)  # LIMIT | MARKET
+    open_type: Mapped[str] = mapped_column(String(16), nullable=False)  # ISOLATED | CROSS
+    leverage: Mapped[int] = mapped_column(Integer, nullable=False)
+    vol: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    margin_usdt: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    risk_usdt: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+
+    entry_price: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    avg_fill_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    stop_loss: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    take_profit: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+
+    avg_close_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    realized_pnl_usdt: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    fee_usdt: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    close_reason: Mapped[str | None] = mapped_column(String(24), nullable=True)
+
+    mexc_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    mexc_stop_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="LIMIT_PENDING", nullable=False, index=True)
+    filled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    raw_response: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    setup: Mapped[TradeSetup] = relationship("TradeSetup", back_populates="order_executions")
+
+    __table_args__ = (
+        Index("idx_order_executions_setup_status", "setup_id", "status"),
+    )

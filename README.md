@@ -1,12 +1,12 @@
 # MEXC AI Setup Scanner
 
-Aplikasi lokal berbasis Python untuk memindai peluang trading **Crypto Futures di MEXC** (menggunakan **public market data only**, tanpa MEXC API key dan tanpa auto-order), menghitung indikator teknikal secara deterministik, mengevaluasi setup menggunakan LLM berformat JSON tervalidasi, menyimpannya ke database **MySQL**, melacak outcome secara berkala, serta menampilkan dashboard lokal lengkap dengan **Candlestick Chart, Volume, & DSS Bressert** untuk eksekusi manual.
+Aplikasi lokal berbasis Python untuk memindai peluang trading **Crypto Futures di MEXC** (menggunakan public market data secara default, serta **opsional** integrasi **MEXC Futures Private API** untuk eksekusi order manual 1-klik dengan konfirmasi & pengaman risiko), menghitung indikator teknikal secara deterministik, mengevaluasi setup menggunakan LLM berformat JSON tervalidasi, menyimpannya ke database **MySQL**, melacak outcome secara berkala, serta menampilkan dashboard lokal lengkap dengan **Candlestick Chart, Volume, & DSS Bressert**.
 
 ---
 
 ## Fitur Utama
 
-- **Public Market Data Only:** Mengambil kontrak USDT-M aktif, ticker 24 jam (`lastPrice`, `fairPrice`, `indexPrice`, `fundingRate`, `holdVol`, dll.), dan candlestick multi-timeframe (`HTF` & `LTF`) dari `https://contract.mexc.com/api/v1/contract/...`. *(Catatan: MEXC public REST tidak menyediakan feed likuidasi; crowding/potensi squeeze dievaluasi dari `funding_rate` + `open_interest_hold_vol`.)*
+- **Public Market Data & Opsional Private Futures Order Execution:** Mengambil kontrak USDT-M aktif, ticker 24 jam (`lastPrice`, `fairPrice`, `indexPrice`, `fundingRate`, `holdVol`, dll.), dan candlestick multi-timeframe (`HTF` & `LTF`) dari `https://contract.mexc.com/api/v1/contract/...`. Jika `MEXC_API_KEY` & `MEXC_API_SECRET` dikonfigurasi di `.env`, mendukung preview position sizing (`vol`/`priceUnit`/Slippage Guard), eksekusi **Limit Order**, **Market Order**, **Cancel Order**, **Pindah SL ke BEP** yang tersinkron ke MEXC, serta sinkronisasi 2-arah di Outcome Tracker (lihat [Bagian 7](#7-integrasi-mexc-private-futures-api-aturan-keamanan--sinkronisasi)). *(Catatan: MEXC public REST tidak menyediakan feed likuidasi; crowding/potensi squeeze dievaluasi dari `funding_rate` + `open_interest_hold_vol`.)*
 - **Deterministic Feature Builder:** Menghitung indikator murni dari **candle yang sudah close** (`forming_candle` dipisah sebagai konteks berjalan): EMA 21/50/200 (`ema21_slope_pct`, `ema50_slope_pct`), RSI 14, `prev_rsi14`, ATR 14, Volume MA20 & `volume_ratio`, `compression_ratio`, **DSS Bressert (`10 9 5`, meliputi `dss`, `prev_dss`, `dss_signal`, `prev_dss_signal`, `dss_cross_up`, `dss_cross_down`)**, 3 candle terakhir detail (`recent_candles`) + 15 candle ringkas (`compact_candles_15`), pivot & struktur (`recent_swing_high/low`, `prior_swing_high/low`, `swept_prior_high/low`, `structure_bias`, `nearest_support/resistance`, `support_is_fallback`/`resistance_is_fallback`), normalisasi OI (`open_interest_usdt`, `oi_to_volume_ratio`, `funding_rate_pct`, `funding_extreme`), **`level_candidates`** (kandidat SL/TP & R:R deterministik), serta konteks pasar global **`market_context.btc`**.
 - **Per-Strategy Timeframe, Candles & Expiry:** Setiap strategi aktif (baik 1 maupun multi-strategi) otomatis memakai `suggested_htf`, `suggested_ltf`, `suggested_kline_limit`, dan `suggested_expiry_hours` masing-masing dari tabel `strategies` (penarikan kline MEXC terdeduplikasi per `(symbol, interval)` agar hemat request). Pre-filter `Min/Max ATR (%)` memakai baseline `Min15` yang otomatis diskalakan `√(interval/15m)` sesuai LTF strategi.
 - **Strategy Registry di MySQL (`strategies`):**
@@ -53,7 +53,7 @@ Buat database kosong bernama `mexc_scanner` (atau jalankan skrip `init_database.
 ```sql
 CREATE DATABASE IF NOT EXISTS mexc_scanner CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
-> **Catatan:** Saat aplikasi dijalankan, seluruh tabel (`ai_models`, `app_settings`, `users`, `strategies`, `scan_runs`, `trade_setups`, `scan_evaluations`), migrasi kolom baru, dan seed data awal otomatis dibuat/diperbarui jika belum ada.
+> **Catatan:** Saat aplikasi dijalankan, seluruh tabel (`ai_models`, `app_settings`, `users`, `strategies`, `scan_runs`, `trade_setups`, `scan_evaluations`, `order_executions`), migrasi kolom baru, dan seed data awal otomatis dibuat/diperbarui jika belum ada.
 
 ### B. Virtual Environment & Dependencies (Python 3.11+)
 ```bash
@@ -330,7 +330,77 @@ ATURAN WAJIB UNTUK ISI "prompt_text":
 
 ---
 
-## 7. Cleansing / Reset Data Scan & Setup
+## 7. Integrasi MEXC Private Futures API (Aturan, Keamanan & Sinkronisasi)
+
+Fitur eksekusi order langsung ke MEXC Futures bersifat **opsional (opt-in)** dan **tidak pernah auto-order tanpa konfirmasi user**. Seluruh rancangan teknis lengkap juga terdokumentasi di [docs/mexc_order_implementation.md](docs/mexc_order_implementation.md).
+
+### A. Aturan Pembuatan API Key di MEXC
+Saat membuat API Key di menu **Manage API → Create New API Key** (`Open API`):
+- **Spot:** ❌ **Jangan centang apa pun** *(saldo Spot, Transfer, & Withdraw tetap terisolasi dan tidak bisa disentuh API Key ini)*.
+- **Futures:** ✅ **Centang hanya 3 izin berikut:**
+  - `Account`: **View Account Details** *(cek saldo USDT Futures & posisi terbuka)*
+  - `Trade`: **View Order Details** *(cek status order, harga fill aktual, & riwayat close)*
+  - `Trade`: **Order Placing** *(kirim Limit/Market order, cancel order, ubah leverage & SL)*
+- **P2P:** ❌ **Jangan centang apa pun**.
+- **IP Whitelist & Akses Lokal:**
+  - Akses dari `localhost` dengan IP rumah (dinamis) diizinkan resmi oleh MEXC. API Key tanpa IP Whitelist otomatis **kedaluwarsa setiap 90 hari** dan perlu dibuat ulang.
+  - Hindari penggunaan VPN/proxy publik yang berlokasi di yurisdiksi terlarang MEXC. Gunakan akses langsung (`https://contract.mexc.fm`) atau VPS pribadi ber-IP statis bila ingin IP Whitelist permanen.
+  - Untuk membatasi risiko modal, pisahkan dana trading hanya di **Futures Wallet** (atau gunakan **Sub-Account MEXC**; endpoint & kode 100% sama, hanya API Key & Secret yang terpisah).
+
+### B. Aturan Keamanan `.env` & Pembatasan Jaringan Lokal
+Kredensial dan batas keamanan **wajib disimpan hanya di `.env`** (tidak pernah disimpan di database `app_settings`, tidak pernah dikirim ke frontend, dan tidak pernah ditulis ke log):
+```env
+# Batasi server agar hanya bisa dibuka dari laptop lokal (blokir akses IP dari Wi-Fi yang sama)
+APP_HOST=127.0.0.1
+
+# Kredensial MEXC Futures Private API
+MEXC_API_KEY=isi_access_key_anda
+MEXC_API_SECRET=isi_secret_key_anda
+
+# Kill Switch: false = mode DRY-RUN (hanya baca saldo & preview sizing, blokir kirim order asli)
+# Ubah ke true hanya saat siap mengeksekusi order live dari dashboard
+MEXC_TRADING_ENABLED=false
+
+# Hard Safety Caps (divalidasi ketat di backend sebelum order dikirim)
+MEXC_MAX_RISK_USDT=25
+MEXC_MAX_MARGIN_USDT=100
+MEXC_MAX_LEVERAGE=20
+```
+
+### C. Verifikasi Koneksi & Izin Order via CLI
+Sebelum mengaktifkan `MEXC_TRADING_ENABLED=true`, uji koneksi dan izin order menggunakan skrip CLI:
+```bash
+# 1. Uji read-only (cek saldo USDT Futures & posisi aktif)
+.venv/bin/python scripts/test_mexc_private.py
+
+# 2. Uji izin submit + cancel 1x LIMIT order ukuran minimum (-40% di bawah pasar)
+.venv/bin/python scripts/test_mexc_private.py --test-order --symbol DOGE_USDT
+```
+
+### D. Aksi yang Didukung dari Dashboard & Guard Pengaman
+- **Aksi yang tersedia di App:**
+  1. **Limit Order** (setup `OPEN` / `EXTENDED`) — memasang Limit Order lengkap dengan `stopLossPrice` & `takeProfitPrice`.
+  2. **Market Order** (setup `ENTRY_HIT` / pilihan manual di modal) — mengeksekusi Market Order lengkap dengan SL & TP + **Slippage Guard**.
+  3. **Cancel Order** — membatalkan order MEXC yang masih berstatus `LIMIT_PENDING`.
+  4. **Pindahkan SL ke BEP (`SL-BEP`)** — saat diklik dari App, otomatis mengubah `stopLossPrice` pada stop-order aktif di MEXC.
+  *(Catatan: penutupan posisi aktif / partial TP manual dilakukan di aplikasi/web MEXC dan akan otomatis terdeteksi oleh Tracker.)*
+- **Aturan Guard Backend:**
+  - **Kill Switch (`MEXC_TRADING_ENABLED`):** melindungi UI sekaligus seluruh endpoint eksekusi (`/api/setups/{id}/order`, `/cancel`).
+  - **Konfirmasi 2-Tahap:** tombol kirim order hanya aktif jika preview valid (`can_execute=true`), `MEXC_TRADING_ENABLED=true`, dan checkbox konfirmasi eksplisit dicentang (`confirm_execute=true`).
+  - **Anti-Double-Order & Idempotensi:** menolak order ganda pada setup yang sama (HTTP `409`), menggunakan `externalOid` unik per eksekusi, serta **tidak pernah melakukan blind-retry pada request `POST`** (retry otomatis `429`/`510` hanya berlaku untuk request baca `GET`).
+  - **Position Sizing & Slippage Guard:** mendukung mode **Risk USDT** dan **Margin USDT**, pembulatan presisi `Decimal` ke `priceUnit` & `floor` ke `volUnit` (tidak pernah membulatkan risiko ke atas), memperhitungkan estimasi fee API pada R:R aktual, serta memblokir Market Order bila slippage melebihi batas (`> 0.5%` atau `> 0.5x ATR14 LTF`).
+
+### E. Sinkronisasi 2-Arah di Outcome Tracker (MEXC sebagai *Source of Truth*)
+Untuk setup yang terhubung ke `order_executions` aktif (`LIMIT_PENDING`, `FILLED`, `PARTIAL`), Outcome Tracker ([app/core/tracker.py](app/core/tracker.py)) menjadikan data aktual MEXC sebagai acuan utama (menggantikan simulasi candle lokal):
+- **Limit Order terisi di MEXC:** `dealAvgPrice` otomatis masuk ke `order_executions.avg_fill_price` & `trade_setups.manual_entry_price` (tampil sebagai **`ME`**), dan status `OPEN` → `ENTRY_HIT`.
+- **Order Limit dibatalkan di MEXC:** status order otomatis berubah ke `CANCELED`.
+- **TP Sebagian (*Partial Close*) di aplikasi/web MEXC:** saat `holdVol` berkurang, status order menjadi `PARTIAL` dan event **`MEXC_PARTIAL_CLOSE`** dicatat di riwayat setup (posisi tetap dipantau sampai sisa kontrak tertutup 100%).
+- **Geser SL ke BEP langsung di aplikasi/web MEXC:** tracker membaca `stoporder/list/orders`; jika `stopLossPrice` digeser ke area Entry/BEP atau profit lock, App otomatis mengisi `sl_bep_price` (garis `SL-BEP` tampil di chart & event `SL_MOVED_TO_BEP` tercatat).
+- **Posisi tertutup penuh di MEXC (TP, SL, BEP, atau Close Manual):** tracker mengambil `closeAvgPrice`, `realised` PnL, dan `totalFee` dari `history_positions`, menyimpannya di `order_executions`, serta otomatis menyelesaikan status setup (`HIT_TP`, `HIT_SL`, `BEP`, `CLOSED_MANUAL_TP`, atau `CLOSED_MANUAL_CL`) lengkap dengan panel **Perbandingan Rencana AI vs Hasil Aktual MEXC**.
+
+---
+
+## 8. Cleansing / Reset Data Scan & Setup
 
 Untuk memulai ulang pencatatan scan & setup dari awal (`Run #1` / `Setup #1`) **tanpa** menghapus pengaturan aplikasi (`app_settings`), daftar model AI (`ai_models`), maupun strategi & prompt (`strategies`), pastikan tidak ada scan yang sedang berjalan lalu jalankan query MySQL berikut:
 
@@ -338,6 +408,7 @@ Untuk memulai ulang pencatatan scan & setup dari awal (`Run #1` / `Setup #1`) **
 USE mexc_scanner;
 
 SET FOREIGN_KEY_CHECKS = 0;
+TRUNCATE TABLE order_executions;
 TRUNCATE TABLE scan_evaluations;
 TRUNCATE TABLE trade_setups;
 TRUNCATE TABLE scan_runs;
@@ -346,7 +417,7 @@ SET FOREIGN_KEY_CHECKS = 1;
 
 ---
 
-## 8. Menjalankan Pengujian
+## 9. Menjalankan Pengujian
 
 ```bash
 .venv/bin/python -m pytest -v

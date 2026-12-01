@@ -66,6 +66,15 @@ class Settings(BaseSettings):
     mexc_max_concurrency: int = 5
     mexc_request_timeout_seconds: float = 15.0
 
+    # MEXC Private Futures API & Safety Caps (.env only — never exposed to frontend/logs)
+    mexc_api_key: str = ""
+    mexc_api_secret: str = ""
+    mexc_trading_enabled: bool = False
+    mexc_max_risk_usdt: float = 25.0
+    mexc_max_margin_usdt: float = 100.0
+    mexc_max_leverage: int = 20
+    mexc_recv_window_ms: int = 10000
+
     # Scanner & Scheduler
     pair_selection_mode: str = "TOP_N"
     selected_pairs: str = ""

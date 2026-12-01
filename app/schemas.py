@@ -119,6 +119,7 @@ class SetupOut(BaseModel):
     strategy_profile: Optional[dict[str, Any]] = None
     scan_run_started_at: Optional[datetime] = None
     scan_run_settings: Optional[dict[str, Any]] = None
+    latest_order: Optional["OrderExecutionOut"] = None
 
 
 class RecentStatusChangeItem(BaseModel):
@@ -549,3 +550,125 @@ class AuthUserOut(BaseModel):
     username: str
     is_active: bool
     last_login_at: Optional[datetime] = None
+
+
+class MexcAccountOut(BaseModel):
+    """MEXC Futures private API connection status, balance summary, and safety caps."""
+
+    configured: bool
+    connected: bool
+    trading_enabled: bool
+    api_key_masked: str = ""
+    base_url: str = ""
+    usdt_available: Optional[float] = None
+    usdt_equity: Optional[float] = None
+    usdt_position_margin: Optional[float] = None
+    usdt_frozen: Optional[float] = None
+    open_positions_count: int = 0
+    max_risk_usdt: float = 25.0
+    max_margin_usdt: float = 100.0
+    max_leverage: int = 20
+    error: Optional[str] = None
+
+
+class OrderPreviewRequest(BaseModel):
+    """Request payload for MEXC Futures order sizing & slippage preview."""
+
+    sizing_mode: Literal["RISK_USDT", "MARGIN_USDT"] = "RISK_USDT"
+    amount_usdt: float = Field(..., gt=0, le=100000)
+    leverage: int = Field(default=5, ge=1, le=200)
+    open_type: Literal["ISOLATED", "CROSS"] = "ISOLATED"
+    order_type: Literal["AUTO", "LIMIT", "MARKET"] = "AUTO"
+    entry_price_override: Optional[float] = Field(default=None, gt=0)
+    stop_loss_override: Optional[float] = Field(default=None, gt=0)
+    take_profit_override: Optional[float] = Field(default=None, gt=0)
+    max_slippage_pct: float = Field(default=0.5, ge=0.05, le=10.0)
+
+
+class OrderPreviewOut(BaseModel):
+    """Computed contract sizing, precision-rounded prices, fees, and guard checks."""
+
+    setup_id: int
+    setup_status: str
+    trading_enabled: bool
+    symbol: str
+    decision: str
+    order_type: str
+    open_type: str
+    sizing_mode: str
+    leverage: int
+
+    planned_entry_price: float
+    last_price: float
+    exec_entry_price: float
+    stop_loss: float
+    take_profit: float
+
+    contract_size: float
+    price_unit: float
+    vol_unit: float
+    min_vol: float
+    max_vol: float
+    contract_max_leverage: int
+
+    vol: float
+    qty_coin: float
+    notional_usdt: float
+    estimated_margin_usdt: float
+    estimated_fee_usdt: float
+    estimated_loss_usdt: float
+    estimated_profit_usdt: float
+    effective_rr: float
+    slippage_pct: float
+
+    available_balance_usdt: Optional[float] = None
+    existing_positions_count: int = 0
+    can_execute: bool
+    errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class OrderExecuteRequest(OrderPreviewRequest):
+    """Request payload to execute a live MEXC Futures order for a TradeSetup."""
+
+    confirm_execute: bool = Field(
+        default=False,
+        description="Wajib true sebagai konfirmasi eksplisit pengiriman order asli ke MEXC.",
+    )
+
+
+class OrderExecutionOut(BaseModel):
+    """Serialized MEXC Futures order execution audit record."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    setup_id: int
+    external_oid: str
+    symbol: str
+    side: str
+    order_type: str
+    open_type: str
+    leverage: int
+    vol: float
+    margin_usdt: float
+    risk_usdt: float
+    entry_price: float
+    avg_fill_price: Optional[float] = None
+    stop_loss: float
+    take_profit: float
+    avg_close_price: Optional[float] = None
+    realized_pnl_usdt: Optional[float] = None
+    fee_usdt: Optional[float] = None
+    close_reason: Optional[str] = None
+    mexc_order_id: Optional[str] = None
+    mexc_stop_order_id: Optional[str] = None
+    status: str
+    filled_at: Optional[datetime] = None
+    closed_at: Optional[datetime] = None
+    error_message: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+SetupOut.model_rebuild()

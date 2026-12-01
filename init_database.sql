@@ -163,6 +163,46 @@ CREATE TABLE IF NOT EXISTS `scan_evaluations` (
   CONSTRAINT `fk_scan_evaluations_scan_run_id` FOREIGN KEY (`scan_run_id`) REFERENCES `scan_runs` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 7. Audit & Siklus Hidup Eksekusi Order MEXC Futures
+CREATE TABLE IF NOT EXISTS `order_executions` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `setup_id` BIGINT NOT NULL,
+  `external_oid` VARCHAR(64) NOT NULL,
+  `symbol` VARCHAR(32) NOT NULL,
+  `side` VARCHAR(16) NOT NULL,
+  `order_type` VARCHAR(16) NOT NULL,
+  `open_type` VARCHAR(16) NOT NULL,
+  `leverage` INT NOT NULL,
+  `vol` DECIMAL(20, 8) NOT NULL,
+  `margin_usdt` DECIMAL(20, 8) NOT NULL,
+  `risk_usdt` DECIMAL(20, 8) NOT NULL,
+  `entry_price` DECIMAL(20, 8) NOT NULL,
+  `avg_fill_price` DECIMAL(20, 8) NULL,
+  `stop_loss` DECIMAL(20, 8) NOT NULL,
+  `take_profit` DECIMAL(20, 8) NOT NULL,
+  `avg_close_price` DECIMAL(20, 8) NULL,
+  `realized_pnl_usdt` DECIMAL(20, 8) NULL,
+  `fee_usdt` DECIMAL(20, 8) NULL,
+  `close_reason` VARCHAR(24) NULL,
+  `mexc_order_id` VARCHAR(64) NULL,
+  `mexc_stop_order_id` VARCHAR(64) NULL,
+  `status` VARCHAR(24) NOT NULL DEFAULT 'LIMIT_PENDING',
+  `filled_at` DATETIME NULL,
+  `closed_at` DATETIME NULL,
+  `error_message` TEXT NULL,
+  `raw_response` JSON NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_order_executions_external_oid` (`external_oid`),
+  KEY `idx_order_executions_setup_id` (`setup_id`),
+  KEY `idx_order_executions_mexc_order_id` (`mexc_order_id`),
+  KEY `idx_order_executions_status` (`status`),
+  KEY `idx_order_executions_setup_status` (`setup_id`, `status`),
+  KEY `idx_order_executions_created_at` (`created_at`),
+  CONSTRAINT `fk_order_executions_setup_id` FOREIGN KEY (`setup_id`) REFERENCES `trade_setups` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Seed awal model AI & pengaturan provider
 INSERT IGNORE INTO `ai_models` (`name`, `model_id`, `provider`, `description`, `is_active`, `is_custom`) VALUES
 ('Gemini 2.5 Flash (Command Code)', 'google/gemini-2.5-flash', 'commandcode', 'Cepat dan akurat untuk analisis JSON terstruktur multi-pair.', 1, 0),

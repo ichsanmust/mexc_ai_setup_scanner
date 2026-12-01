@@ -33,12 +33,14 @@ from ..core.auth import (
 )
 from ..core.invalidation_checker import check_setups_invalidation, evaluate_setup_invalidation_with_ai
 from ..core.market_mover import load_latest_btc_market_mover, scan_btc_market_mover
+from ..core.order_sizing import compute_order_preview, round_price_to_step
 from ..core.pipeline import scan_pipeline
 from ..core.runtime_settings import parse_selected_pairs, resolve_runtime_settings
 from ..core.tracker import check_open_setups, ensure_created_history
 from ..database import Base, SessionLocal, engine, get_db
-from ..models import AIModel, AppSetting, ScanEvaluation, ScanRun, Strategy, TradeSetup, User, utcnow
+from ..models import AIModel, AppSetting, OrderExecution, ScanEvaluation, ScanRun, Strategy, TradeSetup, User, utcnow
 from ..scanner.features import compute_indicators_df
+from ..scanner.mexc_private import MexcPrivateClient, MexcPrivateError, mask_api_key
 from ..scanner.mexc_public import MexcPublicClient
 from ..seed import sync_builtin_prompts
 from ..schemas import (
@@ -56,6 +58,11 @@ from ..schemas import (
     EMAPoint,
     LoginRequest,
     LoginResponse,
+    MexcAccountOut,
+    OrderExecuteRequest,
+    OrderExecutionOut,
+    OrderPreviewOut,
+    OrderPreviewRequest,
     ScanEvaluationOut,
     ScannerSettingsOut,
     ScannerSettingsUpdate,
@@ -189,6 +196,9 @@ def _setup_to_out(
 
     # Pnl Persentase dihitung & disimpan oleh tracker (positif = menuju TP, negatif = menuju SL)
     unrealized_pnl_pct = float(row.unrealized_pnl_pct) if row.unrealized_pnl_pct is not None else None
+    latest_order = None
+    if row.order_executions:
+        latest_order = OrderExecutionOut.model_validate(row.order_executions[0])
 
     return SetupOut(
         id=row.id,
@@ -238,6 +248,7 @@ def _setup_to_out(
         strategy_profile=strategy_profile,
         scan_run_started_at=scan_run.started_at if scan_run is not None else None,
         scan_run_settings=scan_cfg,
+        latest_order=latest_order,
     )
 
 
@@ -798,6 +809,508 @@ async def list_mexc_pairs(db: Session = Depends(get_db)):
     return {"total": len(items), "items": items}
 
 
+@app.get("/api/mexc/account", response_model=MexcAccountOut)
+async def get_mexc_account_status(db: Session = Depends(get_db)):
+    """Check MEXC Futures private API connectivity, USDT balance, and active safety caps."""
+    rt_cfg = resolve_runtime_settings(db)
+    base_url = str(rt_cfg["mexc_base_url"])
+    proxy_url = str(rt_cfg["mexc_proxy_url"] or "")
+    client = MexcPrivateClient(base_url=base_url, proxy_url=proxy_url)
+
+    base_resp = MexcAccountOut(
+        configured=client.is_configured,
+        connected=False,
+        trading_enabled=bool(settings.mexc_trading_enabled),
+        api_key_masked=mask_api_key(client.api_key),
+        base_url=base_url,
+        max_risk_usdt=float(settings.mexc_max_risk_usdt),
+        max_margin_usdt=float(settings.mexc_max_margin_usdt),
+        max_leverage=int(settings.mexc_max_leverage),
+    )
+
+    if not client.is_configured:
+        base_resp.error = "MEXC_API_KEY dan MEXC_API_SECRET belum diatur di .env."
+        return base_resp
+
+    try:
+        async with client:
+            usdt, positions = await asyncio.gather(
+                client.get_usdt_asset(),
+                client.get_open_positions(),
+            )
+    except MexcPrivateError as exc:
+        base_resp.error = str(exc)
+        return base_resp
+    except Exception as exc:
+        base_resp.error = f"Gagal memeriksa akun MEXC: {exc}"
+        return base_resp
+
+    base_resp.connected = True
+    base_resp.open_positions_count = len(positions)
+    if usdt:
+        base_resp.usdt_available = float(usdt.get("availableBalance") or 0.0)
+        base_resp.usdt_equity = float(usdt.get("equity") or 0.0)
+        base_resp.usdt_position_margin = float(usdt.get("positionMargin") or 0.0)
+        base_resp.usdt_frozen = float(usdt.get("frozenBalance") or 0.0)
+    else:
+        base_resp.usdt_available = 0.0
+        base_resp.usdt_equity = 0.0
+        base_resp.usdt_position_margin = 0.0
+        base_resp.usdt_frozen = 0.0
+    return base_resp
+
+
+ORDER_ACTIONABLE_STATUSES = ("OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN")
+
+
+@app.post("/api/setups/{setup_id}/order/preview", response_model=OrderPreviewOut)
+async def preview_setup_order(
+    setup_id: int,
+    payload: OrderPreviewRequest,
+    db: Session = Depends(get_db),
+):
+    """Calculate MEXC contract volume, rounded Entry/SL/TP, fees, balance & slippage guards."""
+    setup = db.get(TradeSetup, setup_id)
+    if not setup:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Setup tidak ditemukan.")
+    if setup.status not in ORDER_ACTIONABLE_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Setup berstatus {setup.status} tidak dapat dibuatkan order MEXC.",
+        )
+
+    rt_cfg = resolve_runtime_settings(db)
+    client = MexcPrivateClient(
+        base_url=str(rt_cfg["mexc_base_url"]),
+        proxy_url=str(rt_cfg["mexc_proxy_url"] or ""),
+    )
+
+    available_balance: float | None = None
+    existing_positions: list[dict[str, Any]] = []
+    private_warning: str | None = None
+
+    try:
+        async with client:
+            if client.is_configured:
+                results = await asyncio.gather(
+                    client.get_contract_detail(setup.symbol),
+                    client.get_ticker(setup.symbol),
+                    client.get_usdt_asset(),
+                    client.get_open_positions(setup.symbol),
+                    return_exceptions=True,
+                )
+                detail_res, ticker_res, usdt_res, pos_res = results
+                if isinstance(detail_res, Exception):
+                    raise detail_res
+                if isinstance(ticker_res, Exception):
+                    raise ticker_res
+                contract_detail = detail_res
+                ticker = ticker_res
+                if isinstance(usdt_res, Exception):
+                    private_warning = f"Gagal membaca saldo MEXC: {usdt_res}"
+                elif isinstance(usdt_res, dict):
+                    available_balance = float(usdt_res.get("availableBalance") or 0.0)
+                else:
+                    available_balance = 0.0
+                if isinstance(pos_res, Exception):
+                    private_warning = private_warning or f"Gagal membaca posisi eksisting MEXC: {pos_res}"
+                elif isinstance(pos_res, list):
+                    existing_positions = pos_res
+            else:
+                contract_detail, ticker = await asyncio.gather(
+                    client.get_contract_detail(setup.symbol),
+                    client.get_ticker(setup.symbol),
+                )
+                private_warning = "MEXC_API_KEY belum diatur di .env (preview berjalan tanpa cek saldo & posisi)."
+    except MexcPrivateError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Gagal memuat data kontrak/harga MEXC untuk {setup.symbol}: {exc}",
+        ) from exc
+
+    last_price = float(ticker.get("lastPrice") or 0.0)
+    planned_entry = float(
+        payload.entry_price_override
+        if payload.entry_price_override is not None
+        else (setup.manual_entry_price if setup.manual_entry_price is not None else setup.entry_price)
+    )
+    planned_sl = float(payload.stop_loss_override if payload.stop_loss_override is not None else setup.stop_loss)
+    planned_tp = float(payload.take_profit_override if payload.take_profit_override is not None else setup.take_profit)
+
+    atr14_ltf: float | None = None
+    if isinstance(setup.features_snapshot, dict):
+        ltf_snap = setup.features_snapshot.get("ltf_15m")
+        if isinstance(ltf_snap, dict) and ltf_snap.get("atr14"):
+            try:
+                atr14_ltf = float(ltf_snap["atr14"])
+            except (TypeError, ValueError):
+                atr14_ltf = None
+
+    preview = compute_order_preview(
+        symbol=setup.symbol,
+        decision=setup.decision,
+        setup_status=setup.status,
+        setup_entry_price=planned_entry,
+        setup_stop_loss=planned_sl,
+        setup_take_profit=planned_tp,
+        last_price=last_price,
+        contract_detail=contract_detail,
+        sizing_mode=payload.sizing_mode,
+        amount_usdt=payload.amount_usdt,
+        leverage=payload.leverage,
+        open_type=payload.open_type,
+        order_type=payload.order_type,
+        atr14_ltf=atr14_ltf,
+        available_balance_usdt=available_balance,
+        existing_positions=existing_positions,
+        max_risk_usdt=float(settings.mexc_max_risk_usdt),
+        max_margin_usdt=float(settings.mexc_max_margin_usdt),
+        max_leverage_cap=int(settings.mexc_max_leverage),
+        max_slippage_pct=payload.max_slippage_pct,
+    )
+    if private_warning:
+        preview.warnings.append(private_warning)
+
+    return OrderPreviewOut(
+        setup_id=setup.id,
+        setup_status=setup.status,
+        trading_enabled=bool(settings.mexc_trading_enabled),
+        **preview.__dict__,
+    )
+
+
+ACTIVE_ORDER_EXECUTION_STATUSES = ("LIMIT_PENDING", "FILLED", "PARTIAL")
+
+
+@app.post("/api/setups/{setup_id}/order", response_model=OrderExecutionOut)
+async def execute_setup_order(
+    setup_id: int,
+    payload: OrderExecuteRequest,
+    db: Session = Depends(get_db),
+):
+    """Execute a live LIMIT or MARKET order on MEXC Futures with safety caps & anti-double-order."""
+    if not settings.mexc_trading_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Live trading MEXC sedang nonaktif (MEXC_TRADING_ENABLED=false di .env).",
+        )
+    if not payload.confirm_execute:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Konfirmasi eksplisit (confirm_execute=true) wajib diberikan sebelum mengirim order asli.",
+        )
+
+    setup = db.get(TradeSetup, setup_id)
+    if not setup:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Setup tidak ditemukan.")
+    if setup.status not in ORDER_ACTIONABLE_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Setup berstatus {setup.status} tidak dapat dieksekusi ke MEXC.",
+        )
+
+    # Anti-double-order check
+    existing_active = (
+        db.query(OrderExecution)
+        .filter(
+            OrderExecution.setup_id == setup.id,
+            OrderExecution.status.in_(ACTIVE_ORDER_EXECUTION_STATUSES),
+        )
+        .first()
+    )
+    if existing_active is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Setup #{setup.id} sudah memiliki order MEXC aktif "
+                f"(status={existing_active.status}, order_id={existing_active.mexc_order_id})."
+            ),
+        )
+
+    rt_cfg = resolve_runtime_settings(db)
+    client = MexcPrivateClient(
+        base_url=str(rt_cfg["mexc_base_url"]),
+        proxy_url=str(rt_cfg["mexc_proxy_url"] or ""),
+    )
+    if not client.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="MEXC_API_KEY dan MEXC_API_SECRET belum dikonfigurasi di .env.",
+        )
+
+    try:
+        async with client:
+            contract_detail, ticker, usdt, positions = await asyncio.gather(
+                client.get_contract_detail(setup.symbol),
+                client.get_ticker(setup.symbol),
+                client.get_usdt_asset(),
+                client.get_open_positions(setup.symbol),
+            )
+            last_price = float(ticker.get("lastPrice") or 0.0)
+            available_balance = float(usdt.get("availableBalance") or 0.0) if isinstance(usdt, dict) else 0.0
+
+            planned_entry = float(
+                payload.entry_price_override
+                if payload.entry_price_override is not None
+                else (setup.manual_entry_price if setup.manual_entry_price is not None else setup.entry_price)
+            )
+            planned_sl = float(payload.stop_loss_override if payload.stop_loss_override is not None else setup.stop_loss)
+            planned_tp = float(payload.take_profit_override if payload.take_profit_override is not None else setup.take_profit)
+
+            atr14_ltf: float | None = None
+            if isinstance(setup.features_snapshot, dict):
+                ltf_snap = setup.features_snapshot.get("ltf_15m")
+                if isinstance(ltf_snap, dict) and ltf_snap.get("atr14"):
+                    try:
+                        atr14_ltf = float(ltf_snap["atr14"])
+                    except (TypeError, ValueError):
+                        atr14_ltf = None
+
+            preview = compute_order_preview(
+                symbol=setup.symbol,
+                decision=setup.decision,
+                setup_status=setup.status,
+                setup_entry_price=planned_entry,
+                setup_stop_loss=planned_sl,
+                setup_take_profit=planned_tp,
+                last_price=last_price,
+                contract_detail=contract_detail,
+                sizing_mode=payload.sizing_mode,
+                amount_usdt=payload.amount_usdt,
+                leverage=payload.leverage,
+                open_type=payload.open_type,
+                order_type=payload.order_type,
+                atr14_ltf=atr14_ltf,
+                available_balance_usdt=available_balance,
+                existing_positions=positions,
+                max_risk_usdt=float(settings.mexc_max_risk_usdt),
+                max_margin_usdt=float(settings.mexc_max_margin_usdt),
+                max_leverage_cap=int(settings.mexc_max_leverage),
+                max_slippage_pct=payload.max_slippage_pct,
+            )
+            if not preview.can_execute:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Validasi order gagal: " + " | ".join(preview.errors),
+                )
+
+            external_oid = f"scan_{setup.id}_{int(time.time() * 1000)}"
+            side_str = "OPEN_LONG" if setup.decision == "LONG" else "OPEN_SHORT"
+            side_int = 1 if setup.decision == "LONG" else 3
+            order_type_int = 1 if preview.order_type == "LIMIT" else 5
+            open_type_int = 1 if preview.open_type == "ISOLATED" else 2
+
+            # Best-effort leverage alignment before order submission
+            try:
+                await client.change_leverage(
+                    symbol=setup.symbol,
+                    leverage=preview.leverage,
+                    open_type=open_type_int,
+                    position_type=1 if setup.decision == "LONG" else 2,
+                )
+            except MexcPrivateError as lev_exc:
+                log.warning("MEXC change_leverage warning for %s: %s", setup.symbol, lev_exc)
+
+            try:
+                raw_resp = await client.submit_order(
+                    symbol=setup.symbol,
+                    price=preview.exec_entry_price,
+                    vol=preview.vol,
+                    side=side_int,
+                    order_type=order_type_int,
+                    open_type=open_type_int,
+                    leverage=preview.leverage,
+                    stop_loss_price=preview.stop_loss,
+                    take_profit_price=preview.take_profit,
+                    external_oid=external_oid,
+                )
+            except MexcPrivateError as submit_exc:
+                failed_row = OrderExecution(
+                    setup_id=setup.id,
+                    external_oid=external_oid,
+                    symbol=setup.symbol,
+                    side=side_str,
+                    order_type=preview.order_type,
+                    open_type=preview.open_type,
+                    leverage=preview.leverage,
+                    vol=Decimal(str(preview.vol)),
+                    margin_usdt=Decimal(f"{preview.estimated_margin_usdt:.8f}"),
+                    risk_usdt=Decimal(f"{preview.estimated_loss_usdt:.8f}"),
+                    entry_price=Decimal(f"{preview.exec_entry_price:.8f}"),
+                    stop_loss=Decimal(f"{preview.stop_loss:.8f}"),
+                    take_profit=Decimal(f"{preview.take_profit:.8f}"),
+                    status="FAILED",
+                    error_message=str(submit_exc),
+                    raw_response=submit_exc.raw_payload if isinstance(submit_exc.raw_payload, dict) else {"raw": str(submit_exc.raw_payload)},
+                )
+                db.add(failed_row)
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Order ditolak MEXC: {submit_exc}",
+                ) from submit_exc
+
+            mexc_order_id = (
+                str(raw_resp.get("orderId") or raw_resp.get("data") or raw_resp)
+                if isinstance(raw_resp, dict)
+                else str(raw_resp)
+            )
+
+            # Check immediate fill status (especially for MARKET or crossing LIMIT)
+            order_info: dict[str, Any] = {}
+            try:
+                order_info = await client.get_order(mexc_order_id)
+            except Exception as info_exc:
+                log.warning("Could not fetch immediate MEXC order detail %s: %s", mexc_order_id, info_exc)
+
+            mexc_state = int(order_info.get("state") or 0) if isinstance(order_info, dict) else 0
+            deal_avg = float(order_info.get("dealAvgPrice") or 0.0) if isinstance(order_info, dict) else 0.0
+            is_filled = preview.order_type == "MARKET" or mexc_state == 3
+            now = utcnow()
+
+            order_row = OrderExecution(
+                setup_id=setup.id,
+                external_oid=external_oid,
+                symbol=setup.symbol,
+                side=side_str,
+                order_type=preview.order_type,
+                open_type=preview.open_type,
+                leverage=preview.leverage,
+                vol=Decimal(str(preview.vol)),
+                margin_usdt=Decimal(f"{preview.estimated_margin_usdt:.8f}"),
+                risk_usdt=Decimal(f"{preview.estimated_loss_usdt:.8f}"),
+                entry_price=Decimal(f"{preview.exec_entry_price:.8f}"),
+                avg_fill_price=Decimal(f"{(deal_avg or preview.exec_entry_price):.8f}") if is_filled else None,
+                stop_loss=Decimal(f"{preview.stop_loss:.8f}"),
+                take_profit=Decimal(f"{preview.take_profit:.8f}"),
+                mexc_order_id=mexc_order_id,
+                status="FILLED" if is_filled else "LIMIT_PENDING",
+                filled_at=now if is_filled else None,
+                raw_response={"submit": raw_resp, "order": order_info},
+            )
+            db.add(order_row)
+
+            hist = ensure_created_history(setup)
+            if is_filled:
+                fill_px = deal_avg or preview.exec_entry_price
+                setup.manual_entry_price = Decimal(f"{fill_px:.8f}")
+                setup.entry_hit_at = setup.entry_hit_at or now
+                if setup.status == "OPEN":
+                    setup.status = "ENTRY_HIT"
+                hist.append(
+                    {
+                        "at": now.isoformat(),
+                        "event": "MEXC_ORDER_FILLED",
+                        "status": setup.status,
+                        "price": round(fill_px, 8),
+                        "note": (
+                            f"MEXC {preview.order_type} Order Filled @ {fill_px:g} "
+                            f"(vol={preview.vol:g}, {preview.leverage}x {preview.open_type}, id={mexc_order_id})"
+                        ),
+                    }
+                )
+            else:
+                hist.append(
+                    {
+                        "at": now.isoformat(),
+                        "event": "MEXC_ORDER_PLACED",
+                        "status": setup.status,
+                        "price": round(preview.exec_entry_price, 8),
+                        "note": (
+                            f"MEXC LIMIT Order dipasang @ {preview.exec_entry_price:g} "
+                            f"(vol={preview.vol:g}, {preview.leverage}x {preview.open_type}, id={mexc_order_id})"
+                        ),
+                    }
+                )
+            setup.status_history = hist
+            setup.updated_at = now
+
+            db.commit()
+            db.refresh(order_row)
+            return OrderExecutionOut.model_validate(order_row)
+    except HTTPException:
+        raise
+    except MexcPrivateError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Gagal mengeksekusi order ke MEXC: {exc}",
+        ) from exc
+
+
+@app.post("/api/setups/{setup_id}/order/cancel", response_model=OrderExecutionOut)
+async def cancel_setup_order(
+    setup_id: int,
+    db: Session = Depends(get_db),
+):
+    """Cancel an active LIMIT_PENDING MEXC Futures order linked to a TradeSetup."""
+    if not settings.mexc_trading_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Live trading MEXC sedang nonaktif (MEXC_TRADING_ENABLED=false di .env).",
+        )
+
+    setup = db.get(TradeSetup, setup_id)
+    if not setup:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Setup tidak ditemukan.")
+
+    order_row = (
+        db.query(OrderExecution)
+        .filter(
+            OrderExecution.setup_id == setup.id,
+            OrderExecution.status == "LIMIT_PENDING",
+        )
+        .order_by(desc(OrderExecution.created_at))
+        .first()
+    )
+    if not order_row or not order_row.mexc_order_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tidak ada order MEXC berstatus LIMIT_PENDING untuk setup ini.",
+        )
+
+    rt_cfg = resolve_runtime_settings(db)
+    client = MexcPrivateClient(
+        base_url=str(rt_cfg["mexc_base_url"]),
+        proxy_url=str(rt_cfg["mexc_proxy_url"] or ""),
+    )
+    try:
+        async with client:
+            cancel_resp = await client.cancel_order(order_row.mexc_order_id)
+    except MexcPrivateError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Gagal membatalkan order di MEXC: {exc}",
+        ) from exc
+
+    now = utcnow()
+    order_row.status = "CANCELED"
+    raw = dict(order_row.raw_response or {})
+    raw["cancel"] = cancel_resp
+    order_row.raw_response = raw
+    order_row.updated_at = now
+
+    hist = ensure_created_history(setup)
+    hist.append(
+        {
+            "at": now.isoformat(),
+            "event": "MEXC_ORDER_CANCELED",
+            "status": setup.status,
+            "price": float(order_row.entry_price),
+            "note": f"MEXC LIMIT Order dibatalkan (id={order_row.mexc_order_id})",
+        }
+    )
+    setup.status_history = hist
+    setup.updated_at = now
+
+    db.commit()
+    db.refresh(order_row)
+    return OrderExecutionOut.model_validate(order_row)
+
+
 @app.post("/api/scanner/run")
 async def trigger_scan_now(
     background_tasks: BackgroundTasks,
@@ -1198,7 +1711,7 @@ async def list_setups(
 
     total = query.count()
     rows = (
-        query.options(joinedload(TradeSetup.scan_run))
+        query.options(joinedload(TradeSetup.scan_run), joinedload(TradeSetup.order_executions))
         .order_by(*order_clauses)
         .offset(offset)
         .limit(limit)
@@ -1218,7 +1731,12 @@ async def list_setups(
 @app.get("/api/setups/{setup_id}", response_model=SetupOut)
 def get_setup_detail(setup_id: int, db: Session = Depends(get_db)):
     """Get full detail of a single setup."""
-    row = db.query(TradeSetup).options(joinedload(TradeSetup.scan_run)).filter(TradeSetup.id == setup_id).first()
+    row = (
+        db.query(TradeSetup)
+        .options(joinedload(TradeSetup.scan_run), joinedload(TradeSetup.order_executions))
+        .filter(TradeSetup.id == setup_id)
+        .first()
+    )
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Setup tidak ditemukan")
     return _setup_to_out(row, db=db)
@@ -1422,13 +1940,68 @@ async def update_setup_manual_status(
                     ),
                 )
 
+        # Sinkronkan perpindahan SL ke BEP ke stop-order MEXC bila setup memiliki posisi MEXC aktif
+        active_mexc_order = (
+            db.query(OrderExecution)
+            .filter(
+                OrderExecution.setup_id == row.id,
+                OrderExecution.status.in_(("FILLED", "PARTIAL")),
+            )
+            .order_by(desc(OrderExecution.created_at))
+            .first()
+        )
+        mexc_bep_synced = False
+        if active_mexc_order is not None and settings.mexc_trading_enabled:
+            rt_cfg = resolve_runtime_settings(db)
+            mexc_priv = MexcPrivateClient(
+                base_url=str(rt_cfg["mexc_base_url"]),
+                proxy_url=str(rt_cfg["mexc_proxy_url"] or ""),
+            )
+            if mexc_priv.is_configured:
+                try:
+                    async with mexc_priv:
+                        detail = await mexc_priv.get_contract_detail(row.symbol)
+                        price_unit = float(detail.get("priceUnit") or 0.0001)
+                        bep_price = round_price_to_step(bep_price, price_unit)
+
+                        stop_order_id = active_mexc_order.mexc_stop_order_id
+                        if not stop_order_id:
+                            stop_orders = await mexc_priv.get_stop_orders(row.symbol, is_finished=0)
+                            if stop_orders:
+                                stop_order_id = str(stop_orders[0].get("id") or stop_orders[0].get("orderId") or "")
+                                if stop_order_id:
+                                    active_mexc_order.mexc_stop_order_id = stop_order_id
+                        if not stop_order_id:
+                            raise HTTPException(
+                                status_code=status.HTTP_502_BAD_GATEWAY,
+                                detail=(
+                                    f"Stop-order aktif untuk {row.symbol} tidak ditemukan di MEXC. "
+                                    "Ubah SL ke BEP secara manual di aplikasi MEXC."
+                                ),
+                            )
+                        await mexc_priv.change_stop_order_price(
+                            stop_order_id=stop_order_id,
+                            stop_loss_price=bep_price,
+                            take_profit_price=float(active_mexc_order.take_profit),
+                        )
+                        active_mexc_order.stop_loss = Decimal(f"{bep_price:.8f}")
+                        mexc_bep_synced = True
+                except HTTPException:
+                    raise
+                except MexcPrivateError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail=f"Gagal memindahkan SL ke BEP di MEXC: {exc}",
+                    ) from exc
+
         row.sl_bep_price = Decimal(f"{bep_price:.8f}")
         row.sl_bep_at = now
+        sync_note = " (tersinkron ke MEXC)" if mexc_bep_synced else ""
         _append_hist(
             "SL_MOVED_TO_BEP",
             bep_price,
-            f"Pindah SL ke BEP ({bep_price:g}) saat harga {current_price:g}; SL awal tetap {float(row.stop_loss):g}",
-            {"sl_bep_price": round(bep_price, 8), "live_price": round(current_price, 8)},
+            f"Pindah SL ke BEP ({bep_price:g}) saat harga {current_price:g}{sync_note}; SL awal tetap {float(row.stop_loss):g}",
+            {"sl_bep_price": round(bep_price, 8), "live_price": round(current_price, 8), "mexc_synced": mexc_bep_synced},
         )
     elif body.status == "OPEN":
         row.manual_action_at = None

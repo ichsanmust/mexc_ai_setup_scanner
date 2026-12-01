@@ -5,9 +5,11 @@ from decimal import Decimal
 import logging
 from typing import Any
 
+from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
-from ..models import TradeSetup, utcnow
+from ..models import OrderExecution, TradeSetup, utcnow
+from ..scanner.mexc_private import MexcPrivateClient, MexcPrivateError
 from ..scanner.mexc_public import MexcPublicClient
 from .runtime_settings import resolve_runtime_settings
 
@@ -380,7 +382,347 @@ def _select_kline_params(oldest_since: datetime, now: datetime) -> tuple[str, in
     return "Min15", min(750, max(60, age_mins // 15 + 5))
 
 
-async def check_open_setups(db: Session, mexc_client: MexcPublicClient) -> dict[str, int]:
+def _classify_mexc_close(
+    setup: TradeSetup,
+    order: OrderExecution,
+    close_price: float,
+    realized_pnl: float,
+    fee_usdt: float,
+) -> tuple[str, str]:
+    """Map a closed MEXC Futures position into (close_reason, trade_setup_status)."""
+    is_long = setup.decision != "SHORT"
+    tp = float(order.take_profit)
+    sl = float(order.stop_loss)
+    bep = float(setup.sl_bep_price) if setup.sl_bep_price is not None else None
+
+    if bep is not None and bep > 0:
+        if abs(close_price - bep) / bep <= 0.0025 or abs(realized_pnl) <= max(fee_usdt * 2.0, 0.02):
+            return "BEP_HIT", "BEP"
+
+    if is_long:
+        if close_price >= tp * 0.998:
+            return "TP_HIT", "HIT_TP"
+        if close_price <= sl * 1.002:
+            return "SL_HIT", "HIT_SL"
+    else:
+        if close_price <= tp * 1.002:
+            return "TP_HIT", "HIT_TP"
+        if close_price >= sl * 0.998:
+            return "SL_HIT", "HIT_SL"
+
+    if realized_pnl >= 0:
+        return "MANUAL_CLOSE", "CLOSED_MANUAL_TP"
+    return "MANUAL_CLOSE", "CLOSED_MANUAL_CL"
+
+
+async def _sync_mexc_orders_for_setups(
+    db: Session,
+    open_setups: list[TradeSetup],
+    tickers: dict[str, dict[str, Any]],
+    rt_cfg: dict[str, Any],
+    now: datetime,
+    stats: dict[str, int],
+    bep_suggest_tp_pct: int,
+    private_client: MexcPrivateClient | None = None,
+) -> set[int]:
+    """Synchronize active MEXC order_executions as source of truth for linked setups.
+
+    Returns the set of setup IDs managed by active MEXC orders (which should skip local candle simulation).
+    """
+    setup_by_id = {s.id: s for s in open_setups}
+    if not setup_by_id:
+        return set()
+
+    active_orders = (
+        db.query(OrderExecution)
+        .filter(
+            OrderExecution.setup_id.in_(list(setup_by_id.keys())),
+            OrderExecution.status.in_(("LIMIT_PENDING", "FILLED", "PARTIAL")),
+        )
+        .order_by(desc(OrderExecution.created_at))
+        .all()
+    )
+    if not active_orders:
+        return set()
+
+    latest_order_by_setup: dict[int, OrderExecution] = {}
+    for o in active_orders:
+        if o.setup_id not in latest_order_by_setup:
+            latest_order_by_setup[o.setup_id] = o
+
+    client = private_client or MexcPrivateClient(
+        base_url=str(rt_cfg.get("mexc_base_url") or ""),
+        proxy_url=str(rt_cfg.get("mexc_proxy_url") or ""),
+    )
+    if not client.is_configured:
+        return set()
+
+    managed_ids: set[int] = set()
+    has_filled = any(o.status in ("FILLED", "PARTIAL") for o in latest_order_by_setup.values())
+
+    async with client:
+        open_positions: list[dict[str, Any]] = []
+        if has_filled:
+            try:
+                open_positions = await client.get_open_positions()
+            except Exception as exc:
+                log.warning("Tracker failed to fetch MEXC open positions: %s", exc)
+                # Keep filled setups protected from conflicting local simulation while API is unreachable
+                return set(latest_order_by_setup.keys())
+
+        open_pos_map: dict[tuple[str, int], dict[str, Any]] = {}
+        for pos in open_positions:
+            if not isinstance(pos, dict):
+                continue
+            sym = str(pos.get("symbol") or "").upper()
+            pos_type = int(pos.get("positionType") or 0)
+            hold_vol = float(pos.get("holdVol") or 0.0)
+            if sym and pos_type in (1, 2) and hold_vol > 0:
+                open_pos_map[(sym, pos_type)] = pos
+
+        for setup_id, order in latest_order_by_setup.items():
+            setup = setup_by_id[setup_id]
+            ticker = tickers.get(setup.symbol, {})
+            last_price = float(ticker["lastPrice"]) if ticker.get("lastPrice") else None
+
+            if order.status == "LIMIT_PENDING" and order.mexc_order_id:
+                try:
+                    info = await client.get_order(order.mexc_order_id)
+                except Exception as exc:
+                    log.warning("Tracker failed to check MEXC order %s: %s", order.mexc_order_id, exc)
+                    managed_ids.add(setup_id)
+                    continue
+
+                state = int(info.get("state") or 0) if isinstance(info, dict) else 0
+                if state == 3:
+                    fill_px = float(info.get("dealAvgPrice") or order.entry_price)
+                    order.status = "FILLED"
+                    order.avg_fill_price = Decimal(f"{fill_px:.8f}")
+                    order.filled_at = now
+                    order.updated_at = now
+                    raw = dict(order.raw_response or {})
+                    raw["order_filled"] = info
+                    order.raw_response = raw
+
+                    setup.manual_entry_price = Decimal(f"{fill_px:.8f}")
+                    setup.entry_hit_at = setup.entry_hit_at or now
+                    if setup.status == "OPEN":
+                        setup.status = "ENTRY_HIT"
+                        stats["entry_hit"] += 1
+                    _append_setup_history(
+                        setup,
+                        event="MEXC_ORDER_FILLED",
+                        status=setup.status,
+                        price=fill_px,
+                        note=f"MEXC LIMIT Order terisi @ {fill_px:g} (id={order.mexc_order_id})",
+                        at_dt=now,
+                    )
+                    setup.updated_at = now
+                    managed_ids.add(setup_id)
+                elif state in (4, 5):
+                    order.status = "CANCELED"
+                    order.updated_at = now
+                    _append_setup_history(
+                        setup,
+                        event="MEXC_ORDER_CANCELED",
+                        status=setup.status,
+                        price=float(order.entry_price),
+                        note=f"MEXC LIMIT Order dibatalkan/kedaluwarsa di MEXC (state={state}, id={order.mexc_order_id})",
+                        at_dt=now,
+                    )
+                    setup.updated_at = now
+                    # Order is no longer active; allow setup to fall back to normal tracking
+                else:
+                    # Still LIMIT_PENDING on MEXC; do not let local candle simulation mark ENTRY_HIT
+                    managed_ids.add(setup_id)
+                continue
+
+            if order.status in ("FILLED", "PARTIAL"):
+                managed_ids.add(setup_id)
+                expected_pos_type = 1 if order.side == "OPEN_LONG" else 2
+                active_pos = open_pos_map.get((order.symbol.upper(), expected_pos_type))
+
+                if active_pos is not None:
+                    # Position still open on MEXC -> update live unrealized progress & BEP milestone
+                    eff_entry = float(order.avg_fill_price or setup.manual_entry_price or setup.entry_price)
+                    pnl_pct = compute_pnl_pct(
+                        setup.decision,
+                        eff_entry,
+                        float(setup.take_profit),
+                        float(setup.stop_loss),
+                        last_price,
+                    )
+                    setup.unrealized_pnl_pct = Decimal(f"{pnl_pct:.4f}") if pnl_pct is not None else None
+
+                    # 1) Detect partial close (holdVol reduced in MEXC app/web)
+                    curr_hold_vol = float(active_pos.get("holdVol") or 0.0)
+                    raw_meta = dict(order.raw_response or {})
+                    orig_vol = float(order.vol or 0.0)
+                    last_synced_vol = float(raw_meta.get("synced_hold_vol") or orig_vol)
+                    if curr_hold_vol > 0 and last_synced_vol > 0 and curr_hold_vol < last_synced_vol - 1e-9:
+                        reduced_vol = last_synced_vol - curr_hold_vol
+                        reduced_pct = round((reduced_vol / orig_vol) * 100.0, 1) if orig_vol > 0 else 0.0
+                        rem_pct = round((curr_hold_vol / orig_vol) * 100.0, 1) if orig_vol > 0 else 0.0
+                        raw_meta["synced_hold_vol"] = curr_hold_vol
+                        order.raw_response = raw_meta
+                        order.status = "PARTIAL"
+                        order.updated_at = now
+                        px_note = f" @ ~{last_price:g}" if last_price else ""
+                        _append_setup_history(
+                            setup,
+                            event="MEXC_PARTIAL_CLOSE",
+                            status=setup.status,
+                            price=last_price,
+                            note=(
+                                f"Partial close di MEXC: -{reduced_vol:g} kontrak ({reduced_pct}%){px_note} "
+                                f"• Sisa posisi: {curr_hold_vol:g} kontrak ({rem_pct}%)"
+                            ),
+                            at_dt=now,
+                        )
+                        setup.updated_at = now
+
+                    # 2) Sync Stop Loss moved to BEP directly from MEXC app/web
+                    try:
+                        stop_orders = await client.get_stop_orders(order.symbol, is_finished=0)
+                    except Exception as exc:
+                        log.debug("Tracker could not fetch MEXC stop orders for %s: %s", order.symbol, exc)
+                        stop_orders = []
+
+                    matched_stop = None
+                    for so in stop_orders:
+                        if not isinstance(so, dict):
+                            continue
+                        so_pos_type = int(so.get("positionType") or 0)
+                        if so_pos_type in (0, expected_pos_type):
+                            matched_stop = so
+                            break
+
+                    if matched_stop is not None:
+                        so_id = str(matched_stop.get("id") or matched_stop.get("orderId") or "")
+                        if so_id and not order.mexc_stop_order_id:
+                            order.mexc_stop_order_id = so_id
+                        mexc_sl = float(matched_stop.get("stopLossPrice") or 0.0)
+                        if mexc_sl > 0:
+                            is_long = setup.decision != "SHORT"
+                            tp_val = float(setup.take_profit)
+                            is_bep_or_profit_lock = (
+                                (is_long and mexc_sl >= eff_entry * 0.999 and mexc_sl < tp_val)
+                                or (not is_long and mexc_sl <= eff_entry * 1.001 and mexc_sl > tp_val)
+                            )
+                            if abs(float(order.stop_loss) - mexc_sl) > 1e-9:
+                                order.stop_loss = Decimal(f"{mexc_sl:.8f}")
+                                order.updated_at = now
+                            if is_bep_or_profit_lock:
+                                prev_bep = float(setup.sl_bep_price) if setup.sl_bep_price is not None else None
+                                if prev_bep is None or abs(prev_bep - mexc_sl) / max(mexc_sl, 1e-9) > 0.0005:
+                                    setup.sl_bep_price = Decimal(f"{mexc_sl:.8f}")
+                                    setup.sl_bep_at = setup.sl_bep_at or now
+                                    _append_setup_history(
+                                        setup,
+                                        event="SL_MOVED_TO_BEP",
+                                        status=setup.status,
+                                        price=mexc_sl,
+                                        note=(
+                                            f"SL dipindahkan ke BEP di MEXC ({mexc_sl:g}) — otomatis tersinkron ke App "
+                                            f"(SL awal tetap {float(setup.stop_loss):g})"
+                                        ),
+                                        at_dt=now,
+                                    )
+                                    setup.updated_at = now
+
+                    if (
+                        bep_suggest_tp_pct > 0
+                        and pnl_pct is not None
+                        and pnl_pct >= bep_suggest_tp_pct
+                        and setup.tp50_hit_at is None
+                        and last_price is not None
+                    ):
+                        setup.tp50_hit_at = now
+                        setup.tp50_hit_price = Decimal(f"{last_price:.8f}")
+                        setup.tp50_hit_pct = bep_suggest_tp_pct
+                        stats["tp50_hit"] += 1
+                        _append_setup_history(
+                            setup,
+                            event="TP_MILESTONE_HIT",
+                            status=setup.status,
+                            price=last_price,
+                            note=f"Posisi MEXC mencapai ≥{bep_suggest_tp_pct}% menuju TP ({last_price:g}) — Saran pindahkan SL ke BEP",
+                            at_dt=now,
+                        )
+                        setup.updated_at = now
+                    continue
+
+                # Position no longer open on MEXC -> fetch closed position history & resolve setup
+                hist_pos: dict[str, Any] | None = None
+                try:
+                    hist_list = await client.get_history_positions(order.symbol, page_size=10)
+                    for item in hist_list:
+                        if not isinstance(item, dict):
+                            continue
+                        if int(item.get("positionType") or 0) == expected_pos_type:
+                            hist_pos = item
+                            break
+                except Exception as exc:
+                    log.warning("Tracker failed to fetch MEXC history positions for %s: %s", order.symbol, exc)
+
+                close_px = float(
+                    (hist_pos.get("closeAvgPrice") if hist_pos else None)
+                    or last_price
+                    or order.entry_price
+                )
+                realized_pnl = float(
+                    (hist_pos.get("realised") if hist_pos and hist_pos.get("realised") is not None else None)
+                    or (hist_pos.get("closeProfitLoss") if hist_pos else 0.0)
+                    or 0.0
+                )
+                fee_usdt = abs(float((hist_pos.get("totalFee") if hist_pos else 0.0) or 0.0))
+
+                close_reason, new_status = _classify_mexc_close(setup, order, close_px, realized_pnl, fee_usdt)
+
+                order.status = "CLOSED"
+                order.avg_close_price = Decimal(f"{close_px:.8f}")
+                order.realized_pnl_usdt = Decimal(f"{realized_pnl:.8f}")
+                order.fee_usdt = Decimal(f"{fee_usdt:.8f}")
+                order.close_reason = close_reason
+                order.closed_at = now
+                order.updated_at = now
+                raw = dict(order.raw_response or {})
+                raw["closed_position"] = hist_pos
+                order.raw_response = raw
+
+                setup.status = new_status
+                setup.resolved_price = Decimal(f"{close_px:.8f}")
+                setup.resolved_at = now
+                setup.unrealized_pnl_pct = None
+                setup.updated_at = now
+
+                if new_status == "HIT_TP":
+                    stats["hit_tp"] += 1
+                elif new_status == "HIT_SL":
+                    stats["hit_sl"] += 1
+                elif new_status == "BEP":
+                    stats["hit_bep"] += 1
+
+                _append_setup_history(
+                    setup,
+                    event="MEXC_POSITION_CLOSED",
+                    status=new_status,
+                    price=close_px,
+                    note=(
+                        f"Posisi MEXC tertutup ({close_reason}) @ {close_px:g} | "
+                        f"Realized PnL: {realized_pnl:+.4f} USDT | Fee: {fee_usdt:.4f} USDT"
+                    ),
+                    at_dt=now,
+                )
+
+    return managed_ids
+
+
+async def check_open_setups(
+    db: Session,
+    mexc_client: MexcPublicClient,
+    private_client: MexcPrivateClient | None = None,
+) -> dict[str, int]:
     """Evaluate all OPEN, ENTRY_HIT, EXTENDED, and MANUAL_TAKEN setups against live MEXC market data."""
     open_setups = (
         db.query(TradeSetup)
@@ -395,9 +737,24 @@ async def check_open_setups(db: Session, mexc_client: MexcPublicClient) -> dict[
 
     tickers = await mexc_client.get_all_tickers()
     now = utcnow()
+    stats = {"checked": len(open_setups), "entry_hit": 0, "tp50_hit": 0, "hit_tp": 0, "hit_sl": 0, "hit_bep": 0, "expired": 0}
+
+    # Sync setups with active MEXC order_executions first (MEXC is source of truth)
+    mexc_managed_ids = await _sync_mexc_orders_for_setups(
+        db=db,
+        open_setups=open_setups,
+        tickers=tickers,
+        rt_cfg=rt_cfg,
+        now=now,
+        stats=stats,
+        bep_suggest_tp_pct=bep_suggest_tp_pct,
+        private_client=private_client,
+    )
+
+    local_setups = [s for s in open_setups if s.id not in mexc_managed_ids]
 
     oldest_by_symbol: dict[str, datetime] = {}
-    for setup in open_setups:
+    for setup in local_setups:
         since_dt, _ = _get_tracking_since_dt(setup)
         prev = oldest_by_symbol.get(setup.symbol)
         if prev is None or _to_utc_ts(since_dt) < _to_utc_ts(prev):
@@ -414,9 +771,7 @@ async def check_open_setups(db: Session, mexc_client: MexcPublicClient) -> dict[
             log.warning("Tracker failed to fetch kline for %s: %s", sym, exc)
             kline_map[sym] = []
 
-    stats = {"checked": len(open_setups), "entry_hit": 0, "tp50_hit": 0, "hit_tp": 0, "hit_sl": 0, "hit_bep": 0, "expired": 0}
-
-    for setup in open_setups:
+    for setup in local_setups:
         ticker = tickers.get(setup.symbol, {})
         last_price = float(ticker["lastPrice"]) if ticker.get("lastPrice") else None
         candles = kline_map.get(setup.symbol, [])
