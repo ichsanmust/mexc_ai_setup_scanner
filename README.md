@@ -383,21 +383,40 @@ Sebelum mengaktifkan `MEXC_TRADING_ENABLED=true`, uji koneksi dan izin order men
 .venv/bin/python scripts/test_mexc_private.py --test-order --symbol DOGE_USDT
 ```
 
-### D. Aksi yang Didukung dari Dashboard & Guard Pengaman
-- **Aksi yang tersedia di App:**
-  1. **Limit Order** (setup `OPEN` / `EXTENDED`) — memasang Limit Order lengkap dengan `stopLossPrice` & `takeProfitPrice`.
-  2. **Market Order** (setup `ENTRY_HIT` / pilihan manual di modal) — mengeksekusi Market Order lengkap dengan SL & TP + **Slippage Guard**.
-  3. **Cancel Order** — membatalkan order MEXC yang masih berstatus `LIMIT_PENDING`.
-  4. **Pindahkan SL ke BEP (`SL-BEP`)** — saat diklik dari App, otomatis mengubah `stopLossPrice` pada stop-order aktif di MEXC.
-  *(Catatan: penutupan posisi aktif / partial TP manual dilakukan di aplikasi/web MEXC dan akan otomatis terdeteksi oleh Tracker.)*
-- **Aturan Guard Backend:**
-  - **Kill Switch (`MEXC_TRADING_ENABLED`):** melindungi UI sekaligus seluruh endpoint eksekusi (`/api/setups/{id}/order`, `/cancel`).
-  - **Konfirmasi 2-Tahap:** tombol kirim order hanya aktif jika preview valid (`can_execute=true`), `MEXC_TRADING_ENABLED=true`, dan checkbox konfirmasi eksplisit dicentang (`confirm_execute=true`).
-  - **Anti-Double-Order & Idempotensi:** menolak order ganda pada setup yang sama (HTTP `409`), menggunakan `externalOid` unik per eksekusi, serta **tidak pernah melakukan blind-retry pada request `POST`** (retry otomatis `429`/`510` hanya berlaku untuk request baca `GET`).
-  - **Position Sizing & Slippage Guard:** mendukung mode **Risk USDT** dan **Margin USDT**, pembulatan presisi `Decimal` ke `priceUnit` & `floor` ke `volUnit` (tidak pernah membulatkan risiko ke atas), memperhitungkan estimasi fee API pada R:R aktual, serta memblokir Market Order bila slippage melebihi batas (`> 0.5%` atau `> 0.5x ATR14 LTF`).
+### D. Rangkuman Action Private API MEXC & Guard Pengaman
+
+#### 1. Action dari UI Dashboard yang Memanggil Private API MEXC
+| Action di UI | Endpoint Private MEXC | Sifat |
+|---|---|---|
+| **Load / Refresh Topbar Saldo** | `GET /private/account/assets` & `GET /private/position/open_positions` | Baca saja |
+| **Preview Order di Modal** *(Limit/Market)* | `GET /private/account/assets` & `GET /private/position/open_positions` | Baca saja |
+| **Konfirmasi & Kirim Order** *(Limit / Market)* | `POST /private/position/change_leverage`, `POST /private/order/submit`, `GET /private/order/get/{id}` *(+ `POST /private/order/submit` Limit Close 50% jika **Auto TP50+BEP** dicentang & langsung filled)* | **Eksekusi Live** |
+| **Cancel MEXC** *(dengan modal konfirmasi)* | `POST /private/order/cancel` *(membatalkan order `LIMIT_PENDING`)* | **Eksekusi Live** |
+| **Pindahkan SL ke BEP (`MOVE_SL_BEP`)** | `GET /private/stoporder/list/orders` & `POST /private/stoporder/change_price` *(hanya jika setup punya posisi MEXC aktif `FILLED`/`PARTIAL`)* | **Eksekusi Live** |
+
+#### 2. Action Otomatis dari Background Tracker *(hanya setup dengan order MEXC aktif)*
+| Kondisi di Tracker | Endpoint Private MEXC | Sifat |
+|---|---|---|
+| Cek order `LIMIT_PENDING` | `GET /private/order/get/{id}` | Baca saja |
+| Limit Entry baru saja `FILLED` & **Auto TP50+BEP** aktif | `POST /private/order/submit` *(pasang Limit Close 50% di harga TP 50%)* | **Eksekusi Live** |
+| Pantau posisi `FILLED` / `PARTIAL` *(partial close & SL dari HP MEXC)* | `GET /private/position/open_positions` & `GET /private/stoporder/list/orders` | Baca saja |
+| **Auto TP50+BEP** tercapai *(TP 50% terisi / harga sentuh TP 50%)* | `POST /private/stoporder/change_price` *(geser SL ke BEP + 0.1% buffer fee)* | **Eksekusi Live** |
+| Posisi terdeteksi tertutup penuh di MEXC | `GET /private/position/list/history_positions` *(+ `POST /private/order/cancel` bila masih ada sisa Limit TP 50%)* | Baca + Cleanup |
+
+#### 3. Aksi Ubah Status (`Edit Status`) — Menyentuh MEXC vs 100% Lokal
+- **✅ Mengubah ke MEXC (Private API):** **Hanya `Pindahkan SL ke BEP` (`MOVE_SL_BEP`)** — otomatis mengubah `stopLossPrice` pada stop-order aktif di MEXC *(bila setup punya posisi MEXC aktif & `MEXC_TRADING_ENABLED=true`)*.
+- **❌ 100% Lokal di Database App (TIDAK menyentuh MEXC sama sekali):**
+  - `EXTENDED` *(perpanjang expiry)*, `OPEN` *(reset pantau ulang)*, `MANUAL_TAKEN`, `MANUAL_SKIPPED`, `CLOSED_MANUAL_TP`, `CLOSED_MANUAL_CL`, `BEP`, `EXPIRED`, `ENTRY_HIT`, serta edit manual angka **Entry / SL / TP** biasa di modal Edit Status.
+
+#### 4. Aturan Guard Backend
+- **Kill Switch (`MEXC_TRADING_ENABLED`):** melindungi UI sekaligus seluruh endpoint eksekusi (`/api/setups/{id}/order`, `/cancel`, & sync `SL→BEP`).
+- **Konfirmasi 2-Tahap:** tombol kirim order hanya aktif jika preview valid (`can_execute=true`), `MEXC_TRADING_ENABLED=true`, dan checkbox konfirmasi eksplisit dicentang (`confirm_execute=true`).
+- **Anti-Double-Order & Idempotensi:** menolak order ganda pada setup yang sama (HTTP `409`), menggunakan `externalOid` unik per eksekusi, serta **tidak pernah melakukan blind-retry pada request `POST`** (retry otomatis `429`/`510` hanya berlaku untuk request baca `GET`).
+- **Position Sizing, Slippage Guard & Liquidation Guard:** default mode **Margin USDT** (juga mendukung **Risk USDT**), pembulatan presisi `Decimal` ke `priceUnit` & `floor` ke `volUnit`, memperhitungkan estimasi fee API pada R:R aktual, memblokir Market Order bila slippage melebihi batas (`> 0.5%` atau `> 0.5x ATR14 LTF`), serta menampilkan **`Est. Liq Price`** dan memblokir Isolated order jika harga likuidasi lebih dekat dari Stop Loss (dilengkapi tombol cepat 1-klik **`↺ Turunkan ke {x}x`**).
+- **Auto Partial TP 50% + Auto SL → BEP (Opsi Hybrid):** checkbox opsional di modal order (minimal `2 kontrak`, otomatis nonaktif jika hanya `1 kontrak`). Memasang Limit Close 50% langsung di orderbook MEXC pada harga TP 50%, lalu saat tercapai Tracker otomatis memindahkan SL sisa posisi ke **BEP + 0.1% buffer fee** di MEXC.
 
 ### E. Sinkronisasi 2-Arah di Outcome Tracker (MEXC sebagai *Source of Truth*)
-Untuk setup yang terhubung ke `order_executions` aktif (`LIMIT_PENDING`, `FILLED`, `PARTIAL`), Outcome Tracker ([app/core/tracker.py](app/core/tracker.py)) menjadikan data aktual MEXC sebagai acuan utama (menggantikan simulasi candle lokal):
+Untuk setup yang terhubung ke `order_executions` aktif (`LIMIT_PENDING`, `FILLED`, `PARTIAL`), Outcome Tracker ([app/core/tracker.py](app/core/tracker.py)) menjadikan data aktual MEXC sebagai acuan utama (menggantikan simulasi candle lokal dan tidak menandai `EXPIRED` selama order/posisi MEXC masih aktif):
 - **Limit Order terisi di MEXC:** `dealAvgPrice` otomatis masuk ke `order_executions.avg_fill_price` & `trade_setups.manual_entry_price` (tampil sebagai **`ME`**), dan status `OPEN` → `ENTRY_HIT`.
 - **Order Limit dibatalkan di MEXC:** status order otomatis berubah ke `CANCELED`.
 - **TP Sebagian (*Partial Close*) di aplikasi/web MEXC:** saat `holdVol` berkurang, status order menjadi `PARTIAL` dan event **`MEXC_PARTIAL_CLOSE`** dicatat di riwayat setup (posisi tetap dipantau sampai sisa kontrak tertutup 100%).
