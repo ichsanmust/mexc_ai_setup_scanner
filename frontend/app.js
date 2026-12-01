@@ -7215,10 +7215,6 @@ function wireMexcOrderUI() {
     });
   });
 
-  document.getElementById("mexc-order-modal")?.addEventListener("click", (e) => {
-    if (e.target && e.target.id === "mexc-order-modal") closeMexcOrderModal();
-  });
-
   document.getElementById("btn-close-confirm-cancel-mexc")?.addEventListener("click", closeConfirmCancelMexcModal);
   document.getElementById("btn-cancel-confirm-cancel-mexc")?.addEventListener("click", closeConfirmCancelMexcModal);
   document.getElementById("btn-confirm-cancel-mexc-ok")?.addEventListener("click", executeCancelMexcOrder);
