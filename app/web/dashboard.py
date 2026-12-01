@@ -2038,10 +2038,20 @@ async def update_setup_manual_status(
                         bep_price = round_price_to_step(bep_price, price_unit)
 
                         stop_order_id = active_mexc_order.mexc_stop_order_id
+                        expected_pos_type = 1 if row.decision != "SHORT" else 2
                         if not stop_order_id:
                             stop_orders = await mexc_priv.get_stop_orders(row.symbol, is_finished=0)
-                            if stop_orders:
-                                stop_order_id = str(stop_orders[0].get("id") or stop_orders[0].get("orderId") or "")
+                            matched_so = None
+                            for so in stop_orders:
+                                if not isinstance(so, dict):
+                                    continue
+                                if int(so.get("positionType") or 0) in (0, expected_pos_type):
+                                    matched_so = so
+                                    break
+                            if matched_so is None and stop_orders:
+                                matched_so = stop_orders[0]
+                            if matched_so:
+                                stop_order_id = str(matched_so.get("id") or matched_so.get("stopPlanOrderId") or "")
                                 if stop_order_id:
                                     active_mexc_order.mexc_stop_order_id = stop_order_id
                         if not stop_order_id:

@@ -716,46 +716,51 @@ async def _sync_mexc_orders_for_setups(
                             )
 
                         if tp50_filled or price_hit_tp50:
-                            try:
-                                detail = await client.get_contract_detail(order.symbol)
-                                price_unit = float(detail.get("priceUnit") or 0.0001)
-                            except Exception:
-                                price_unit = 0.0001
-                            bep_px = compute_bep_price_with_buffer(setup.decision, eff_entry, price_unit, fee_buffer_pct=0.1)
-                            # Verify current live price is safely beyond BEP before updating MEXC stop-order
-                            price_safe_for_bep = (
-                                last_price is None
-                                or (is_long and last_price > bep_px)
-                                or (not is_long and last_price < bep_px)
-                            )
-                            stop_oid = order.mexc_stop_order_id
-                            if not stop_oid and matched_stop is not None:
-                                stop_oid = str(matched_stop.get("id") or matched_stop.get("orderId") or "")
-                            if stop_oid and price_safe_for_bep:
+                            # If user already moved SL to BEP manually (via App or MEXC), respect their SL and mark done
+                            if setup.sl_bep_price is not None:
+                                order.auto_tp50_executed_at = now
+                                order.updated_at = now
+                            else:
                                 try:
-                                    await client.change_stop_order_price(
-                                        stop_order_id=stop_oid,
-                                        stop_loss_price=bep_px,
-                                        take_profit_price=float(order.take_profit),
-                                    )
-                                    order.auto_tp50_executed_at = now
-                                    order.stop_loss = Decimal(f"{bep_px:.8f}")
-                                    order.updated_at = now
-                                    setup.sl_bep_price = Decimal(f"{bep_px:.8f}")
-                                    setup.sl_bep_at = setup.sl_bep_at or now
-                                    _append_setup_history(
-                                        setup,
-                                        event="AUTO_SL_MOVED_TO_BEP",
-                                        status=setup.status,
-                                        price=bep_px,
-                                        note=(
-                                            f"Auto TP 50% tercapai — SL otomatis dipindahkan ke BEP+fee ({bep_px:g}) di MEXC"
-                                        ),
-                                        at_dt=now,
-                                    )
-                                    setup.updated_at = now
-                                except Exception as bep_exc:
-                                    log.warning("Tracker failed Auto SL->BEP on MEXC for %s: %s", order.symbol, bep_exc)
+                                    detail = await client.get_contract_detail(order.symbol)
+                                    price_unit = float(detail.get("priceUnit") or 0.0001)
+                                except Exception:
+                                    price_unit = 0.0001
+                                bep_px = compute_bep_price_with_buffer(setup.decision, eff_entry, price_unit, fee_buffer_pct=0.1)
+                                # Verify current live price is safely beyond BEP before updating MEXC stop-order
+                                price_safe_for_bep = (
+                                    last_price is None
+                                    or (is_long and last_price > bep_px)
+                                    or (not is_long and last_price < bep_px)
+                                )
+                                stop_oid = order.mexc_stop_order_id
+                                if not stop_oid and matched_stop is not None:
+                                    stop_oid = str(matched_stop.get("id") or matched_stop.get("orderId") or "")
+                                if stop_oid and price_safe_for_bep:
+                                    try:
+                                        await client.change_stop_order_price(
+                                            stop_order_id=stop_oid,
+                                            stop_loss_price=bep_px,
+                                            take_profit_price=float(order.take_profit),
+                                        )
+                                        order.auto_tp50_executed_at = now
+                                        order.stop_loss = Decimal(f"{bep_px:.8f}")
+                                        order.updated_at = now
+                                        setup.sl_bep_price = Decimal(f"{bep_px:.8f}")
+                                        setup.sl_bep_at = setup.sl_bep_at or now
+                                        _append_setup_history(
+                                            setup,
+                                            event="AUTO_SL_MOVED_TO_BEP",
+                                            status=setup.status,
+                                            price=bep_px,
+                                            note=(
+                                                f"Auto TP 50% tercapai — SL otomatis dipindahkan ke BEP+fee ({bep_px:g}) di MEXC"
+                                            ),
+                                            at_dt=now,
+                                        )
+                                        setup.updated_at = now
+                                    except Exception as bep_exc:
+                                        log.warning("Tracker failed Auto SL->BEP on MEXC for %s: %s", order.symbol, bep_exc)
 
                     if (
                         bep_suggest_tp_pct > 0

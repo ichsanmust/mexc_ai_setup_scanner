@@ -411,13 +411,19 @@ class MexcPrivateClient:
         stop_loss_price: float | None = None,
         take_profit_price: float | None = None,
     ) -> Any:
-        """Update TP/SL trigger prices of an existing stop order (`POST /api/v1/private/stoporder/change_price`)."""
-        body: dict[str, Any] = {"orderId": str(stop_order_id)}
+        """Update TP/SL trigger prices of an active position's TP/SL plan order.
+
+        MEXC Futures uses `POST /api/v1/private/stoporder/change_plan_price` with `stopPlanOrderId`
+        for TP/SL orders attached to open positions (as returned by `stoporder/list/orders` field `id`).
+        """
+        raw_id = str(stop_order_id).strip()
+        plan_id: int | str = int(raw_id) if raw_id.isdigit() else raw_id
+        body: dict[str, Any] = {"stopPlanOrderId": plan_id}
         if stop_loss_price is not None:
             body["stopLossPrice"] = stop_loss_price
         if take_profit_price is not None:
             body["takeProfitPrice"] = take_profit_price
-        return await self._request("POST", "/api/v1/private/stoporder/change_price", body=body)
+        return await self._request("POST", "/api/v1/private/stoporder/change_plan_price", body=body)
 
     async def get_history_positions(self, symbol: str, page_size: int = 20) -> list[dict[str, Any]]:
         """Fetch recent closed positions (`GET /api/v1/private/position/list/history_positions`)."""
