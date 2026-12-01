@@ -98,6 +98,12 @@ Jalankan server FastAPI beserta scheduler scan & outcome tracker otomatis:
 ```bash
 .venv/bin/python main.py
 ```
+**Rekomendasi untuk macOS agar Tracker & Auto SL→BEP tetap aktif saat layar mati/ditinggal (mencegah sleep):**
+```bash
+caffeinate -is .venv/bin/python main.py
+```
+*(Flag `-i` mencegah idle sleep baik saat baterai maupun charger, `-s` mencegah system sleep saat terhubung charger; layar tetap boleh mati/lock screen, dan `caffeinate` otomatis berhenti saat server dihentikan dengan `Ctrl + C`. Browser boleh ditutup—Auto Scan & Tracker tetap berjalan di background selama terminal aktif.)*
+
 Atau dengan auto-reload saat development:
 ```bash
 .venv/bin/python main.py --reload
