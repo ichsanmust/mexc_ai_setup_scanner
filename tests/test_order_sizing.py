@@ -213,4 +213,32 @@ def test_api_order_preview_endpoint(api_client, db_session, monkeypatch):
     assert data["vol"] == 100.0
     assert data["available_balance_usdt"] == 80.0
     assert data["existing_positions_count"] == 1
+    assert data["estimated_liq_price"] is not None
+    assert data["liq_before_sl"] is False
     assert any("posisi terbuka" in w for w in data["warnings"])
+
+
+def test_liquidation_guard_blocks_high_leverage_when_liq_closer_than_sl():
+    # Entry 60000, SL 58800 (-2.0%). At 50x Isolated (MMR 0.4%), liq ~ 60000 * (1 - 0.02 + 0.004) = 59040 > SL 58800!
+    res = compute_order_preview(
+        symbol="BTC_USDT",
+        decision="LONG",
+        setup_status="OPEN",
+        setup_entry_price=60000.0,
+        setup_stop_loss=58800.0,
+        setup_take_profit=63000.0,
+        last_price=60200.0,
+        contract_detail={**BTC_CONTRACT, "maintenanceMarginRate": 0.004},
+        sizing_mode="MARGIN_USDT",
+        amount_usdt=2.0,
+        leverage=50,
+        open_type="ISOLATED",
+        order_type="LIMIT",
+        available_balance_usdt=10.0,
+        max_leverage_cap=50,
+    )
+    assert res.estimated_liq_price == pytest.approx(59040.0)
+    assert res.liq_before_sl is True
+    assert res.suggested_safe_leverage is not None and res.suggested_safe_leverage < 50
+    assert res.can_execute is False
+    assert any("Liquidation Guard" in e for e in res.errors)

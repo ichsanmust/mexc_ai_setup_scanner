@@ -620,6 +620,9 @@ class OrderPreviewOut(BaseModel):
     estimated_profit_usdt: float
     effective_rr: float
     slippage_pct: float
+    estimated_liq_price: Optional[float] = None
+    liq_before_sl: bool = False
+    suggested_safe_leverage: Optional[int] = None
 
     available_balance_usdt: Optional[float] = None
     existing_positions_count: int = 0

@@ -9,6 +9,7 @@ from typing import Any
 # Conservative fallback fee rates if contract detail omits them
 DEFAULT_MAKER_FEE_RATE = 0.0001  # 0.01%
 DEFAULT_TAKER_FEE_RATE = 0.0004  # 0.04%
+DEFAULT_MAINTENANCE_MARGIN_RATE = 0.004  # 0.4% fallback MMR
 DEFAULT_MAX_SLIPPAGE_PCT = 0.5
 DEFAULT_MIN_EFFECTIVE_RR = 1.2
 
@@ -104,6 +105,9 @@ class OrderPreviewResult:
     estimated_profit_usdt: float
     effective_rr: float
     slippage_pct: float
+    estimated_liq_price: float | None = None
+    liq_before_sl: bool = False
+    suggested_safe_leverage: int | None = None
 
     available_balance_usdt: float | None = None
     existing_positions_count: int = 0
@@ -176,6 +180,9 @@ def compute_order_preview(
     contract_max_lev = int(contract_detail.get("maxLeverage") or 125)
     maker_fee_rate = float(contract_detail.get("makerFeeRate") or DEFAULT_MAKER_FEE_RATE)
     taker_fee_rate = float(contract_detail.get("takerFeeRate") or DEFAULT_TAKER_FEE_RATE)
+    mmr = float(contract_detail.get("maintenanceMarginRate") or DEFAULT_MAINTENANCE_MARGIN_RATE)
+    if mmr <= 0 or mmr >= 0.5:
+        mmr = DEFAULT_MAINTENANCE_MARGIN_RATE
 
     if last_price <= 0:
         errors.append("Harga live MEXC (lastPrice) tidak valid.")
@@ -329,6 +336,31 @@ def compute_order_preview(
     if effective_max_lev > 0 and margin_mode not in ("ISOLATED", "CROSS"):
         errors.append(f"Tipe margin tidak valid: {margin_mode}. Gunakan ISOLATED atau CROSS.")
 
+    # Estimated Isolated Liquidation Price & Liq-before-SL Guard
+    est_liq_price: float | None = None
+    liq_before_sl = False
+    suggested_safe_lev: int | None = None
+    if margin_mode == "ISOLATED" and exec_entry > 0 and leverage >= 1:
+        if side == "LONG":
+            raw_liq = max(0.0, exec_entry * (1.0 - (1.0 / leverage) + mmr))
+            est_liq_price = round_price_to_step(raw_liq, price_unit)
+            if sl_rounded > 0 and est_liq_price >= sl_rounded:
+                liq_before_sl = True
+        elif side == "SHORT":
+            raw_liq = exec_entry * (1.0 + (1.0 / leverage) - mmr)
+            est_liq_price = round_price_to_step(raw_liq, price_unit)
+            if sl_rounded > 0 and est_liq_price <= sl_rounded:
+                liq_before_sl = True
+
+        if liq_before_sl and sl_dist > 0:
+            sl_pct = sl_dist / exec_entry
+            denom = sl_pct + mmr + 0.002  # 0.2% safety cushion beyond SL
+            suggested_safe_lev = max(1, min(effective_max_lev, int(1.0 / denom))) if denom > 0 else 1
+            errors.append(
+                f"Liquidation Guard: Est. Liq Price ({est_liq_price:g}) lebih dekat dari Stop Loss ({sl_rounded:g}) "
+                f"pada {leverage}x Isolated. Turunkan leverage ke ≤ {suggested_safe_lev}x agar SL terpicu sebelum likuidasi."
+            )
+
     return OrderPreviewResult(
         symbol=sym,
         decision=side,
@@ -356,6 +388,9 @@ def compute_order_preview(
         estimated_profit_usdt=round(est_profit, 4),
         effective_rr=round(eff_rr, 3),
         slippage_pct=round(slippage_pct, 4),
+        estimated_liq_price=round(est_liq_price, 10) if est_liq_price is not None else None,
+        liq_before_sl=liq_before_sl,
+        suggested_safe_leverage=suggested_safe_lev,
         available_balance_usdt=round(available_balance_usdt, 4) if available_balance_usdt is not None else None,
         existing_positions_count=existing_count,
         can_execute=len(errors) == 0 and vol >= min_vol,

@@ -6997,11 +6997,18 @@ async function refreshMexcOrderPreview() {
            <button type="button" id="btn-mo-switch-limit" class="btn btn-primary btn-sm">&#8634; Ganti ke Limit Order</button>
          </div>`
       : "";
+    const quickSafeLevTip = p.liq_before_sl && p.suggested_safe_leverage
+      ? `<div class="mexc-alert-tip">
+           <span>Leverage terlalu tinggi sehingga kena likuidasi sebelum Stop Loss. Turunkan ke batas aman?</span>
+           <button type="button" id="btn-mo-safe-lev" class="btn btn-primary btn-sm">&#8634; Turunkan ke ${p.suggested_safe_leverage}x</button>
+         </div>`
+      : "";
 
     const errHtml = p.errors?.length
       ? `<div class="mexc-alert-box is-error">
            <ul class="mexc-alert-list">${p.errors.map((e) => `<li>${escapeHtml(e)}</li>`).join("")}</ul>
            ${quickLimitTip}
+           ${quickSafeLevTip}
          </div>`
       : "";
     const warnHtml = p.warnings?.length
@@ -7014,6 +7021,11 @@ async function refreshMexcOrderPreview() {
     const typePill = p.order_type === "LIMIT"
       ? `<span class="badge badge-open">LIMIT</span>`
       : `<span class="badge badge-mexc-pending">MARKET</span>`;
+
+    const liqText = p.estimated_liq_price !== null && p.estimated_liq_price !== undefined
+      ? fmtPrice(p.estimated_liq_price)
+      : (p.open_type === "CROSS" ? "Cross (Saldo)" : "-");
+    const liqCls = p.liq_before_sl ? "text-red" : "text-amber";
 
     if (box) {
       box.innerHTML = `
@@ -7029,11 +7041,13 @@ async function refreshMexcOrderPreview() {
           <div class="mexc-preview-card"><span>Harga Eksekusi</span><strong>${fmtPrice(p.exec_entry_price)}</strong></div>
           <div class="mexc-preview-card"><span>Harga Live MEXC</span><strong>${fmtPrice(p.last_price)} (${Number(p.slippage_pct).toFixed(2)}%)</strong></div>
           <div class="mexc-preview-card"><span>Stop Loss / TP</span><strong>${fmtPrice(p.stop_loss)} / ${fmtPrice(p.take_profit)}</strong></div>
+          <div class="mexc-preview-card"><span>Est. Liq Price</span><strong class="${liqCls}">${liqText}</strong></div>
           <div class="mexc-preview-card"><span>Notional / Margin</span><strong>$${Number(p.notional_usdt).toFixed(2)} / $${Number(p.estimated_margin_usdt).toFixed(2)}</strong></div>
+          <div class="mexc-preview-card"><span>Saldo USDT</span><strong>${p.available_balance_usdt !== null && p.available_balance_usdt !== undefined ? `$${Number(p.available_balance_usdt).toFixed(2)}` : "-"}</strong></div>
           <div class="mexc-preview-card"><span>Potensi Rugi SL</span><strong class="text-red">-$${Number(p.estimated_loss_usdt).toFixed(2)}</strong></div>
           <div class="mexc-preview-card"><span>Potensi Profit TP</span><strong class="text-green">+$${Number(p.estimated_profit_usdt).toFixed(2)}</strong></div>
-          <div class="mexc-preview-card"><span>Est. Fee / R:R</span><strong>$${Number(p.estimated_fee_usdt).toFixed(3)} / ${Number(p.effective_rr).toFixed(2)}R</strong></div>
-          <div class="mexc-preview-card"><span>Saldo USDT</span><strong>${p.available_balance_usdt !== null && p.available_balance_usdt !== undefined ? `$${Number(p.available_balance_usdt).toFixed(2)}` : "-"}</strong></div>
+          <div class="mexc-preview-card"><span>Est. Fee</span><strong>$${Number(p.estimated_fee_usdt).toFixed(3)}</strong></div>
+          <div class="mexc-preview-card"><span>R:R Aktual</span><strong>${Number(p.effective_rr).toFixed(2)}R</strong></div>
         </div>
         ${errHtml}
         ${warnHtml}
@@ -7042,6 +7056,13 @@ async function refreshMexcOrderPreview() {
         const sel = document.getElementById("mo-order-type");
         if (sel) {
           sel.value = "LIMIT";
+          refreshMexcOrderPreview();
+        }
+      });
+      document.getElementById("btn-mo-safe-lev")?.addEventListener("click", () => {
+        const levInput = document.getElementById("mo-leverage");
+        if (levInput && p.suggested_safe_leverage) {
+          levInput.value = String(p.suggested_safe_leverage);
           refreshMexcOrderPreview();
         }
       });
