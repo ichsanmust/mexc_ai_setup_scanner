@@ -6402,6 +6402,8 @@ function wireAuthUI() {
     loadRunFilterOptions(),
     loadHealthAndStatus(),
     loadMexcAccountStatus(),
+  ]);
+  await Promise.all([
     loadAnalytics(),
     loadSetups(),
     loadBtcMarketMover(),
@@ -6832,10 +6834,25 @@ function openMexcOrderModal(setup) {
   if (!modal) return;
 
   const titleEl = document.getElementById("mexc-order-title");
+  const dirBadge = document.getElementById("mexc-order-dir-badge");
+  const statusBadgeEl = document.getElementById("mexc-order-status-badge");
   const subEl = document.getElementById("mexc-order-subtitle");
-  if (titleEl) titleEl.textContent = `Order MEXC: ${setup.symbol} (${setup.decision})`;
+  if (titleEl) titleEl.textContent = setup.symbol;
+  if (dirBadge) {
+    dirBadge.textContent = setup.decision;
+    dirBadge.className = `badge ${setup.decision === "SHORT" ? "badge-short" : "badge-long"}`;
+  }
+  if (statusBadgeEl) {
+    statusBadgeEl.textContent = setup.status;
+    statusBadgeEl.className = `badge ${setup.status === "ENTRY_HIT" ? "badge-entry-hit" : "badge-open"}`;
+  }
   if (subEl) {
-    subEl.textContent = `Status: ${setup.status} • Entry: ${fmtPrice(setup.manual_entry_price ?? setup.entry_price)} • SL: ${fmtPrice(setup.stop_loss)} • TP: ${fmtPrice(setup.take_profit)}`;
+    const effEntry = setup.manual_entry_price ?? setup.entry_price;
+    subEl.innerHTML = `
+      <span class="mexc-level-chip">Entry: <strong>${fmtPrice(effEntry)}</strong></span>
+      <span class="mexc-level-chip text-red">SL: <strong>${fmtPrice(setup.stop_loss)}</strong></span>
+      <span class="mexc-level-chip text-green">TP: <strong>${fmtPrice(setup.take_profit)}</strong></span>
+    `;
   }
 
   const orderTypeSel = document.getElementById("mo-order-type");
@@ -6874,13 +6891,54 @@ function closeMexcOrderModal() {
   _mexcOrderLastPreview = null;
 }
 
+function _syncMexcOrderModeUI(tradingEnabled) {
+  const banner = document.getElementById("mexc-order-mode-banner");
+  const confirmWrap = document.getElementById("mo-confirm-wrap");
+  if (banner) {
+    if (!tradingEnabled) {
+      banner.classList.remove("hidden");
+      banner.innerHTML =
+        "<strong>Mode DRY-RUN aktif</strong> (<code>MEXC_TRADING_ENABLED=false</code> di <code>.env</code>). " +
+        "Preview sizing &amp; slippage tetap berjalan, namun pengiriman order asli dinonaktifkan.";
+    } else {
+      banner.classList.add("hidden");
+      banner.innerHTML = "";
+    }
+  }
+  if (confirmWrap) {
+    confirmWrap.classList.toggle("hidden", !tradingEnabled);
+  }
+}
+
 function updateMexcSubmitButtonState() {
   const btn = document.getElementById("btn-mo-submit");
   const cb = document.getElementById("mo-confirm-cb");
+  const hint = document.getElementById("mo-submit-hint");
   if (!btn) return;
   const p = _mexcOrderLastPreview;
+  const tradingEnabled = Boolean(p ? p.trading_enabled : state.mexcAccount?.trading_enabled);
+  _syncMexcOrderModeUI(tradingEnabled);
+
   const ok = Boolean(p && p.can_execute && p.trading_enabled && cb && cb.checked);
   btn.disabled = !ok;
+
+  if (hint) {
+    hint.className = "mexc-submit-hint";
+    if (!p) {
+      hint.textContent = "Menunggu hasil preview valid dari MEXC...";
+    } else if (!p.trading_enabled) {
+      hint.classList.add("is-blocked");
+      hint.textContent = "Mode DRY-RUN aktif (MEXC_TRADING_ENABLED=false di .env). Restart server setelah mengubah ke true.";
+    } else if (!p.can_execute) {
+      hint.classList.add("is-blocked");
+      hint.textContent = "Order ditahan oleh Guard/validasi di atas — perbaiki parameter atau ganti Tipe Order ke Limit.";
+    } else if (!cb || !cb.checked) {
+      hint.textContent = "Preview valid — centang kotak konfirmasi hijau di atas untuk mengaktifkan tombol kirim order.";
+    } else {
+      hint.classList.add("is-ready");
+      hint.textContent = "Semua validasi lolos — siap dikirim ke MEXC Futures.";
+    }
+  }
 }
 
 function _buildMexcOrderPayload(confirmExecute = false) {
@@ -6906,7 +6964,12 @@ async function refreshMexcOrderPreview() {
     return;
   }
 
-  if (box) box.innerHTML = `<div class="subtitle-sm">Menghitung preview kontrak &amp; risiko dari MEXC...</div>`;
+  if (box) {
+    box.classList.add("is-loading");
+    if (!box.querySelector(".mexc-preview-grid")) {
+      box.innerHTML = `<div class="subtitle-sm">Menghitung preview kontrak &amp; risiko dari MEXC...</div>`;
+    }
+  }
   try {
     const p = await apiRequest(`/api/setups/${_mexcOrderTargetSetup.id}/order/preview`, {
       method: "POST",
@@ -6914,34 +6977,67 @@ async function refreshMexcOrderPreview() {
     });
     _mexcOrderLastPreview = p;
 
+    const isMarketBlocked = p.order_type === "MARKET" && !p.can_execute && (p.errors || []).some((e) => /Slippage|R:R/i.test(e));
+    const quickLimitTip = isMarketBlocked
+      ? `<div class="mexc-alert-tip">
+           <span>Harga sudah menjauh dari Entry rencana. Ingin antre di harga Entry awal (<strong>${fmtPrice(p.planned_entry_price)}</strong>)?</span>
+           <button type="button" id="btn-mo-switch-limit" class="btn btn-primary btn-sm">&#8634; Ganti ke Limit Order</button>
+         </div>`
+      : "";
+
     const errHtml = p.errors?.length
-      ? `<ul class="mexc-alert-list is-error">${p.errors.map((e) => `<li>${escapeHtml(e)}</li>`).join("")}</ul>`
+      ? `<div class="mexc-alert-box is-error">
+           <ul class="mexc-alert-list">${p.errors.map((e) => `<li>${escapeHtml(e)}</li>`).join("")}</ul>
+           ${quickLimitTip}
+         </div>`
       : "";
     const warnHtml = p.warnings?.length
-      ? `<ul class="mexc-alert-list is-warn">${p.warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul>`
+      ? `<div class="mexc-alert-box is-warn"><ul class="mexc-alert-list">${p.warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul></div>`
       : "";
+
+    const statusPill = p.can_execute
+      ? `<span class="badge badge-mexc-filled">SIAP EKSEKUSI</span>`
+      : `<span class="badge badge-mexc-failed">TERBLOKIR GUARD</span>`;
+    const typePill = p.order_type === "LIMIT"
+      ? `<span class="badge badge-open">LIMIT</span>`
+      : `<span class="badge badge-mexc-pending">MARKET</span>`;
 
     if (box) {
       box.innerHTML = `
+        <div class="mexc-preview-head">
+          <div class="mexc-preview-head-left">
+            ${typePill}
+            <span class="badge badge-neutral">${escapeHtml(p.open_type)} ${p.leverage}x</span>
+            <span class="badge badge-neutral">${Number(p.vol)} kontrak (${Number(p.qty_coin)} koin)</span>
+          </div>
+          ${statusPill}
+        </div>
         <div class="mexc-preview-grid">
-          <div class="mexc-preview-row"><span>Tipe Order</span><strong>${escapeHtml(p.order_type)} (${escapeHtml(p.open_type)} ${p.leverage}x)</strong></div>
-          <div class="mexc-preview-row"><span>Jumlah Kontrak (vol)</span><strong>${Number(p.vol)} (${Number(p.qty_coin)} koin)</strong></div>
-          <div class="mexc-preview-row"><span>Harga Eksekusi</span><strong>${fmtPrice(p.exec_entry_price)}</strong></div>
-          <div class="mexc-preview-row"><span>Harga Live MEXC</span><strong>${fmtPrice(p.last_price)} (${Number(p.slippage_pct).toFixed(2)}%)</strong></div>
-          <div class="mexc-preview-row"><span>Stop Loss / Take Profit</span><strong>${fmtPrice(p.stop_loss)} / ${fmtPrice(p.take_profit)}</strong></div>
-          <div class="mexc-preview-row"><span>Notional / Margin</span><strong>$${Number(p.notional_usdt).toFixed(2)} / $${Number(p.estimated_margin_usdt).toFixed(2)}</strong></div>
-          <div class="mexc-preview-row"><span>Potensi Rugi SL</span><strong class="text-red">-$${Number(p.estimated_loss_usdt).toFixed(2)}</strong></div>
-          <div class="mexc-preview-row"><span>Potensi Profit TP</span><strong class="text-green">+$${Number(p.estimated_profit_usdt).toFixed(2)}</strong></div>
-          <div class="mexc-preview-row"><span>Est. Fee / R:R Aktual</span><strong>$${Number(p.estimated_fee_usdt).toFixed(3)} / ${Number(p.effective_rr).toFixed(2)}R</strong></div>
-          <div class="mexc-preview-row"><span>Saldo USDT Tersedia</span><strong>${p.available_balance_usdt !== null && p.available_balance_usdt !== undefined ? `$${Number(p.available_balance_usdt).toFixed(2)}` : "-"}</strong></div>
+          <div class="mexc-preview-card"><span>Harga Eksekusi</span><strong>${fmtPrice(p.exec_entry_price)}</strong></div>
+          <div class="mexc-preview-card"><span>Harga Live MEXC</span><strong>${fmtPrice(p.last_price)} (${Number(p.slippage_pct).toFixed(2)}%)</strong></div>
+          <div class="mexc-preview-card"><span>Stop Loss / TP</span><strong>${fmtPrice(p.stop_loss)} / ${fmtPrice(p.take_profit)}</strong></div>
+          <div class="mexc-preview-card"><span>Notional / Margin</span><strong>$${Number(p.notional_usdt).toFixed(2)} / $${Number(p.estimated_margin_usdt).toFixed(2)}</strong></div>
+          <div class="mexc-preview-card"><span>Potensi Rugi SL</span><strong class="text-red">-$${Number(p.estimated_loss_usdt).toFixed(2)}</strong></div>
+          <div class="mexc-preview-card"><span>Potensi Profit TP</span><strong class="text-green">+$${Number(p.estimated_profit_usdt).toFixed(2)}</strong></div>
+          <div class="mexc-preview-card"><span>Est. Fee / R:R</span><strong>$${Number(p.estimated_fee_usdt).toFixed(3)} / ${Number(p.effective_rr).toFixed(2)}R</strong></div>
+          <div class="mexc-preview-card"><span>Saldo USDT</span><strong>${p.available_balance_usdt !== null && p.available_balance_usdt !== undefined ? `$${Number(p.available_balance_usdt).toFixed(2)}` : "-"}</strong></div>
         </div>
         ${errHtml}
         ${warnHtml}
       `;
+      document.getElementById("btn-mo-switch-limit")?.addEventListener("click", () => {
+        const sel = document.getElementById("mo-order-type");
+        if (sel) {
+          sel.value = "LIMIT";
+          refreshMexcOrderPreview();
+        }
+      });
     }
   } catch (err) {
     _mexcOrderLastPreview = null;
     if (box) box.innerHTML = `<div class="text-red">Gagal memuat preview: ${escapeHtml(err.message)}</div>`;
+  } finally {
+    if (box) box.classList.remove("is-loading");
   }
   updateMexcSubmitButtonState();
 }
@@ -6992,6 +7088,7 @@ function wireMexcOrderUI() {
   document.getElementById("btn-mo-refresh-preview")?.addEventListener("click", refreshMexcOrderPreview);
   document.getElementById("btn-mo-submit")?.addEventListener("click", submitMexcOrder);
   document.getElementById("mo-confirm-cb")?.addEventListener("change", updateMexcSubmitButtonState);
+  document.getElementById("mo-confirm-cb")?.addEventListener("click", updateMexcSubmitButtonState);
 
   const sizingSel = document.getElementById("mo-sizing-mode");
   sizingSel?.addEventListener("change", () => {
@@ -7055,6 +7152,8 @@ async function bootstrap() {
     loadRunFilterOptions(),
     loadHealthAndStatus(),
     loadMexcAccountStatus(),
+  ]);
+  await Promise.all([
     loadAnalytics(),
     loadSetups(),
     loadBtcMarketMover(),

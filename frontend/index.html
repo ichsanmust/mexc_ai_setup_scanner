@@ -16,7 +16,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261130q" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261201d" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -1524,50 +1524,61 @@
 
   <div id="mexc-order-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mexc-order-title">
     <div class="modal-card modal-card-md">
-      <div class="modal-header">
-        <div>
-          <h2 id="mexc-order-title">Eksekusi Order MEXC Futures</h2>
-          <p id="mexc-order-subtitle" class="subtitle-sm">-</p>
+      <div class="modal-header mexc-modal-header">
+        <div class="mexc-modal-title-wrap">
+          <div class="mexc-modal-title-row">
+            <h2 id="mexc-order-title">Order MEXC Futures</h2>
+            <span id="mexc-order-dir-badge" class="badge badge-neutral">-</span>
+            <span id="mexc-order-status-badge" class="badge badge-neutral">-</span>
+          </div>
+          <div id="mexc-order-subtitle" class="mexc-level-chips"></div>
         </div>
         <button type="button" id="btn-close-mexc-order" class="btn-icon" title="Tutup">&times;</button>
       </div>
-      <div class="modal-body edit-status-form">
+      <div class="modal-body mexc-order-body">
         <div id="mexc-order-mode-banner" class="mexc-mode-banner hidden"></div>
+
         <div class="mexc-order-form-grid">
-          <label class="form-field">
-            <span>Mode Sizing</span>
+          <div class="mexc-field">
+            <label for="mo-sizing-mode">Mode Sizing</label>
             <select id="mo-sizing-mode">
               <option value="RISK_USDT">Risk USDT (Rekomendasi)</option>
               <option value="MARGIN_USDT">Margin USDT</option>
             </select>
-          </label>
-          <label class="form-field">
-            <span id="mo-amount-label">Risk per Trade (USDT)</span>
-            <input id="mo-amount-usdt" type="number" step="0.5" min="0.5" value="2" />
-          </label>
-          <label class="form-field">
-            <span>Leverage (x)</span>
+            <span class="mexc-field-help">Risk = batas rugi di SL • Margin = modal posisi</span>
+          </div>
+          <div class="mexc-field">
+            <label for="mo-amount-usdt" id="mo-amount-label">Risk per Trade (USDT)</label>
+            <input id="mo-amount-usdt" type="number" step="0.1" min="0.1" value="1" />
+            <span class="mexc-field-help">Nominal dalam USDT (menyesuaikan saldo Futures)</span>
+          </div>
+          <div class="mexc-field">
+            <label for="mo-leverage">Leverage (x)</label>
             <input id="mo-leverage" type="number" step="1" min="1" max="125" value="5" />
-          </label>
-          <label class="form-field">
-            <span>Tipe Margin</span>
+            <span class="mexc-field-help">Batas aman backend mengikuti MEXC_MAX_LEVERAGE</span>
+          </div>
+          <div class="mexc-field">
+            <label for="mo-open-type">Tipe Margin</label>
             <select id="mo-open-type">
-              <option value="ISOLATED">Isolated</option>
+              <option value="ISOLATED">Isolated (Disarankan)</option>
               <option value="CROSS">Cross</option>
             </select>
-          </label>
-          <label class="form-field">
-            <span>Tipe Order</span>
+            <span class="mexc-field-help">Isolated membatasi risiko hanya pada margin posisi</span>
+          </div>
+          <div class="mexc-field">
+            <label for="mo-order-type">Tipe Order</label>
             <select id="mo-order-type">
-              <option value="AUTO">Otomatis (Limit/Market)</option>
-              <option value="LIMIT">Limit Order</option>
-              <option value="MARKET">Market Order</option>
+              <option value="AUTO">Otomatis (OPEN→Limit, HIT→Market)</option>
+              <option value="LIMIT">Limit Order (Antre di Entry)</option>
+              <option value="MARKET">Market Order (Masuk Sekarang)</option>
             </select>
-          </label>
-          <label class="form-field">
-            <span>Batas Slippage (%)</span>
+            <span class="mexc-field-help">Pilih Limit jika harga sudah menjauh dari Entry</span>
+          </div>
+          <div class="mexc-field">
+            <label for="mo-max-slippage">Batas Slippage Market (%)</label>
             <input id="mo-max-slippage" type="number" step="0.1" min="0.1" max="5" value="0.5" />
-          </label>
+            <span class="mexc-field-help">Hanya berlaku untuk Market Order (default 0.5%)</span>
+          </div>
         </div>
 
         <div id="mexc-order-preview-box" class="mexc-preview-box">
@@ -1576,19 +1587,23 @@
 
         <label id="mo-confirm-wrap" class="mexc-confirm-check hidden">
           <input type="checkbox" id="mo-confirm-cb" />
-          <span>Saya paham order ini akan dikirim ke akun <strong>MEXC Futures asli</strong> sesuai preview di atas.</span>
+          <span>Saya paham order ini akan dikirim ke akun <strong>MEXC Futures asli</strong> sesuai rincian preview di atas.</span>
         </label>
 
-        <div class="edit-status-actions">
-          <button type="button" id="btn-mo-refresh-preview" class="btn btn-secondary btn-sm">Hitung Ulang Preview</button>
-          <button type="button" id="btn-mo-submit" class="btn btn-primary btn-sm" disabled>Konfirmasi &amp; Kirim Order</button>
-          <button type="button" id="btn-mo-cancel" class="btn btn-secondary btn-sm">Batal</button>
+        <div id="mo-submit-hint" class="mexc-submit-hint"></div>
+
+        <div class="mexc-modal-footer">
+          <button type="button" id="btn-mo-refresh-preview" class="btn btn-secondary btn-sm">Hitung Ulang</button>
+          <div class="mexc-modal-footer-right">
+            <button type="button" id="btn-mo-cancel" class="btn btn-secondary btn-sm">Batal</button>
+            <button type="button" id="btn-mo-submit" class="btn btn-primary btn-sm" disabled>Konfirmasi &amp; Kirim Order</button>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261201a"></script>
+  <script src="/static/app.js?v=20261201d"></script>
 </body>
 </html>
