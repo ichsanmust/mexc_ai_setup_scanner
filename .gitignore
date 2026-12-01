@@ -28,3 +28,4 @@ logs/
 
 # Backup files
 *.bak
+backups/
