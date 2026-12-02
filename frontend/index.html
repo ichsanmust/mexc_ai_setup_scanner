@@ -16,7 +16,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261201m" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261202a" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -1585,13 +1585,30 @@
           <div class="subtitle-sm">Menghitung preview kontrak &amp; risiko dari MEXC...</div>
         </div>
 
-        <label class="mexc-auto-tp50-check">
-          <input type="checkbox" id="mo-auto-tp50-cb" />
-          <div>
-            <strong>Auto Partial TP 50% (Limit di MEXC) + Auto SL &rarr; BEP</strong>
-            <div id="mo-auto-tp50-info" class="mexc-field-help">Saat posisi terisi, pasang Limit Close 50% di target 50% to TP dan otomatis geser SL ke BEP (+0.1% buffer fee) saat tercapai.</div>
-          </div>
-        </label>
+        <div class="mexc-auto-mode-group" role="radiogroup" aria-label="Opsi Otomatisasi Target TP">
+          <div class="mexc-auto-mode-title">Otomatisasi Target <span id="mo-auto-pct-label">TP 50%</span> (Opsional — pilih salah satu atau biarkan Manual)</div>
+          <label class="mexc-auto-radio">
+            <input type="radio" name="mo-auto-mode" value="NONE" checked />
+            <div>
+              <strong>Tidak ada (Manual)</strong>
+              <div class="mexc-field-help">Hanya pasang Entry, SL awal, &amp; TP 100% di MEXC.</div>
+            </div>
+          </label>
+          <label class="mexc-auto-radio" id="mo-radio-sl-bep-wrap">
+            <input type="radio" name="mo-auto-mode" value="SL_BEP_ONLY" id="mo-radio-sl-bep" />
+            <div>
+              <strong>Auto SL &rarr; BEP saja</strong>
+              <div id="mo-auto-bep-only-info" class="mexc-field-help">Tanpa Limit Partial TP di MEXC; saat harga sentuh target, Tracker otomatis geser SL ke BEP (+0.1% fee) untuk 100% posisi.</div>
+            </div>
+          </label>
+          <label class="mexc-auto-radio" id="mo-radio-tp50-bep-wrap">
+            <input type="radio" name="mo-auto-mode" value="TP50_AND_BEP" id="mo-radio-tp50-bep" />
+            <div>
+              <strong>Auto Partial TP 50% (Limit di MEXC) + Auto SL &rarr; BEP</strong>
+              <div id="mo-auto-tp50-info" class="mexc-field-help">Saat posisi terisi, pasang Limit Close 50% di MEXC + otomatis geser SL sisa 50% ke BEP (+0.1% fee).</div>
+            </div>
+          </label>
+        </div>
 
         <label id="mo-confirm-wrap" class="mexc-confirm-check hidden">
           <input type="checkbox" id="mo-confirm-cb" />
@@ -1632,6 +1649,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261201l"></script>
+  <script src="/static/app.js?v=20261202a"></script>
 </body>
 </html>

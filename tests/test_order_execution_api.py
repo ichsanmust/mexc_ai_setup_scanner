@@ -277,3 +277,41 @@ def test_market_order_with_auto_tp50_bep_places_limit_close_50pct_on_mexc(api_cl
     assert submitted_calls[1]["order_type"] == 1
     assert submitted_calls[1]["price"] == pytest.approx(61025.0)
     assert submitted_calls[1]["vol"] == float(int(data["vol"] // 2))
+
+
+def test_market_order_with_sl_bep_only_does_not_place_limit_close_on_mexc(api_client, db_session, monkeypatch):
+    db, _, _ = db_session
+    setup = _create_setup(db, status="ENTRY_HIT")
+    _patch_common_mexc(monkeypatch, last_price=60050.0)
+
+    submitted_calls: list[dict] = []
+
+    async def fake_submit(self, **kwargs):
+        submitted_calls.append(kwargs)
+        return "main_order_sl_bep_only"
+
+    async def fake_get_order(self, order_id):
+        return {"orderId": order_id, "state": 3, "dealAvgPrice": 60050.0}
+
+    monkeypatch.setattr(MexcPrivateClient, "submit_order", fake_submit)
+    monkeypatch.setattr(MexcPrivateClient, "get_order", fake_get_order)
+
+    resp = api_client.post(
+        f"/api/setups/{setup.id}/order",
+        json={
+            "sizing_mode": "RISK_USDT",
+            "amount_usdt": 10.0,
+            "leverage": 10,
+            "order_type": "AUTO",
+            "confirm_execute": True,
+            "auto_tp50_mode": "SL_BEP_ONLY",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["auto_tp50_mode"] == "SL_BEP_ONLY"
+    assert data["auto_tp50_bep"] is True
+    assert data["tp50_order_id"] is None
+    assert data["tp50_target_price"] == pytest.approx(61025.0)
+    # Only the main MARKET order was submitted; NO Limit Close 50% order!
+    assert len(submitted_calls) == 1

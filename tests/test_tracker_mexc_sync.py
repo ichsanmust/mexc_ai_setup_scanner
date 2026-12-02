@@ -298,3 +298,41 @@ async def test_tracker_opsi_b_places_tp50_limit_on_fill_and_auto_moves_sl_to_bep
     # Step 3: Next cycle must NOT call change_stop_order_price again (idempotent)
     await check_open_setups(db, pub2, private_client=priv2)
     assert len(priv2.changed_stops) == 1
+
+
+@pytest.mark.asyncio
+async def test_tracker_sl_bep_only_never_places_limit_tp50_and_moves_sl_to_bep_on_target(db_session, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "mexc_trading_enabled", True)
+    db, _, _ = db_session
+    setup, order = _make_setup_with_order(db, setup_status="OPEN", order_status="LIMIT_PENDING")
+    order.auto_tp50_bep = True
+    order.auto_tp50_mode = "SL_BEP_ONLY"
+    db.commit()
+
+    # Step 1: LIMIT entry fills -> NO Limit Close 50% order submitted, only target price armed
+    pub = FakePublicClient({"BTC_USDT": {"lastPrice": "60100"}})
+    priv = FakePrivateClient(orders={"mexc_1001": {"orderId": "mexc_1001", "state": 3, "dealAvgPrice": 60000.0}})
+    await check_open_setups(db, pub, private_client=priv)
+    db.refresh(order)
+    assert order.status == "FILLED"
+    assert order.tp50_order_id is None
+    assert float(order.tp50_target_price) == pytest.approx(61000.0)
+    assert len(priv.submitted_orders) == 0
+
+    # Step 2: Live price reaches 61050 (>= 61000 target) -> tracker moves SL to BEP (+0.1% = 60060.0)
+    pub2 = FakePublicClient({"BTC_USDT": {"lastPrice": "61050"}})
+    priv2 = FakePrivateClient(
+        open_positions=[{"symbol": "BTC_USDT", "positionType": 1, "holdVol": 100}],
+        stop_orders={"BTC_USDT": [{"id": "so_777", "positionType": 1, "stopLossPrice": 59000.0}]},
+    )
+    await check_open_setups(db, pub2, private_client=priv2)
+    db.refresh(setup)
+    db.refresh(order)
+
+    assert order.auto_tp50_executed_at is not None
+    assert len(priv2.changed_stops) == 1
+    assert priv2.changed_stops[0]["stop_order_id"] == "so_777"
+    assert priv2.changed_stops[0]["stop_loss_price"] == pytest.approx(60060.0)
+    assert float(setup.sl_bep_price) == pytest.approx(60060.0)

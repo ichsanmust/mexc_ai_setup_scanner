@@ -6786,11 +6786,20 @@ function renderSetupMexcOrderBox(setup) {
     const pnlCls = pnlVal === null ? "" : pnlVal >= 0 ? "text-green" : "text-red";
     const pnlTxt = pnlVal === null ? "-" : `${pnlVal >= 0 ? "+" : ""}$${pnlVal.toFixed(4)}`;
     const feeTxt = ord.fee_usdt !== null && ord.fee_usdt !== undefined ? `$${Number(ord.fee_usdt).toFixed(4)}` : "-";
-    const autoTp50Badge = ord.auto_tp50_bep
-      ? (ord.auto_tp50_executed_at
-          ? `<span class="badge badge-tp50-done">AUTO TP50+BEP DONE</span>`
-          : `<span class="badge badge-bep" title="${ord.tp50_order_id ? `Limit TP50 ID: ${escapeHtml(ord.tp50_order_id)}` : "Menunggu posisi terisi / target TP50"}">AUTO TP50+BEP${ord.tp50_target_price ? ` @ ${fmtPrice(ord.tp50_target_price)}` : ""}</span>`)
-      : "";
+    const rawAutoMode = String(ord.auto_tp50_mode || "").toUpperCase();
+    const autoMode = ["SL_BEP_ONLY", "TP50_AND_BEP"].includes(rawAutoMode)
+      ? rawAutoMode
+      : (ord.auto_tp50_bep ? "TP50_AND_BEP" : "NONE");
+    const autoTp50Badge =
+      autoMode === "SL_BEP_ONLY"
+        ? (ord.auto_tp50_executed_at
+            ? `<span class="badge badge-tp50-done">AUTO SL&rarr;BEP DONE</span>`
+            : `<span class="badge badge-bep" title="Auto SL->BEP tanpa Limit Partial TP">AUTO SL&rarr;BEP${ord.tp50_target_price ? ` @ ${fmtPrice(ord.tp50_target_price)}` : ""}</span>`)
+        : autoMode === "TP50_AND_BEP"
+          ? (ord.auto_tp50_executed_at
+              ? `<span class="badge badge-tp50-done">AUTO TP50+BEP DONE</span>`
+              : `<span class="badge badge-bep" title="${ord.tp50_order_id ? `Limit TP50 ID: ${escapeHtml(ord.tp50_order_id)}` : "Menunggu posisi terisi / target TP50"}">AUTO TP50+BEP${ord.tp50_target_price ? ` @ ${fmtPrice(ord.tp50_target_price)}` : ""}</span>`)
+          : "";
     bodyHtml = `
       <div class="mexc-order-compare-grid">
         <div class="mexc-compare-item">
@@ -6870,8 +6879,8 @@ function openMexcOrderModal(setup) {
 
   const confirmCb = document.getElementById("mo-confirm-cb");
   if (confirmCb) confirmCb.checked = false;
-  const autoTp50Cb = document.getElementById("mo-auto-tp50-cb");
-  if (autoTp50Cb) autoTp50Cb.checked = false;
+  const noneRadio = document.querySelector('input[name="mo-auto-mode"][value="NONE"]');
+  if (noneRadio) noneRadio.checked = true;
 
   const acc = state.mexcAccount;
   const banner = document.getElementById("mexc-order-mode-banner");
@@ -6962,10 +6971,15 @@ function _buildMexcOrderPayload(confirmExecute = false) {
     order_type: document.getElementById("mo-order-type")?.value || "AUTO",
     max_slippage_pct: Number(document.getElementById("mo-max-slippage")?.value || 0.5),
     ...(confirmExecute
-      ? {
-          confirm_execute: true,
-          auto_tp50_bep: Boolean(document.getElementById("mo-auto-tp50-cb")?.checked),
-        }
+      ? (() => {
+          const selectedAutoMode =
+            document.querySelector('input[name="mo-auto-mode"]:checked')?.value || "NONE";
+          return {
+            confirm_execute: true,
+            auto_tp50_mode: selectedAutoMode,
+            auto_tp50_bep: selectedAutoMode !== "NONE",
+          };
+        })()
       : {}),
   };
 }
@@ -7072,27 +7086,39 @@ async function refreshMexcOrderPreview() {
       });
     }
 
+    const pctLblEl = document.getElementById("mo-auto-pct-label");
+    const bepOnlyInfo = document.getElementById("mo-auto-bep-only-info");
     const tp50Info = document.getElementById("mo-auto-tp50-info");
-    const tp50Cb = document.getElementById("mo-auto-tp50-cb");
-    const tp50Wrap = tp50Cb?.closest(".mexc-auto-tp50-check");
-    if (tp50Info && p) {
+    const tp50Radio = document.getElementById("mo-radio-tp50-bep");
+    const tp50Wrap = document.getElementById("mo-radio-tp50-bep-wrap");
+    if (p) {
       const pct = Number(state.bepSuggestTpPct || 50) || 50;
       const tp50Px = p.exec_entry_price + (p.take_profit - p.exec_entry_price) * (pct / 100);
       const halfVol = Math.floor(Number(p.vol || 0) / 2);
       const canSplit = halfVol >= Number(p.min_vol || 1) && halfVol < Number(p.vol || 0);
-      if (canSplit) {
-        if (tp50Cb) tp50Cb.disabled = false;
-        if (tp50Wrap) tp50Wrap.classList.remove("is-disabled");
-        tp50Info.innerHTML =
-          `Target TP ${pct}%: <strong>${fmtPrice(tp50Px)}</strong> &bull; Pasang Limit Close <strong>${halfVol} kontrak</strong> (50%) di MEXC + otomatis pindah SL ke BEP (+0.1% fee).`;
-      } else {
-        if (tp50Cb) {
-          tp50Cb.checked = false;
-          tp50Cb.disabled = true;
+      if (pctLblEl) pctLblEl.textContent = `TP ${pct}%`;
+      if (bepOnlyInfo) {
+        bepOnlyInfo.innerHTML =
+          `Target TP ${pct}%: <strong>${fmtPrice(tp50Px)}</strong> &bull; Tanpa Limit Partial TP di MEXC; Tracker geser SL ke BEP (+0.1% fee) untuk 100% posisi.`;
+      }
+      if (tp50Info) {
+        if (canSplit) {
+          if (tp50Radio) tp50Radio.disabled = false;
+          if (tp50Wrap) tp50Wrap.classList.remove("is-disabled");
+          tp50Info.innerHTML =
+            `Target TP ${pct}%: <strong>${fmtPrice(tp50Px)}</strong> &bull; Pasang Limit Close <strong>${halfVol} kontrak</strong> (50%) di MEXC + geser SL sisa 50% ke BEP (+0.1% fee).`;
+        } else {
+          if (tp50Radio) {
+            if (tp50Radio.checked) {
+              const noneRadio = document.querySelector('input[name="mo-auto-mode"][value="NONE"]');
+              if (noneRadio) noneRadio.checked = true;
+            }
+            tp50Radio.disabled = true;
+          }
+          if (tp50Wrap) tp50Wrap.classList.add("is-disabled");
+          tp50Info.innerHTML =
+            `Tidak tersedia karena ukuran hanya <strong>${Number(p.vol || 0)} kontrak</strong> (minimal 2 kontrak; gunakan opsi <strong>Auto SL &rarr; BEP saja</strong>).`;
         }
-        if (tp50Wrap) tp50Wrap.classList.add("is-disabled");
-        tp50Info.innerHTML =
-          `Tidak tersedia karena ukuran hanya <strong>${Number(p.vol || 0)} kontrak</strong> (minimal 2 kontrak agar bisa Partial TP 50% + SL &rarr; BEP).`;
       }
     }
   } catch (err) {

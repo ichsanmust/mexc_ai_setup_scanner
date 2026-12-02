@@ -187,6 +187,7 @@ CREATE TABLE IF NOT EXISTS `order_executions` (
   `mexc_order_id` VARCHAR(64) NULL,
   `mexc_stop_order_id` VARCHAR(64) NULL,
   `auto_tp50_bep` TINYINT(1) NOT NULL DEFAULT 0,
+  `auto_tp50_mode` VARCHAR(24) NOT NULL DEFAULT 'NONE',
   `tp50_order_id` VARCHAR(64) NULL,
   `tp50_target_price` DECIMAL(20, 8) NULL,
   `auto_tp50_executed_at` DATETIME NULL,
