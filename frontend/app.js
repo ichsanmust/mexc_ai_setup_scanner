@@ -912,6 +912,30 @@ function buildScanSettingsHtml(cfg, fallbackStrategy) {
           ${volumeItem}
           ${item("ATR Range", `<b>${cfg.min_atr_pct ?? "-"}% – ${cfg.max_atr_pct ?? "-"}%</b>`)}
           ${item("Min Confidence", `<b>${cfg.min_confidence ?? "-"}%</b>`)}
+          ${item(
+            "SL Cooldown per Simbol",
+            cfg.sl_cooldown_minutes == null
+              ? "-"
+              : Number(cfg.sl_cooldown_minutes) > 0
+                ? `<b>${cfg.sl_cooldown_minutes} menit</b>`
+                : "Nonaktif"
+          )}
+          ${item(
+            "Maks Pair Aktif Searah",
+            cfg.max_active_same_direction == null
+              ? "-"
+              : Number(cfg.max_active_same_direction) > 0
+                ? `<b>${cfg.max_active_same_direction} pair</b>`
+                : "Tanpa batas"
+          )}
+          ${item(
+            "AI Second-Opinion / Critic",
+            cfg.ai_critic_enabled == null
+              ? "-"
+              : cfg.ai_critic_enabled
+                ? `<b style="color: var(--success, #22c55e);">Aktif (ON)</b>`
+                : "Nonaktif (OFF)"
+          )}
           ${item("MEXC Base URL", `<code>${escapeHtml(cfg.mexc_base_url || "-")}</code>`)}
           ${item("LLM", `Timeout ${cfg.llm_timeout_seconds ?? "-"}s &bull; Concurrency ${cfg.llm_max_concurrency ?? "-"} &bull; MaxTok ${cfg.llm_max_tokens ?? "-"}`)}
           ${btcItem}
