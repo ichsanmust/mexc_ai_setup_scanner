@@ -158,3 +158,49 @@ def test_btc_context_for_ranking_from_saved_report(db_session):
     assert ctx["overall_regime"] == "TRENDING_UP"
     assert ctx["styles"]["INTRADAY"] == {"regime": "TRENDING_UP", "bias": "BULLISH"}
     assert ctx["suggested_styles"] == ["INTRADAY"]
+
+
+def test_is_crypto_contract_filters_tradfi_and_stocks():
+    from app.scanner.mexc_public import is_crypto_contract
+
+    # Crypto pairs (with plates or empty plates) -> True
+    assert is_crypto_contract({"symbol": "BTC_USDT", "type": 1, "conceptPlate": ["mc-trade-zone-mainly", "mc-trade-zone-pow"]}) is True
+    assert is_crypto_contract({"symbol": "SPX_USDT", "type": 1, "conceptPlate": ["mc-trade-zone-MEME", "mc-trade-zone-0fees"]}) is True
+    assert is_crypto_contract({"symbol": "NEWCOIN_USDT", "type": 1, "conceptPlate": []}) is True
+    assert is_crypto_contract({"symbol": "MINIMAL_USDT"}) is True
+
+    # Stocks, indices, commodities, metals, forex, pre-IPO -> False
+    assert is_crypto_contract({"symbol": "NVIDIA_USDT", "type": 2, "conceptPlate": ["mc-trade-zone-Stock", "mc-trade-zone-tradfi", "mc-trade-zone-usstocks"]}) is False
+    assert is_crypto_contract({"symbol": "ABBVSTOCK_USDT", "type": 2, "conceptPlate": []}) is False
+    assert is_crypto_contract({"symbol": "SPX500_USDT", "type": 2, "conceptPlate": ["mc-trade-zone-Stock", "mc-trade-zone-stockindex"]}) is False
+    assert is_crypto_contract({"symbol": "XAU_USDT", "type": 1, "conceptPlate": ["mc-trade-zone-metals", "mc-trade-zone-tradfi", "mc-trade-zone-Commodities"]}) is False
+    assert is_crypto_contract({"symbol": "EUR_USDT", "type": 1, "conceptPlate": ["mc-trade-zone-tradfi", "mc-trade-zone-Forex"]}) is False
+    assert is_crypto_contract({"symbol": "USOIL_USDT", "type": 1, "conceptPlate": ["mc-trade-zone-OIL"]}) is False
+    assert is_crypto_contract({"symbol": "OPENAI_USDT", "type": 1, "conceptPlate": ["mc-trade-zone-preipo"]}) is False
+
+
+@pytest.mark.asyncio
+async def test_get_active_usdt_contracts_crypto_only(monkeypatch):
+    from app.scanner.mexc_public import MexcPublicClient
+
+    raw_contracts = [
+        {"symbol": "BTC_USDT", "quoteCoin": "USDT", "state": 0, "type": 1, "conceptPlate": ["mc-trade-zone-mainly"]},
+        {"symbol": "NEW_USDT", "quoteCoin": "USDT", "state": 0, "type": 1, "conceptPlate": []},
+        {"symbol": "NVIDIA_USDT", "quoteCoin": "USDT", "state": 0, "type": 2, "conceptPlate": ["mc-trade-zone-Stock", "mc-trade-zone-tradfi"]},
+        {"symbol": "XAU_USDT", "quoteCoin": "USDT", "state": 0, "type": 1, "conceptPlate": ["mc-trade-zone-tradfi", "mc-trade-zone-Commodities"]},
+        {"symbol": "EUR_USDT", "quoteCoin": "USDT", "state": 0, "type": 1, "conceptPlate": ["mc-trade-zone-Forex"]},
+        {"symbol": "INACTIVE_USDT", "quoteCoin": "USDT", "state": 3, "type": 1, "conceptPlate": ["mc-trade-zone-mainly"]},
+        {"symbol": "BTC_USD", "quoteCoin": "USD", "state": 0, "type": 1, "conceptPlate": ["mc-trade-zone-mainly"]},
+    ]
+
+    async def fake_get_json(self, path, params=None, retries=3):
+        return raw_contracts
+
+    monkeypatch.setattr(MexcPublicClient, "_get_json", fake_get_json)
+    client = MexcPublicClient(base_url="http://x", proxy_url="", max_concurrency=1)
+
+    crypto = await client.get_active_usdt_contracts()
+    assert [c["symbol"] for c in crypto] == ["BTC_USDT", "NEW_USDT"]
+
+    all_active = await client.get_active_usdt_contracts(crypto_only=False)
+    assert [c["symbol"] for c in all_active] == ["BTC_USDT", "NEW_USDT", "NVIDIA_USDT", "XAU_USDT", "EUR_USDT"]

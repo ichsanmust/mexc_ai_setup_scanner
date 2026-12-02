@@ -29,6 +29,50 @@ AUTO_DEFAULT_MIN_QUOTE_VOLUME = 2_000_000.0
 AUTO_MIN_RANGE_PCT = 1.5  # skip pairs with a dead 24h range
 AUTO_MAX_SPREAD_PCT = 0.3  # skip pairs with a wide bid/ask spread
 
+# MEXC /api/v1/contract/detail `conceptPlate` tags for non-crypto (TradFi) contracts:
+# US/JP/TW/HK stocks, ETFs, stock indices, commodities, metals, oil, forex, pre-IPO.
+NON_CRYPTO_CONCEPT_PLATES: frozenset[str] = frozenset(
+    {
+        "mc-trade-zone-tradfi",
+        "mc-trade-zone-stock",
+        "mc-trade-zone-usstocks",
+        "mc-trade-zone-jpstocks",
+        "mc-trade-zone-twstocks",
+        "mc-trade-zone-hkstocks",
+        "mc-trade-zone-stockindex",
+        "mc-trade-zone-etf",
+        "mc-trade-zone-commodities",
+        "mc-trade-zone-metals",
+        "mc-trade-zone-metalsfutures",
+        "mc-trade-zone-forex",
+        "mc-trade-zone-oil",
+        "mc-trade-zone-preipo",
+    }
+)
+
+
+def is_crypto_contract(contract: dict[str, Any]) -> bool:
+    """Return True if a MEXC contract detail object represents a crypto asset (not TradFi/stock/forex/commodity).
+
+    Excludes contracts with `type == 2` (MEXC stock/index session contracts) or any
+    non-crypto `conceptPlate` tag. Contracts with empty/missing `conceptPlate` and
+    `type != 2` are treated as crypto (many newly listed crypto coins lack plate tags).
+    """
+    raw_type = contract.get("type")
+    if raw_type is not None:
+        try:
+            if int(raw_type) == 2:
+                return False
+        except (TypeError, ValueError):
+            pass
+
+    plates = contract.get("conceptPlate")
+    if isinstance(plates, list):
+        for plate in plates:
+            if isinstance(plate, str) and plate.strip().lower() in NON_CRYPTO_CONCEPT_PLATES:
+                return False
+    return True
+
 
 def _clip01(x: float) -> float:
     return max(0.0, min(1.0, x))
@@ -217,15 +261,22 @@ class MexcPublicClient:
             if own_client:
                 await client.aclose()
 
-    async def get_active_usdt_contracts(self) -> list[dict[str, Any]]:
-        """Fetch active USDT-M perpetual contracts from /api/v1/contract/detail."""
+    async def get_active_usdt_contracts(self, crypto_only: bool = True) -> list[dict[str, Any]]:
+        """Fetch active USDT-M perpetual contracts from /api/v1/contract/detail.
+
+        When `crypto_only=True` (default), excludes TradFi contracts (stocks, ETFs,
+        stock indices, commodities/metals/oil, forex, pre-IPO) so scans only include
+        crypto pairs aligned with BTCUSDT market mover.
+        """
         data = await self._get_json("/api/v1/contract/detail")
         if not isinstance(data, list):
             return []
         return [
             item
             for item in data
-            if item.get("quoteCoin") == "USDT" and int(item.get("state", 0)) == 0
+            if item.get("quoteCoin") == "USDT"
+            and int(item.get("state", 0)) == 0
+            and (not crypto_only or is_crypto_contract(item))
         ]
 
     async def get_all_tickers(self) -> dict[str, dict[str, Any]]:
