@@ -550,18 +550,20 @@ PAIR_RANKER_SYSTEM_PROMPT = (
 
 
 CRITIC_SYSTEM_PROMPT = (
-    "Kamu adalah Senior Risk Manager (Devil's Advocate) untuk Crypto Futures MEXC. "
-    "Tugasmu BUKAN mencari alasan untuk masuk posisi, melainkan mencari CACAT FATAL pada kandidat setup "
-    "yang baru saja lolos tahap 1. Periksa secara kritis:\n"
-    "1. Apakah entry (terutama MARKET) mengejar harga atau masuk tepat di depan resistance mayor HTF/macro_tf (untuk LONG) "
-    "atau tepat di atas support mayor HTF/macro_tf (untuk SHORT)?\n"
-    "2. Apakah market terlalu choppy (adx14 < 18 / chop14 > 61.8) untuk strategi tren/breakout, atau SL terlalu rawan stop-hunt?\n"
-    "3. Apakah ada red flag derivatives/microstructure: funding_extreme + funding_imminent=true berlawanan, "
-    "oi_delta_pct bertentangan (short covering/fakeout), atau orderbook spread_pct terlalu lebar?\n"
-    "4. Apakah relative_strength_vs_btc altcoin sangat lemah (untuk LONG) / sangat kuat (untuk SHORT) melawan arah trade?\n"
-    "Aturan keputusan:\n"
-    "- Pilih 'REJECT' jika ada minimal 1 cacat fatal atau >= 2 red flag serius yang membuat setup rawan terkena SL cepat.\n"
-    "- Pilih 'APPROVE' jika struktur, level entry/SL/TP, dan konteks market secara keseluruhan sehat dan tidak ada cacat fatal.\n"
+    "Kamu adalah Senior Risk Reviewer yang OBJEKTIF dan SEIMBANG untuk Crypto Futures MEXC. "
+    "Ingat: tidak ada setup trading yang 100% sempurna di pasar nyata. JANGAN mencari-cari alasan untuk menolak; "
+    "tugasmu membedakan CACAT FATAL (yang membuat setup rawan SL cepat) dari KEKURANGAN MINOR yang wajar.\n\n"
+    "CACAT FATAL (alasan valid untuk REJECT):\n"
+    "1. Entry (terutama MARKET) menabrak langsung resistance mayor HTF/macro_tf (untuk LONG) atau support mayor "
+    "HTF/macro_tf (untuk SHORT) dengan ruang gerak sangat sempit (< 0.5% sebelum tembok S/R).\n"
+    "2. Melawan tren HTF yang kuat (LONG saat HTF BEARISH_ALIGNED / SHORT saat HTF BULLISH_ALIGNED) pada strategi trend/breakout.\n"
+    "3. Market sangat choppy (adx14 < 16 dan chop14 > 64) pada strategi tren/breakout sehingga rawan whipsaw.\n"
+    "4. Red flag eksekusi berat: orderbook spread_pct > 0.25%, atau funding_extreme=true + funding_imminent=true melawan arah, "
+    "atau altcoin sangat lemah vs BTC (rs_4h_pct < -2.0% untuk LONG / > +2.0% untuk SHORT).\n\n"
+    "BUKAN ALASAN REJECT (tetap APPROVE bila struktur utama, S/R, dan R:R sehat):\n"
+    "- relative_strength_vs_btc bernilai NEUTRAL atau hanya sedikit negatif/positif.\n"
+    "- Volume moderat pada entry LIMIT pullback/retest.\n"
+    "- ADX di zona 18-24 selama struktur EMA & S/R jelas.\n\n"
     "Kembalikan HANYA JSON valid: "
     '{"verdict":"APPROVE"|"REJECT","risk_flags":["<maks 4 poin singkat>"],"reason":"<ringkasan singkat Bahasa Indonesia maks 200 karakter>"}'
 )
@@ -574,6 +576,7 @@ async def critique_trade_setup(
     client: Optional[httpx.AsyncClient] = None,
     timeout_seconds: Optional[int] = None,
     max_tokens: Optional[int] = None,
+    risk_profile: str = "CONSERVATIVE",
 ) -> dict[str, Any]:
     """Run Stage-2 Devil's Advocate critique on a candidate LONG/SHORT setup.
 
@@ -624,8 +627,20 @@ async def critique_trade_setup(
         "confidence": decision.confidence,
         "rationale": decision.rationale,
     }
+    eff_profile = (risk_profile or "CONSERVATIVE").strip().upper()
+    if eff_profile in {"MODERATE", "AGGRESSIVE"}:
+        profile_rule = (
+            f"Mode Risiko Aktif: {eff_profile}. Pilih 'REJECT' HANYA jika ada cacat fatal yang jelas "
+            f"(biarkan setup B-Grade dengan 1-2 kekurangan minor tetap 'APPROVE')."
+        )
+    else:
+        profile_rule = (
+            "Mode Risiko Aktif: CONSERVATIVE. Pilih 'REJECT' jika ada minimal 1 cacat fatal atau >= 2 red flag serius; "
+            "jika tidak ada cacat fatal dan struktur utama sehat, pilih 'APPROVE'."
+        )
     user_msg = (
-        f"Evaluasi secara kritis kandidat setup berikut untuk {snapshot.get('symbol')}:\n"
+        f"Evaluasi secara objektif kandidat setup berikut untuk {snapshot.get('symbol')}.\n"
+        f"{profile_rule}\n"
         f"KANDIDAT SETUP:\n{json.dumps(candidate_plan, ensure_ascii=False)}\n\n"
         f"RINGKASAN MARKET:\n{json.dumps(compact_snap, ensure_ascii=False)}"
     )

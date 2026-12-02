@@ -715,6 +715,7 @@ class ScanPipeline:
                             client=llm_client,
                             timeout_seconds=rt_cfg["llm_timeout_seconds"],
                             max_tokens=rt_cfg["llm_max_tokens"],
+                            risk_profile=rt_cfg["risk_profile"],
                         )
                 except Exception as exc:
                     decision, ai_exc = None, exc
