@@ -462,7 +462,33 @@ Script read-only untuk mengevaluasi performa historis `trade_setups` berdasarkan
 
 ---
 
-## 10. Menjalankan Pengujian
+## 10. AI Critic (Tahap 2) & Perbandingan Risk Profile
+
+Saat **AI Second-Opinion / Critic (`ai_critic_enabled`)** diaktifkan di **Settings & AI**, setiap kandidat yang lolos `LONG`/`SHORT` dan `confidence >= min_confidence` dari AI Tahap 1 akan diperiksa ulang oleh **Senior Risk Reviewer (Tahap 2)** untuk menyaring cacat fatal sebelum disimpan:
+- **Yang diperiksa AI Critic:** lokasi entry vs resistance/support mayor `HTF`/`macro_tf` (terutama entry `MARKET`), kondisi sangat choppy (`adx14 < 16` & `chop14 > 64`), red flag derivatives/microstructure (`orderbook.spread_pct > 0.25%`, `funding_extreme + funding_imminent`), serta kelemahan ekstrem `relative_strength_vs_btc`.
+- **Bukan alasan `REJECT`:** `RS vs BTC` netral, volume moderat pada `LIMIT` pullback/retest, atau ADX `18–24` selama struktur EMA & S/R jelas.
+- **Fail-open:** jika panggilan API Critic gagal/timeout, setup tetap dianggap `APPROVE` (`skipped: true`) agar gangguan jaringan tidak membuang setup valid.
+
+### Perbandingan Mode `Risk Profile`
+
+| Aspek | `CONSERVATIVE` (Ketat) | `MODERATE` (Seimbang) | `AGGRESSIVE` (Longgar / Taktis) |
+|---|---|---|---|
+| **Target Kualitas** | A-Grade (konfluensi lengkap) | B-Grade (struktur & R:R sehat) | B/C-Grade & early entry |
+| **Min R:R** | Standar strategi (`1.5–2.5`) | Standar `-0.2` (min `1.3`) | Standar `-0.3` (min `1.2`) |
+| **Prescreen Volume** | Ketat (`1.15x–1.35x`) | Sedang (`1.0x–1.1x`) | Longgar (`0.8x–0.9x`) |
+| **HTF `MIXED` (Filter F1)** | Ditolak kecuali conf `> 85` | Ditolak kecuali conf `> 85` | **Diizinkan** |
+| **AI Critic (Tahap 2)** | Tolak jika ≥1 cacat fatal **atau** ≥2 red flag serius | Hanya tolak cacat fatal jelas | Hanya tolak cacat fatal jelas |
+| **Saran Min Confidence** | `75 – 80` | `65 – 75` | `60 – 70` |
+
+**Pengaman yang tetap ketat di semua mode:**
+- Geometri `SL / Entry / TP` & batas jarak ATR (`MARKET` ≤ `0.75x ATR`, `LIMIT` ≤ `3.5x ATR`).
+- **Hard Filter F2** (larangan `LONG` saat LTF `DSS > 70` dan `SHORT` saat LTF `DSS < 30`).
+- **Hard Filter F3 & F4** (larangan counter-trend HTF & konflik arah `BTC_USDT` pada strategi scalp).
+- **SL Cooldown** (`sl_cooldown_minutes`) & **Maks Pair Aktif Searah** (`max_active_same_direction`).
+
+---
+
+## 11. Menjalankan Pengujian
 
 ```bash
 .venv/bin/python -m pytest -v
