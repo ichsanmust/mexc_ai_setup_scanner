@@ -8,7 +8,13 @@ from typing import Any, Optional
 import httpx
 from sqlalchemy.orm import Session
 
-from ..ai.analyzer import _build_headers, _extract_choice_fields, _extract_json_content, resolve_active_llm_config
+from ..ai.analyzer import (
+    _build_llm_request,
+    _extract_choice_fields,
+    _extract_json_content,
+    _post_llm_with_temp_fallback,
+    resolve_active_llm_config,
+)
 from ..config import settings
 from ..models import TradeSetup, utcnow
 from ..scanner.features import summarize_timeframe
@@ -276,6 +282,7 @@ async def evaluate_setup_invalidation_with_ai(
     base_url = llm_cfg.get("base_url", "").strip()
     model_id = llm_cfg.get("model_id", "").strip()
     provider = llm_cfg.get("provider", "commandcode").strip()
+    api_format = llm_cfg.get("api_format")
 
     if not api_key:
         raise RuntimeError(f"API Key untuk provider '{provider}' belum diisi.")
@@ -356,27 +363,53 @@ async def evaluate_setup_invalidation_with_ai(
         f"DATA:\n{json.dumps(context_payload, ensure_ascii=False)}"
     )
 
-    headers = _build_headers(provider, api_key)
-    payload: dict[str, Any] = {
-        "model": model_id,
-        "temperature": 0.1,
-        "max_tokens": 500,
-        "stream": False,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "response_format": _build_ai_invalidation_schema(),
-    }
+    inv_messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    endpoint_url, headers, payload_plain, eff_fmt = _build_llm_request(
+        provider=provider,
+        base_url=base_url,
+        api_key=api_key,
+        model_id=model_id,
+        messages=inv_messages,
+        max_tokens=500,
+        temperature=0.1,
+        api_format=api_format,
+        response_format=None,
+    )
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(rt_cfg["llm_timeout_seconds"])) as client:
-        resp = await client.post(base_url, headers=headers, json=payload)
-        if resp.status_code in (400, 422):
-            payload_fallback = {**payload, "response_format": {"type": "json_object"}}
-            resp = await client.post(base_url, headers=headers, json=payload_fallback)
+        if eff_fmt == "anthropic_messages":
+            resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
+        else:
+            _, _, payload_schema, _ = _build_llm_request(
+                provider=provider,
+                base_url=base_url,
+                api_key=api_key,
+                model_id=model_id,
+                messages=inv_messages,
+                max_tokens=500,
+                temperature=0.1,
+                api_format=api_format,
+                response_format=_build_ai_invalidation_schema(),
+            )
+            resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_schema)
             if resp.status_code in (400, 422):
-                payload_plain = {k: v for k, v in payload.items() if k != "response_format"}
-                resp = await client.post(base_url, headers=headers, json=payload_plain)
+                _, _, payload_fallback, _ = _build_llm_request(
+                    provider=provider,
+                    base_url=base_url,
+                    api_key=api_key,
+                    model_id=model_id,
+                    messages=inv_messages,
+                    max_tokens=500,
+                    temperature=0.1,
+                    api_format=api_format,
+                    response_format={"type": "json_object"},
+                )
+                resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_fallback)
+                if resp.status_code in (400, 422):
+                    resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
         resp.raise_for_status()
         raw_resp = resp.json()
 

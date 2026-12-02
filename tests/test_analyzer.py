@@ -422,3 +422,178 @@ async def test_analyze_market_snapshot_raises_clear_error_when_empty_content_per
                 },
                 client=client,
             )
+
+
+def test_commandcode_format_and_endpoint_resolution():
+    # Auto mode routes Claude/Anthropic models to /v1/messages and others to /v1/chat/completions
+    fmt_claude = analyzer_mod.resolve_effective_api_format(
+        provider="commandcode",
+        base_url="https://api.commandcode.ai/provider/v1/chat/completions",
+        model_id="anthropic/claude-haiku-5-5",
+        api_format="auto",
+    )
+    assert fmt_claude == "anthropic_messages"
+    assert (
+        analyzer_mod.resolve_effective_endpoint_url(
+            "https://api.commandcode.ai/provider/v1/chat/completions", fmt_claude, "commandcode"
+        )
+        == "https://api.commandcode.ai/provider/v1/messages"
+    )
+
+    fmt_qwen = analyzer_mod.resolve_effective_api_format(
+        provider="commandcode",
+        base_url="https://api.commandcode.ai/provider/v1/messages",
+        model_id="qwen/qwen3-coder",
+        api_format="auto",
+    )
+    assert fmt_qwen == "openai_chat"
+    assert (
+        analyzer_mod.resolve_effective_endpoint_url(
+            "https://api.commandcode.ai/provider/v1/messages", fmt_qwen, "commandcode"
+        )
+        == "https://api.commandcode.ai/provider/v1/chat/completions"
+    )
+
+    # Explicit openai_responses override
+    fmt_resp = analyzer_mod.resolve_effective_api_format(
+        provider="commandcode",
+        base_url="https://api.commandcode.ai/provider/v1/chat/completions",
+        model_id="openai/gpt-5",
+        api_format="openai_responses",
+    )
+    assert fmt_resp == "openai_responses"
+    assert (
+        analyzer_mod.resolve_effective_endpoint_url(
+            "https://api.commandcode.ai/provider/v1/chat/completions", fmt_resp, "commandcode"
+        )
+        == "https://api.commandcode.ai/provider/v1/responses"
+    )
+
+
+@pytest.mark.asyncio
+async def test_analyze_market_snapshot_commandcode_auto_routes_claude_to_anthropic_messages():
+    seen = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["headers"] = dict(request.headers)
+        seen["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "id": "msg_123",
+                "type": "message",
+                "role": "assistant",
+                "stop_reason": "end_turn",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "symbol": "BTC_USDT",
+                                "strategy_used": "TREND_PULLBACK",
+                                "decision": "LONG",
+                                "market_regime": "TRENDING_UP",
+                                "entry_type": "LIMIT",
+                                "entry_price": 90000.0,
+                                "stop_loss": 89000.0,
+                                "take_profit": 92500.0,
+                                "risk_reward_ratio": 2.5,
+                                "confidence": 85,
+                                "invalidation_reason": "Close di bawah 89000",
+                                "rationale": "Pullback sehat di EMA21",
+                            }
+                        ),
+                    }
+                ],
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as client:
+        decision, _ = await analyze_market_snapshot(
+            snapshot={"symbol": "BTC_USDT", "ltf_15m": {"close": 90100.0}},
+            strategy="TREND_PULLBACK",
+            llm_config={
+                "provider": "commandcode",
+                "base_url": "https://api.commandcode.ai/provider/v1/chat/completions",
+                "api_format": "auto",
+                "api_key": "cmd-test-key",
+                "model_id": "anthropic/claude-haiku-5-5",
+            },
+            client=client,
+        )
+
+    assert seen["url"] == "https://api.commandcode.ai/provider/v1/messages"
+    assert seen["headers"].get("anthropic-version") == "2023-06-01"
+    assert seen["body"]["model"] == "claude-haiku-5-5"
+    assert "temperature" not in seen["body"]
+    assert "system" in seen["body"]
+    assert "response_format" not in seen["body"]
+    assert all(m["role"] != "system" for m in seen["body"]["messages"])
+    assert decision.decision == "LONG"
+    assert decision.confidence == 85
+
+
+@pytest.mark.asyncio
+async def test_analyze_market_snapshot_commandcode_openai_responses_format():
+    seen = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "id": "resp_123",
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": json.dumps(
+                                    {
+                                        "symbol": "ETH_USDT",
+                                        "strategy_used": "BREAKOUT_MOMENTUM",
+                                        "decision": "SHORT",
+                                        "market_regime": "TRENDING_DOWN",
+                                        "entry_type": "LIMIT",
+                                        "entry_price": 3000.0,
+                                        "stop_loss": 3060.0,
+                                        "take_profit": 2850.0,
+                                        "risk_reward_ratio": 2.5,
+                                        "confidence": 80,
+                                        "invalidation_reason": "Close di atas 3060",
+                                        "rationale": "Breakdown support kuat",
+                                    }
+                                ),
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as client:
+        decision, _ = await analyze_market_snapshot(
+            snapshot={"symbol": "ETH_USDT", "ltf_15m": {"close": 2990.0}},
+            strategy="BREAKOUT_MOMENTUM",
+            llm_config={
+                "provider": "commandcode",
+                "base_url": "https://api.commandcode.ai/provider/v1/chat/completions",
+                "api_format": "openai_responses",
+                "api_key": "cmd-test-key",
+                "model_id": "openai/gpt-5",
+            },
+            client=client,
+        )
+
+    assert seen["url"] == "https://api.commandcode.ai/provider/v1/responses"
+    assert "instructions" in seen["body"]
+    assert "input" in seen["body"]
+    assert "max_output_tokens" in seen["body"]
+    assert decision.decision == "SHORT"
+    assert decision.confidence == 80

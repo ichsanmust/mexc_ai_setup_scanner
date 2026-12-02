@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from ..config import (
+    DEFAULT_COMMANDCODE_API_FORMAT,
     DEFAULT_COMMANDCODE_BASE_URL,
     DEFAULT_OPENROUTER_BASE_URL,
     PROMPTS_DIR,
@@ -62,6 +63,7 @@ def resolve_active_llm_config(db: Session | None = None) -> dict[str, str]:
     ).strip()
     model_name = active_model_obj.name if active_model_obj else model_id
 
+    api_format = "openai_chat"
     if provider == "openrouter":
         base_url = (
             setting_map.get("openrouter_base_url")
@@ -95,6 +97,11 @@ def resolve_active_llm_config(db: Session | None = None) -> dict[str, str]:
             or settings.commandcode_api_key
             or (settings.llm_api_key if settings.llm_provider == "commandcode" else "")
         ).strip()
+        api_format = normalize_commandcode_api_format(
+            setting_map.get("commandcode_api_format")
+            or settings.commandcode_api_format
+            or DEFAULT_COMMANDCODE_API_FORMAT
+        )
 
     # Final fallback if provider-specific key empty but generic LLM_API_KEY was provided
     if not api_key and settings.llm_api_key:
@@ -103,6 +110,7 @@ def resolve_active_llm_config(db: Session | None = None) -> dict[str, str]:
     return {
         "provider": provider,
         "base_url": base_url,
+        "api_format": api_format,
         "api_key": api_key,
         "model_id": model_id,
         "model_name": model_name,
@@ -248,7 +256,74 @@ def _extract_json_content(raw_content: str) -> str:
     return cleaned
 
 
-def _build_headers(provider: str, api_key: str) -> dict[str, str]:
+VALID_COMMANDCODE_API_FORMATS = {"auto", "openai_chat", "anthropic_messages", "openai_responses"}
+
+_FORMAT_ENDPOINT_SUFFIXES = {
+    "openai_chat": "/chat/completions",
+    "anthropic_messages": "/messages",
+    "openai_responses": "/responses",
+}
+
+
+def normalize_commandcode_api_format(raw: Optional[str]) -> str:
+    """Normalize Command Code API compatibility mode to a supported value."""
+    val = str(raw or "").strip().lower()
+    return val if val in VALID_COMMANDCODE_API_FORMATS else DEFAULT_COMMANDCODE_API_FORMAT
+
+
+def resolve_effective_api_format(
+    provider: str,
+    base_url: str,
+    model_id: str,
+    api_format: Optional[str] = None,
+) -> str:
+    """Resolve concrete wire protocol ('openai_chat', 'anthropic_messages', or 'openai_responses')."""
+    prov = (provider or "commandcode").strip().lower()
+    raw_fmt = str(api_format or "").strip().lower()
+    if prov != "commandcode":
+        if raw_fmt in {"anthropic_messages", "openai_responses"}:
+            return raw_fmt
+        return "openai_chat"
+
+    fmt = normalize_commandcode_api_format(raw_fmt)
+    if fmt != "auto":
+        return fmt
+
+    mid = (model_id or "").strip().lower()
+    if mid.startswith("anthropic/") or "claude" in mid:
+        return "anthropic_messages"
+
+    clean_url = (base_url or "").strip().rstrip("/").lower()
+    if clean_url.endswith("/responses"):
+        return "openai_responses"
+    return "openai_chat"
+
+
+def resolve_effective_endpoint_url(
+    base_url: str,
+    effective_format: str,
+    provider: str = "commandcode",
+) -> str:
+    """Map Command Code base URL path to match the effective API format when standard paths are used."""
+    clean_url = (base_url or "").strip().rstrip("/")
+    if not clean_url:
+        return clean_url
+    if (provider or "").strip().lower() != "commandcode":
+        return clean_url
+
+    target_suffix = _FORMAT_ENDPOINT_SUFFIXES.get(effective_format, "/chat/completions")
+    lower_url = clean_url.lower()
+    for suffix in ("/chat/completions", "/messages", "/responses"):
+        if lower_url.endswith(suffix):
+            return clean_url[: len(clean_url) - len(suffix)] + target_suffix
+    if lower_url.endswith("/v1"):
+        return clean_url + target_suffix
+    if lower_url.endswith("/provider"):
+        return clean_url + "/v1" + target_suffix
+    return clean_url
+
+
+def _build_headers(provider: str, api_key: str, effective_format: str = "openai_chat") -> dict[str, str]:
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -256,17 +331,212 @@ def _build_headers(provider: str, api_key: str) -> dict[str, str]:
     if provider == "openrouter":
         headers["HTTP-Referer"] = "http://localhost:8001"
         headers["X-Title"] = "MEXC AI Setup Scanner"
+    if effective_format == "anthropic_messages":
+        headers["anthropic-version"] = "2023-06-01"
     return headers
 
 
+def _split_system_and_chat_messages(messages: list[dict[str, str]]) -> tuple[str, list[dict[str, str]]]:
+    """Separate system prompts from user/assistant turns for Anthropic Messages & OpenAI Responses."""
+    system_parts: list[str] = []
+    chat_messages: list[dict[str, str]] = []
+    for msg in messages:
+        role = str(msg.get("role") or "user").strip().lower()
+        content = str(msg.get("content") or "")
+        if role == "system":
+            if content.strip():
+                system_parts.append(content)
+        else:
+            mapped_role = "assistant" if role == "assistant" else "user"
+            chat_messages.append({"role": mapped_role, "content": content})
+    return "\n\n".join(system_parts), chat_messages
+
+
+def _model_deprecates_temperature(model_id: str) -> bool:
+    """Return True for models known to reject/deprecate the `temperature` parameter."""
+    mid = (model_id or "").strip().lower()
+    return "claude" in mid and bool(re.search(r"claude-[a-z]+-5(\b|[-_.])", mid))
+
+
+async def _post_llm_with_temp_fallback(
+    client: httpx.AsyncClient,
+    endpoint_url: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+) -> httpx.Response:
+    """POST to LLM endpoint and transparently retry without `temperature` if the model rejects it."""
+    resp = await client.post(endpoint_url, headers=headers, json=payload)
+    if resp.status_code in (400, 422) and "temperature" in payload:
+        err_lower = resp.text.lower()
+        if "temperature" in err_lower and any(
+            kw in err_lower for kw in ("deprecated", "unsupported", "not supported", "not allowed", "invalid", "unknown")
+        ):
+            trimmed = {k: v for k, v in payload.items() if k != "temperature"}
+            resp = await client.post(endpoint_url, headers=headers, json=trimmed)
+    return resp
+
+
+def _build_llm_request(
+    *,
+    provider: str,
+    base_url: str,
+    api_key: str,
+    model_id: str,
+    messages: list[dict[str, str]],
+    max_tokens: int,
+    temperature: float = 0.1,
+    api_format: Optional[str] = None,
+    response_format: Optional[dict[str, Any]] = None,
+) -> tuple[str, dict[str, str], dict[str, Any], str]:
+    """Build (endpoint_url, headers, payload, effective_format) for OpenAI Chat, Anthropic Messages, or OpenAI Responses."""
+    effective_format = resolve_effective_api_format(
+        provider=provider,
+        base_url=base_url,
+        model_id=model_id,
+        api_format=api_format,
+    )
+    endpoint_url = resolve_effective_endpoint_url(
+        base_url=base_url,
+        effective_format=effective_format,
+        provider=provider,
+    )
+    headers = _build_headers(provider, api_key, effective_format=effective_format)
+
+    if effective_format == "anthropic_messages":
+        system_text, chat_messages = _split_system_and_chat_messages(messages)
+        req_model_id = model_id
+        if (provider or "").strip().lower() == "commandcode" and req_model_id.lower().startswith("anthropic/"):
+            req_model_id = req_model_id.split("/", 1)[1]
+        payload: dict[str, Any] = {
+            "model": req_model_id,
+            "max_tokens": max_tokens,
+            "stream": False,
+            "messages": chat_messages or [{"role": "user", "content": ""}],
+        }
+        if not _model_deprecates_temperature(req_model_id):
+            payload["temperature"] = temperature
+        if system_text:
+            payload["system"] = system_text
+        return endpoint_url, headers, payload, effective_format
+
+    if effective_format == "openai_responses":
+        system_text, chat_messages = _split_system_and_chat_messages(messages)
+        payload = {
+            "model": model_id,
+            "input": chat_messages or [{"role": "user", "content": ""}],
+            "max_output_tokens": max_tokens,
+            "stream": False,
+        }
+        if not _model_deprecates_temperature(model_id):
+            payload["temperature"] = temperature
+        if system_text:
+            payload["instructions"] = system_text
+        if response_format:
+            rf_type = response_format.get("type")
+            if rf_type == "json_schema" and isinstance(response_format.get("json_schema"), dict):
+                js = response_format["json_schema"]
+                payload["text"] = {
+                    "format": {
+                        "type": "json_schema",
+                        "name": js.get("name", "response_schema"),
+                        "strict": bool(js.get("strict", True)),
+                        "schema": js.get("schema", {}),
+                    }
+                }
+            elif rf_type == "json_object":
+                payload["text"] = {"format": {"type": "json_object"}}
+        return endpoint_url, headers, payload, effective_format
+
+    payload = {
+        "model": model_id,
+        "max_tokens": max_tokens,
+        "stream": False,
+        "messages": messages,
+    }
+    if not _model_deprecates_temperature(model_id):
+        payload["temperature"] = temperature
+    if response_format:
+        payload["response_format"] = response_format
+    return endpoint_url, headers, payload, effective_format
+
+
+def _is_llm_body_error(raw_resp: Any) -> Optional[str]:
+    """Return error message string if HTTP 200 body carries an API-level error without valid output."""
+    if not isinstance(raw_resp, dict):
+        return None
+    if raw_resp.get("type") == "error" and raw_resp.get("error"):
+        return str(raw_resp["error"])
+    has_output = bool(raw_resp.get("choices") or raw_resp.get("content") or raw_resp.get("output") or raw_resp.get("output_text"))
+    if raw_resp.get("error") and not has_output:
+        return str(raw_resp["error"])
+    return None
+
+
 def _extract_choice_fields(raw_response: dict[str, Any]) -> tuple[str, str, str]:
-    """Extract (content, reasoning, finish_reason) from first chat completion choice."""
-    choice = (raw_response.get("choices") or [{}])[0]
-    msg = choice.get("message") or {}
-    content = str(msg.get("content") or "").strip()
-    reasoning = str(msg.get("reasoning") or msg.get("reasoning_content") or "").strip()
-    finish_reason = str(choice.get("finish_reason") or "").strip().lower()
-    return content, reasoning, finish_reason
+    """Extract (content, reasoning, finish_reason) from OpenAI Chat, Anthropic Messages, or OpenAI Responses."""
+    if not isinstance(raw_response, dict):
+        return "", "", ""
+
+    # 1. OpenAI Chat Completions format
+    if raw_response.get("choices"):
+        choice = (raw_response.get("choices") or [{}])[0]
+        msg = choice.get("message") or {}
+        raw_content = msg.get("content")
+        if isinstance(raw_content, list):
+            parts = [
+                str(block.get("text") or "")
+                for block in raw_content
+                if isinstance(block, dict) and block.get("text")
+            ]
+            content = "\n".join(p for p in parts if p).strip()
+        else:
+            content = str(raw_content or "").strip()
+        reasoning = str(msg.get("reasoning") or msg.get("reasoning_content") or "").strip()
+        finish_reason = str(choice.get("finish_reason") or "").strip().lower()
+        return content, reasoning, finish_reason
+
+    # 2. Anthropic Messages format
+    if isinstance(raw_response.get("content"), list):
+        text_parts: list[str] = []
+        thinking_parts: list[str] = []
+        for block in raw_response["content"]:
+            if not isinstance(block, dict):
+                continue
+            btype = str(block.get("type") or "").strip().lower()
+            if btype == "text" and block.get("text"):
+                text_parts.append(str(block["text"]))
+            elif btype == "thinking" and block.get("thinking"):
+                thinking_parts.append(str(block["thinking"]))
+        content = "\n".join(text_parts).strip()
+        reasoning = "\n".join(thinking_parts).strip()
+        finish_reason = str(raw_response.get("stop_reason") or "").strip().lower()
+        return content, reasoning, finish_reason
+
+    # 3. OpenAI Responses API format
+    if "output_text" in raw_response or isinstance(raw_response.get("output"), list):
+        text_parts = []
+        reasoning_parts = []
+        if isinstance(raw_response.get("output_text"), str) and raw_response["output_text"].strip():
+            text_parts.append(raw_response["output_text"])
+        else:
+            for item in raw_response.get("output") or []:
+                if not isinstance(item, dict):
+                    continue
+                itype = str(item.get("type") or "").strip().lower()
+                if itype == "message":
+                    for part in item.get("content") or []:
+                        if isinstance(part, dict) and part.get("type") in {"output_text", "text"} and part.get("text"):
+                            text_parts.append(str(part["text"]))
+                elif itype == "reasoning":
+                    for part in item.get("summary") or item.get("content") or []:
+                        if isinstance(part, dict) and part.get("text"):
+                            reasoning_parts.append(str(part["text"]))
+        content = "\n".join(text_parts).strip()
+        reasoning = "\n".join(reasoning_parts).strip()
+        finish_reason = str(raw_response.get("status") or "").strip().lower()
+        return content, reasoning, finish_reason
+
+    return "", "", ""
 
 
 async def analyze_market_snapshot(
@@ -286,6 +556,7 @@ async def analyze_market_snapshot(
     base_url = llm_config.get("base_url", "").strip()
     model_id = llm_config.get("model_id", "").strip()
     provider = llm_config.get("provider", "commandcode").strip()
+    api_format = llm_config.get("api_format")
 
     if not api_key:
         raise RuntimeError(f"API Key untuk provider '{provider}' belum diisi.")
@@ -352,17 +623,10 @@ async def analyze_market_snapshot(
     )
 
     eff_max_tokens = max(512, min(8192, int(max_tokens if max_tokens is not None else settings.llm_max_tokens)))
-    headers = _build_headers(provider, api_key)
-    base_payload: dict[str, Any] = {
-        "model": model_id,
-        "temperature": 0.1,
-        "max_tokens": eff_max_tokens,
-        "stream": False,
-        "messages": [
-            {"role": "system", "content": resolved_prompt},
-            {"role": "user", "content": user_message},
-        ],
-    }
+    initial_messages = [
+        {"role": "system", "content": resolved_prompt},
+        {"role": "user", "content": user_message},
+    ]
 
     own_client = False
     if client is None:
@@ -377,18 +641,35 @@ async def analyze_market_snapshot(
             force_plain: bool = False,
             max_retries: int = 4,
         ) -> dict[str, Any]:
-            req_base = {
-                **base_payload,
-                "messages": messages_payload,
-                "max_tokens": max_tokens_override if max_tokens_override is not None else eff_max_tokens,
-            }
+            req_max_tokens = max_tokens_override if max_tokens_override is not None else eff_max_tokens
             last_err_text = ""
             for attempt in range(max_retries):
-                if force_plain:
-                    resp = await client.post(base_url, headers=headers, json=req_base)
+                endpoint_url, req_headers, req_plain, eff_fmt = _build_llm_request(
+                    provider=provider,
+                    base_url=base_url,
+                    api_key=api_key,
+                    model_id=model_id,
+                    messages=messages_payload,
+                    max_tokens=req_max_tokens,
+                    temperature=0.1,
+                    api_format=api_format,
+                    response_format=None,
+                )
+                if force_plain or eff_fmt == "anthropic_messages":
+                    resp = await _post_llm_with_temp_fallback(client, endpoint_url, req_headers, req_plain)
                 else:
-                    payload_schema = {**req_base, "response_format": _build_response_format_schema()}
-                    resp = await client.post(base_url, headers=headers, json=payload_schema)
+                    _, _, payload_schema, _ = _build_llm_request(
+                        provider=provider,
+                        base_url=base_url,
+                        api_key=api_key,
+                        model_id=model_id,
+                        messages=messages_payload,
+                        max_tokens=req_max_tokens,
+                        temperature=0.1,
+                        api_format=api_format,
+                        response_format=_build_response_format_schema(),
+                    )
+                    resp = await _post_llm_with_temp_fallback(client, endpoint_url, req_headers, payload_schema)
 
                     # Graceful fallback if provider rejects strict json_schema format
                     if resp.status_code in (400, 422):
@@ -398,16 +679,26 @@ async def analyze_market_snapshot(
                             model_id,
                             resp.status_code,
                         )
-                        payload_obj = {**req_base, "response_format": {"type": "json_object"}}
-                        resp = await client.post(base_url, headers=headers, json=payload_obj)
+                        _, _, payload_obj, _ = _build_llm_request(
+                            provider=provider,
+                            base_url=base_url,
+                            api_key=api_key,
+                            model_id=model_id,
+                            messages=messages_payload,
+                            max_tokens=req_max_tokens,
+                            temperature=0.1,
+                            api_format=api_format,
+                            response_format={"type": "json_object"},
+                        )
+                        resp = await _post_llm_with_temp_fallback(client, endpoint_url, req_headers, payload_obj)
                         if resp.status_code in (400, 422):
                             log.warning(
-                                "Provider %s (%s) returned %s for json_object; falling back to plain chat completions",
+                                "Provider %s (%s) returned %s for json_object; falling back to plain request",
                                 provider,
                                 model_id,
                                 resp.status_code,
                             )
-                            resp = await client.post(base_url, headers=headers, json=req_base)
+                            resp = await _post_llm_with_temp_fallback(client, endpoint_url, req_headers, req_plain)
 
                 # Handle Rate Limit (429) or Server Errors (502, 503, 504) with exponential backoff + jitter
                 if resp.status_code in (429, 502, 503, 504):
@@ -429,8 +720,8 @@ async def analyze_market_snapshot(
                 if resp.is_error:
                     raise RuntimeError(f"HTTP {resp.status_code} ({model_id}): {resp.text[:300]}")
                 raw_resp = resp.json()
-                if isinstance(raw_resp, dict) and raw_resp.get("error") and not raw_resp.get("choices"):
-                    err_msg = str(raw_resp["error"])
+                err_msg = _is_llm_body_error(raw_resp)
+                if err_msg:
                     if "rate_limit" in err_msg.lower() or "429" in err_msg:
                         last_err_text = err_msg
                         if attempt < max_retries - 1:
@@ -449,7 +740,7 @@ async def analyze_market_snapshot(
                 return raw_resp
             raise RuntimeError(f"HTTP 429 / Rate limit exceeded after {max_retries} attempts ({model_id}): {last_err_text}")
 
-        messages = list(base_payload["messages"])
+        messages = list(initial_messages)
         raw_response = await _call_llm(messages)
         content, reasoning, finish_reason = _extract_choice_fields(raw_response)
 
@@ -587,6 +878,7 @@ async def critique_trade_setup(
     base_url = llm_config.get("base_url", "").strip()
     model_id = llm_config.get("model_id", "").strip()
     provider = llm_config.get("provider", "commandcode").strip()
+    api_format = llm_config.get("api_format")
     if not api_key or not base_url:
         return {"verdict": "APPROVE", "risk_flags": [], "reason": "Critic dilewati (konfigurasi LLM tidak lengkap)", "skipped": True}
 
@@ -645,26 +937,44 @@ async def critique_trade_setup(
         f"RINGKASAN MARKET:\n{json.dumps(compact_snap, ensure_ascii=False)}"
     )
     eff_max_tokens = min(1024, max(512, int(max_tokens if max_tokens is not None else settings.llm_max_tokens)))
-    payload: dict[str, Any] = {
-        "model": model_id,
-        "temperature": 0.0,
-        "max_tokens": eff_max_tokens,
-        "stream": False,
-        "messages": [
-            {"role": "system", "content": CRITIC_SYSTEM_PROMPT},
-            {"role": "user", "content": user_msg},
-        ],
-    }
-    headers = _build_headers(provider, api_key)
+    critic_messages = [
+        {"role": "system", "content": CRITIC_SYSTEM_PROMPT},
+        {"role": "user", "content": user_msg},
+    ]
+    endpoint_url, headers, payload_plain, eff_fmt = _build_llm_request(
+        provider=provider,
+        base_url=base_url,
+        api_key=api_key,
+        model_id=model_id,
+        messages=critic_messages,
+        max_tokens=eff_max_tokens,
+        temperature=0.0,
+        api_format=api_format,
+        response_format=None,
+    )
 
     own_client = False
     if client is None:
         client = httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds or settings.llm_timeout_seconds))
         own_client = True
     try:
-        resp = await client.post(base_url, headers=headers, json={**payload, "response_format": {"type": "json_object"}})
-        if resp.status_code in (400, 422):
-            resp = await client.post(base_url, headers=headers, json=payload)
+        if eff_fmt == "anthropic_messages":
+            resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
+        else:
+            _, _, payload_obj, _ = _build_llm_request(
+                provider=provider,
+                base_url=base_url,
+                api_key=api_key,
+                model_id=model_id,
+                messages=critic_messages,
+                max_tokens=eff_max_tokens,
+                temperature=0.0,
+                api_format=api_format,
+                response_format={"type": "json_object"},
+            )
+            resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_obj)
+            if resp.status_code in (400, 422):
+                resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
         if resp.is_error:
             log.warning("AI Critic HTTP %s on %s; fail-open APPROVE", resp.status_code, snapshot.get("symbol"))
             return {"verdict": "APPROVE", "risk_flags": [], "reason": f"Critic error HTTP {resp.status_code}", "skipped": True}
@@ -751,6 +1061,7 @@ async def rank_pairs_with_ai(
     base_url = llm_config.get("base_url", "").strip()
     model_id = llm_config.get("model_id", "").strip()
     provider = llm_config.get("provider", "commandcode").strip()
+    api_format = llm_config.get("api_format")
     if not api_key:
         raise RuntimeError(f"API Key untuk provider '{provider}' belum diisi.")
     if not base_url:
@@ -781,26 +1092,44 @@ async def rank_pairs_with_ai(
     configured_max = int(max_tokens if max_tokens is not None else settings.llm_max_tokens)
     needed_max = max(2048, pick_n * 120 + 1024)
     effective_max_tokens = min(8192, max(configured_max, needed_max))
-    payload: dict[str, Any] = {
-        "model": model_id,
-        "temperature": 0.2,
-        "max_tokens": effective_max_tokens,
-        "stream": False,
-        "messages": [
-            {"role": "system", "content": PAIR_RANKER_SYSTEM_PROMPT},
-            {"role": "user", "content": user_message},
-        ],
-    }
-    headers = _build_headers(provider, api_key)
+    rank_messages = [
+        {"role": "system", "content": PAIR_RANKER_SYSTEM_PROMPT},
+        {"role": "user", "content": user_message},
+    ]
+    endpoint_url, headers, payload_plain, eff_fmt = _build_llm_request(
+        provider=provider,
+        base_url=base_url,
+        api_key=api_key,
+        model_id=model_id,
+        messages=rank_messages,
+        max_tokens=effective_max_tokens,
+        temperature=0.2,
+        api_format=api_format,
+        response_format=None,
+    )
 
     own_client = False
     if client is None:
         client = httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds or settings.llm_timeout_seconds))
         own_client = True
     try:
-        resp = await client.post(base_url, headers=headers, json={**payload, "response_format": {"type": "json_object"}})
-        if resp.status_code in (400, 422):
-            resp = await client.post(base_url, headers=headers, json=payload)
+        if eff_fmt == "anthropic_messages":
+            resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
+        else:
+            _, _, payload_obj, _ = _build_llm_request(
+                provider=provider,
+                base_url=base_url,
+                api_key=api_key,
+                model_id=model_id,
+                messages=rank_messages,
+                max_tokens=effective_max_tokens,
+                temperature=0.2,
+                api_format=api_format,
+                response_format={"type": "json_object"},
+            )
+            resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_obj)
+            if resp.status_code in (400, 422):
+                resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
         if resp.is_error:
             raise RuntimeError(f"HTTP {resp.status_code} ({model_id}): {resp.text[:300]}")
         raw = resp.json()
@@ -850,6 +1179,7 @@ async def test_llm_connection(
     base_url: str,
     api_key: str,
     model_id: str,
+    api_format: Optional[str] = None,
 ) -> dict[str, Any]:
     """Verify connectivity and measure latency to OpenRouter / Command Code AI / Custom LLM."""
     if not api_key or not api_key.strip():
@@ -869,19 +1199,22 @@ async def test_llm_connection(
             "latency_ms": None,
         }
 
-    headers = _build_headers(provider, api_key.strip())
-    payload = {
-        "model": model_id,
-        "messages": [{"role": "user", "content": "Reply with one word: OK"}],
-        "max_tokens": 64,
-        "temperature": 0,
-        "stream": False,
-    }
+    endpoint_url, headers, payload, eff_fmt = _build_llm_request(
+        provider=provider,
+        base_url=base_url.strip(),
+        api_key=api_key.strip(),
+        model_id=model_id,
+        messages=[{"role": "user", "content": "Reply with one word: OK"}],
+        max_tokens=64,
+        temperature=0,
+        api_format=api_format,
+        response_format=None,
+    )
 
     start = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(20.0)) as client:
-            resp = await client.post(base_url.strip(), headers=headers, json=payload)
+            resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload)
             latency_ms = int((time.perf_counter() - start) * 1000)
 
             if resp.status_code == 200:
@@ -897,22 +1230,21 @@ async def test_llm_connection(
                         "model_id": model_id,
                         "latency_ms": latency_ms,
                     }
-                if isinstance(data, dict) and data.get("error") and not data.get("choices"):
+                err_msg = _is_llm_body_error(data)
+                if err_msg:
                     return {
                         "success": False,
-                        "message": f"Error dari {provider}: {data['error']}",
+                        "message": f"Error dari {provider}: {err_msg}",
                         "provider": provider,
                         "model_id": model_id,
                         "latency_ms": latency_ms,
                     }
-                msg = (data.get("choices") or [{}])[0].get("message") or {}
-                raw_reply = msg.get("content")
-                if raw_reply is None:
-                    raw_reply = msg.get("reasoning") or ""
-                reply = str(raw_reply).strip()
+                content, reasoning, _ = _extract_choice_fields(data)
+                reply = (content or reasoning).strip()
+                fmt_label = f" [{eff_fmt}]" if provider == "commandcode" else ""
                 return {
                     "success": True,
-                    "message": f"Koneksi berhasil ke {provider} ({model_id}) dalam {latency_ms} ms: '{reply or 'OK'}'",
+                    "message": f"Koneksi berhasil ke {provider}{fmt_label} ({model_id}) dalam {latency_ms} ms: '{reply or 'OK'}'",
                     "provider": provider,
                     "model_id": model_id,
                     "latency_ms": latency_ms,

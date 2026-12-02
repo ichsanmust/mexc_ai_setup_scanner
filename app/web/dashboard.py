@@ -17,8 +17,9 @@ from sqlalchemy import asc, case, desc, func, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
 
-from ..ai.analyzer import resolve_active_llm_config, test_llm_connection
+from ..ai.analyzer import normalize_commandcode_api_format, resolve_active_llm_config, test_llm_connection
 from ..config import (
+    DEFAULT_COMMANDCODE_API_FORMAT,
     DEFAULT_COMMANDCODE_BASE_URL,
     DEFAULT_OPENROUTER_BASE_URL,
     FRONTEND_DIR,
@@ -114,6 +115,9 @@ def _build_ai_settings_out(db: Session) -> AISettingsOut:
     resolved = resolve_active_llm_config(db)
 
     cmd_url = rows.get("commandcode_base_url") or DEFAULT_COMMANDCODE_BASE_URL
+    cmd_fmt = normalize_commandcode_api_format(
+        rows.get("commandcode_api_format") or settings.commandcode_api_format or DEFAULT_COMMANDCODE_API_FORMAT
+    )
     cmd_key = rows.get("commandcode_api_key") or ""
     or_url = rows.get("openrouter_base_url") or DEFAULT_OPENROUTER_BASE_URL
     or_key = rows.get("openrouter_api_key") or ""
@@ -126,6 +130,7 @@ def _build_ai_settings_out(db: Session) -> AISettingsOut:
         active_model_name=resolved["model_name"],
         active_base_url=resolved["base_url"],
         commandcode_base_url=cmd_url,
+        commandcode_api_format=cmd_fmt,
         commandcode_api_key_masked=_mask_api_key(cmd_key),
         has_commandcode_api_key=bool(cmd_key.strip()),
         openrouter_base_url=or_url,
@@ -2803,6 +2808,13 @@ def update_ai_settings(body: AISettingsUpdate, db: Session = Depends(get_db)):
         _upsert_setting(db, "llm_active_provider", body.active_provider, "Provider LLM aktif")
     if body.commandcode_base_url is not None:
         _upsert_setting(db, "commandcode_base_url", body.commandcode_base_url.strip())
+    if body.commandcode_api_format is not None:
+        _upsert_setting(
+            db,
+            "commandcode_api_format",
+            normalize_commandcode_api_format(body.commandcode_api_format),
+            "Format API Command Code (auto / openai_chat / anthropic_messages / openai_responses)",
+        )
     if body.commandcode_api_key is not None and body.commandcode_api_key.strip():
         _upsert_setting(db, "commandcode_api_key", body.commandcode_api_key.strip())
     if body.openrouter_base_url is not None:
@@ -2848,11 +2860,21 @@ async def test_ai_provider_connection(
     else:
         api_key = setting_rows.get("commandcode_api_key") or resolved["api_key"]
 
+    if body and body.api_format:
+        api_format = normalize_commandcode_api_format(body.api_format)
+    elif provider == "commandcode":
+        api_format = normalize_commandcode_api_format(
+            setting_rows.get("commandcode_api_format") or resolved.get("api_format")
+        )
+    else:
+        api_format = "openai_chat"
+
     result = await test_llm_connection(
         provider=provider,
         base_url=base_url,
         api_key=api_key,
         model_id=model_id,
+        api_format=api_format,
     )
     return AITestResponse(**result)
 

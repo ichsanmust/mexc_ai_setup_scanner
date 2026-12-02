@@ -4314,6 +4314,8 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
     document.getElementById("new-model-provider").value = cfg.active_provider;
   }
 
+  const cmdFormatEl = document.getElementById("cfg-cmd-format");
+  if (cmdFormatEl) cmdFormatEl.value = cfg.commandcode_api_format || "auto";
   document.getElementById("cfg-cmd-url").value = cfg.commandcode_base_url || "";
   document.getElementById("cfg-cmd-key").value = "";
   document.getElementById("cfg-cmd-key-status").textContent = cfg.has_commandcode_api_key
@@ -4813,11 +4815,46 @@ async function saveScannerSettings() {
   }
 }
 
+const COMMANDCODE_FORMAT_URLS = {
+  auto: "https://api.commandcode.ai/provider/v1/chat/completions",
+  openai_chat: "https://api.commandcode.ai/provider/v1/chat/completions",
+  anthropic_messages: "https://api.commandcode.ai/provider/v1/messages",
+  openai_responses: "https://api.commandcode.ai/provider/v1/responses",
+};
+
+function syncCommandCodeUrlForFormat() {
+  const fmtEl = document.getElementById("cfg-cmd-format");
+  const urlEl = document.getElementById("cfg-cmd-url");
+  if (!fmtEl || !urlEl) return;
+  const fmt = fmtEl.value || "auto";
+  const targetUrl = COMMANDCODE_FORMAT_URLS[fmt] || COMMANDCODE_FORMAT_URLS.auto;
+  const current = (urlEl.value || "").trim().replace(/\/+$/, "");
+  const suffixMap = {
+    auto: "/chat/completions",
+    openai_chat: "/chat/completions",
+    anthropic_messages: "/messages",
+    openai_responses: "/responses",
+  };
+  if (!current) {
+    urlEl.value = targetUrl;
+    return;
+  }
+  const lower = current.toLowerCase();
+  for (const suffix of ["/chat/completions", "/messages", "/responses"]) {
+    if (lower.endsWith(suffix)) {
+      urlEl.value = current.slice(0, current.length - suffix.length) + (suffixMap[fmt] || "/chat/completions");
+      return;
+    }
+  }
+}
+
 async function saveAISettings() {
   const checked = document.querySelector('input[name="active_provider"]:checked');
+  const cmdFormatEl = document.getElementById("cfg-cmd-format");
   const payload = {
     active_provider: checked ? checked.value : "commandcode",
     commandcode_base_url: document.getElementById("cfg-cmd-url").value,
+    commandcode_api_format: cmdFormatEl ? cmdFormatEl.value : "auto",
     commandcode_api_key: document.getElementById("cfg-cmd-key").value || null,
     openrouter_base_url: document.getElementById("cfg-or-url").value,
     openrouter_api_key: document.getElementById("cfg-or-key").value || null,
@@ -4841,7 +4878,11 @@ async function testAIConnection() {
 
   let baseUrl = document.getElementById("cfg-cmd-url").value;
   let apiKey = document.getElementById("cfg-cmd-key").value;
-  if (provider === "openrouter") {
+  let apiFormat = null;
+  if (provider === "commandcode") {
+    const cmdFormatEl = document.getElementById("cfg-cmd-format");
+    apiFormat = cmdFormatEl ? cmdFormatEl.value : "auto";
+  } else if (provider === "openrouter") {
     baseUrl = document.getElementById("cfg-or-url").value;
     apiKey = document.getElementById("cfg-or-key").value;
   } else if (provider === "custom") {
@@ -4855,6 +4896,7 @@ async function testAIConnection() {
       body: JSON.stringify({
         provider,
         base_url: baseUrl || null,
+        api_format: apiFormat,
         api_key: apiKey || null,
       }),
     });
@@ -5915,6 +5957,8 @@ function wireEvents() {
   document.getElementById("strat-json-file").addEventListener("change", handleStrategyJsonUpload);
   document.getElementById("btn-save-ai-settings").addEventListener("click", saveAISettings);
   document.getElementById("btn-test-ai-conn").addEventListener("click", testAIConnection);
+  const cmdFormatEl = document.getElementById("cfg-cmd-format");
+  if (cmdFormatEl) cmdFormatEl.addEventListener("change", syncCommandCodeUrlForFormat);
   document.getElementById("btn-toggle-add-model").addEventListener("click", () => {
     const card = document.getElementById("add-model-card");
     const wasHidden = card.classList.contains("hidden");

@@ -1204,7 +1204,14 @@
                 <input type="radio" name="active_provider" value="commandcode" />
                 <span>Command Code AI</span>
               </label>
-              <label>Base URL</label>
+              <label for="cfg-cmd-format">API Format / Compatibility</label>
+              <select id="cfg-cmd-format">
+                <option value="auto">Auto (Deteksi dari Model)</option>
+                <option value="openai_chat">OpenAI Chat Completions (/v1/chat/completions)</option>
+                <option value="anthropic_messages">Anthropic Messages (/v1/messages)</option>
+                <option value="openai_responses">OpenAI Responses (/v1/responses)</option>
+              </select>
+              <label for="cfg-cmd-url">Base URL</label>
               <input id="cfg-cmd-url" type="text" placeholder="https://api.commandcode.ai/provider/v1/chat/completions" />
               <label>API Key <small id="cfg-cmd-key-status" class="key-status"></small></label>
               <input id="cfg-cmd-key" type="password" placeholder="Biarkan kosong jika tidak mengubah key" />

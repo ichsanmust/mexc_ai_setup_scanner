@@ -24,6 +24,7 @@ SetupStatusType = Literal[
     "CLOSED_MANUAL_CL",
 ]
 LLMProviderType = Literal["commandcode", "openrouter", "custom"]
+CommandCodeAPIFormat = Literal["auto", "openai_chat", "anthropic_messages", "openai_responses"]
 
 
 def normalize_strategy_code(raw: str) -> str:
@@ -358,6 +359,7 @@ class AISettingsOut(BaseModel):
     active_model_name: str
     active_base_url: str
     commandcode_base_url: str
+    commandcode_api_format: CommandCodeAPIFormat = "auto"
     commandcode_api_key_masked: str
     has_commandcode_api_key: bool
     openrouter_base_url: str
@@ -373,6 +375,7 @@ class AISettingsUpdate(BaseModel):
 
     active_provider: Optional[LLMProviderType] = None
     commandcode_base_url: Optional[str] = Field(default=None, max_length=500)
+    commandcode_api_format: Optional[CommandCodeAPIFormat] = None
     commandcode_api_key: Optional[str] = None
     openrouter_base_url: Optional[str] = Field(default=None, max_length=500)
     openrouter_api_key: Optional[str] = None
@@ -385,6 +388,7 @@ class AITestRequest(BaseModel):
 
     provider: Optional[LLMProviderType] = None
     base_url: Optional[str] = None
+    api_format: Optional[CommandCodeAPIFormat] = None
     api_key: Optional[str] = None
     model_id: Optional[str] = None
 

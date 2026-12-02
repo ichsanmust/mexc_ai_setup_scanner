@@ -28,6 +28,9 @@ STRATEGY_PROMPT_FILES: dict[str, str] = {
 }
 
 DEFAULT_COMMANDCODE_BASE_URL = "https://api.commandcode.ai/provider/v1/chat/completions"
+DEFAULT_COMMANDCODE_MESSAGES_URL = "https://api.commandcode.ai/provider/v1/messages"
+DEFAULT_COMMANDCODE_RESPONSES_URL = "https://api.commandcode.ai/provider/v1/responses"
+DEFAULT_COMMANDCODE_API_FORMAT = "auto"
 DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
@@ -50,6 +53,7 @@ class Settings(BaseSettings):
     llm_model: str = "google/gemini-2.5-flash"
 
     commandcode_base_url: str = DEFAULT_COMMANDCODE_BASE_URL
+    commandcode_api_format: str = DEFAULT_COMMANDCODE_API_FORMAT
     commandcode_api_key: str = ""
     openrouter_base_url: str = DEFAULT_OPENROUTER_BASE_URL
     openrouter_api_key: str = ""
