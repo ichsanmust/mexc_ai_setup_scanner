@@ -192,11 +192,11 @@ def validate_and_guard_setup(
             )
         if snapshot is not None and ai_decision.checklist.volume_ok:
             vol_ratio = snap_ltf.get("volume_ratio")
-            if vol_ratio is not None and float(vol_ratio) < 1.0:
+            if vol_ratio is not None and float(vol_ratio) < 0.95:
                 return (
                     False,
                     _clear_execution_levels(ai_decision),
-                    f"Checklist inconsistent: volume_ok is true but LTF volume_ratio ({float(vol_ratio):.2f}) < 1.0",
+                    f"Checklist inconsistent: volume_ok is true but LTF volume_ratio ({float(vol_ratio):.2f}) < 0.95",
                 )
 
     if live_price > 0 and atr14 > 0:
@@ -217,11 +217,11 @@ def validate_and_guard_setup(
                         _clear_execution_levels(ai_decision),
                         f"LIMIT LONG entry ({entry}) above live price ({live_price}) + 0.25x ATR",
                     )
-                if live_price - entry > 2.5 * atr14:
+                if live_price - entry > 3.5 * atr14:
                     return (
                         False,
                         _clear_execution_levels(ai_decision),
-                        f"LIMIT LONG entry ({entry}) too far below live price ({live_price}) (> 2.5x ATR)",
+                        f"LIMIT LONG entry ({entry}) too far below live price ({live_price}) (> 3.5x ATR)",
                     )
             elif ai_decision.decision == "SHORT":
                 if entry < live_price - 0.25 * atr14:
@@ -230,11 +230,11 @@ def validate_and_guard_setup(
                         _clear_execution_levels(ai_decision),
                         f"LIMIT SHORT entry ({entry}) below live price ({live_price}) - 0.25x ATR",
                     )
-                if entry - live_price > 2.5 * atr14:
+                if entry - live_price > 3.5 * atr14:
                     return (
                         False,
                         _clear_execution_levels(ai_decision),
-                        f"LIMIT SHORT entry ({entry}) too far above live price ({live_price}) (> 2.5x ATR)",
+                        f"LIMIT SHORT entry ({entry}) too far above live price ({live_price}) (> 3.5x ATR)",
                     )
 
     if ai_decision.decision == "LONG":
