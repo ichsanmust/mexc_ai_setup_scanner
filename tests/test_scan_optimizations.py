@@ -14,14 +14,16 @@ from app.scanner.mexc_public import MexcPublicClient
 
 def _candles(n: int = 80, base: float = 100.0) -> list[dict]:
     out, price = [], base
+    pullback_start = max(10, n - 8)
     for i in range(n):
-        c = price + 0.4
+        step = 0.5 if i < pullback_start else -0.5
+        c = price + step
         out.append(
             {
                 "time": 1_700_000_000 + i * 900,
                 "open": price,
-                "high": c + 0.6,
-                "low": price - 0.4,
+                "high": max(price, c) + 0.6,
+                "low": min(price, c) - 0.4,
                 "close": c,
                 "volume": 2500.0,
             }

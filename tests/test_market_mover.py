@@ -164,3 +164,37 @@ def test_btc_market_mover_api_scan_and_apply_suggestion(api_client, monkeypatch)
     assert r2.json()["has_data"] is True
     assert r2.json()["report"]["advisor"]["alignment"] == "SELARAS"
     assert r2.json()["report"]["advisor"]["suggested_settings"]["diffs"] == []
+
+
+def test_evaluate_style_recognizes_hh_hl_and_lh_ll_structure():
+    from app.core.market_mover import _evaluate_style
+
+    base_tf = {
+        "interval": "Min60",
+        "close": 95000.0,
+        "ema_bias": "MIXED",
+        "ema21_slope_pct": 0.12,
+        "ema50_slope_pct": 0.04,
+        "rsi14": 58.0,
+        "dss": 60.0,
+        "dss_signal": 55.0,
+        "atr_pct": 0.6,
+        "volume_ratio": 1.1,
+        "compression_ratio": 0.6,
+        "structure_bias": "HH_HL",
+        "nearest_support": 94000.0,
+        "nearest_resistance": 96000.0,
+        "dist_to_support_pct": 1.05,
+        "dist_to_resistance_pct": 1.05,
+    }
+    ltf_tf = {**base_tf, "interval": "Min15", "ema21_slope_pct": 0.08, "atr_pct": 0.35}
+    res_up = _evaluate_style("INTRADAY", "Intraday", base_tf, ltf_tf)
+    # bull_score = 1 (HH_HL) + 1 (htf_slope) + 1 (ltf_slope) = 3 -> TRENDING_UP
+    assert res_up["regime"] == "TRENDING_UP"
+    assert res_up["bias"] == "BULLISH"
+
+    bear_htf = {**base_tf, "structure_bias": "LH_LL", "ema21_slope_pct": -0.12}
+    bear_ltf = {**ltf_tf, "structure_bias": "LH_LL", "ema21_slope_pct": -0.08}
+    res_dn = _evaluate_style("INTRADAY", "Intraday", bear_htf, bear_ltf)
+    assert res_dn["regime"] == "TRENDING_DOWN"
+    assert res_dn["bias"] == "BEARISH"

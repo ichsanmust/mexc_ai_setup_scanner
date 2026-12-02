@@ -1,12 +1,14 @@
 """Deterministic Risk & Math Guard validating AI trading setups."""
 
+from datetime import timedelta
 import math
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..config import STRATEGY_MIN_RR, settings
-from ..models import Strategy, TradeSetup
+from ..models import Strategy, TradeSetup, utcnow
 from ..schemas import AISetupDecision
 from .runtime_settings import resolve_runtime_settings
 
@@ -105,10 +107,74 @@ def validate_and_guard_setup(
         return False, _clear_execution_levels(ai_decision), "Price levels must be strictly positive"
 
     # Snapshot-aware ATR & live price sanity checks
+    snap_htf = (snapshot or {}).get("htf_1h") or {}
     snap_ltf = (snapshot or {}).get("ltf_15m") or {}
     snap_ticker = (snapshot or {}).get("market_ticker") or {}
+    snap_btc = ((snapshot or {}).get("market_context") or {}).get("btc") or {}
     live_price = float(snap_ticker.get("last_price") or snap_ltf.get("close") or 0.0)
     atr14 = float(snap_ltf.get("atr14") or 0.0)
+    strat_key = ai_decision.strategy_used.strip().upper()
+
+    # Deterministic enforcement of strategy prompt hard filters (F1-F4) when snapshot data is present
+    if snapshot is not None:
+        htf_ema_bias = str(snap_htf.get("ema_bias") or "").strip().upper()
+
+        # F1: HTF MIXED requires confidence > 85 (except AGGRESSIVE risk profile which explicitly allows HTF MIXED)
+        if eff_risk_profile != "AGGRESSIVE" and htf_ema_bias == "MIXED" and ai_decision.confidence <= 85:
+            return (
+                False,
+                _clear_execution_levels(ai_decision),
+                f"Hard filter F1: HTF ema_bias MIXED membutuhkan confidence > 85 (aktual {ai_decision.confidence})",
+            )
+
+        # F2: LTF DSS directional filter (LONG banned when dss > 70, SHORT banned when dss < 30)
+        ltf_dss_raw = snap_ltf.get("dss")
+        if ltf_dss_raw is not None:
+            ltf_dss = float(ltf_dss_raw)
+            if ai_decision.decision == "LONG" and ltf_dss > 70.0:
+                return (
+                    False,
+                    _clear_execution_levels(ai_decision),
+                    f"Hard filter F2: LONG dilarang saat LTF DSS ({ltf_dss:.2f}) > 70",
+                )
+            if ai_decision.decision == "SHORT" and ltf_dss < 30.0:
+                return (
+                    False,
+                    _clear_execution_levels(ai_decision),
+                    f"Hard filter F2: SHORT dilarang saat LTF DSS ({ltf_dss:.2f}) < 30",
+                )
+
+        # F3: SCALP_LIQUIDITY_SWEEP_REVERSAL strictly forbids counter-trend HTF
+        if strat_key == "SCALP_LIQUIDITY_SWEEP_REVERSAL":
+            if ai_decision.decision == "LONG" and htf_ema_bias == "BEARISH_ALIGNED":
+                return (
+                    False,
+                    _clear_execution_levels(ai_decision),
+                    "Hard filter F3: SCALP_LIQUIDITY_SWEEP_REVERSAL melarang LONG melawan HTF BEARISH_ALIGNED",
+                )
+            if ai_decision.decision == "SHORT" and htf_ema_bias == "BULLISH_ALIGNED":
+                return (
+                    False,
+                    _clear_execution_levels(ai_decision),
+                    "Hard filter F3: SCALP_LIQUIDITY_SWEEP_REVERSAL melarang SHORT melawan HTF BULLISH_ALIGNED",
+                )
+
+        # F4 / BTC context filter for scalp strategies (SCALP_LIQUIDITY_SWEEP_REVERSAL & MEAN_REVERSION_SCALP)
+        if strat_key in {"SCALP_LIQUIDITY_SWEEP_REVERSAL", "MEAN_REVERSION_SCALP"} and isinstance(snap_btc, dict):
+            btc_htf_bias = str((snap_btc.get("htf") or {}).get("ema_bias") or "").strip().upper()
+            btc_ltf_bias = str((snap_btc.get("ltf") or {}).get("ema_bias") or "").strip().upper()
+            if ai_decision.decision == "LONG" and btc_htf_bias == "BEARISH_ALIGNED" and btc_ltf_bias == "BEARISH_ALIGNED":
+                return (
+                    False,
+                    _clear_execution_levels(ai_decision),
+                    f"Hard filter BTC: {strat_key} melarang LONG saat BTC HTF & LTF BEARISH_ALIGNED",
+                )
+            if ai_decision.decision == "SHORT" and btc_htf_bias == "BULLISH_ALIGNED" and btc_ltf_bias == "BULLISH_ALIGNED":
+                return (
+                    False,
+                    _clear_execution_levels(ai_decision),
+                    f"Hard filter BTC: {strat_key} melarang SHORT saat BTC HTF & LTF BULLISH_ALIGNED",
+                )
 
     # Cross-check AI checklist consistency when provided
     if ai_decision.checklist is not None:
@@ -213,7 +279,6 @@ def validate_and_guard_setup(
     else:
         actual_rr = round(reward / risk, 4)
 
-    strat_key = ai_decision.strategy_used.strip().upper()
     if min_rr_override is not None:
         min_rr = float(min_rr_override)
     else:
@@ -282,5 +347,59 @@ def validate_and_guard_setup(
                     f"{conflicting_open.strategy_used}) already exists for {normalized.symbol}"
                 ),
             )
+
+        # Post-SL cooldown guard per symbol (prevents repeated whipsaw/chop entries on the same pair)
+        sl_cooldown_min = int(
+            rt_cfg["sl_cooldown_minutes"] if rt_cfg is not None else settings.sl_cooldown_minutes
+        )
+        if sl_cooldown_min > 0:
+            cutoff_dt = utcnow() - timedelta(minutes=sl_cooldown_min)
+            recent_sl = (
+                db.query(TradeSetup)
+                .filter(
+                    TradeSetup.symbol == normalized.symbol,
+                    TradeSetup.status.in_(["HIT_SL", "CLOSED_MANUAL_CL"]),
+                    or_(
+                        TradeSetup.resolved_at >= cutoff_dt,
+                        (TradeSetup.resolved_at.is_(None) & (TradeSetup.updated_at >= cutoff_dt)),
+                    ),
+                )
+                .order_by(TradeSetup.id.desc())
+                .first()
+            )
+            if recent_sl is not None:
+                return (
+                    False,
+                    _clear_execution_levels(normalized),
+                    (
+                        f"SL cooldown active ({sl_cooldown_min}m): {normalized.symbol} baru kena "
+                        f"{recent_sl.status} (#{recent_sl.id})"
+                    ),
+                )
+
+        # Directional exposure / correlation guard (cap distinct active symbols in the same direction)
+        max_same_dir = int(
+            rt_cfg["max_active_same_direction"] if rt_cfg is not None else settings.max_active_same_direction
+        )
+        if max_same_dir > 0:
+            active_same_dir_rows = (
+                db.query(TradeSetup.symbol)
+                .filter(
+                    TradeSetup.decision == normalized.decision,
+                    TradeSetup.symbol != normalized.symbol,
+                    TradeSetup.status.in_(["OPEN", "ENTRY_HIT", "MANUAL_TAKEN", "EXTENDED"]),
+                )
+                .distinct()
+                .all()
+            )
+            if len(active_same_dir_rows) >= max_same_dir:
+                return (
+                    False,
+                    _clear_execution_levels(normalized),
+                    (
+                        f"Directional exposure cap: sudah ada {len(active_same_dir_rows)} pair aktif "
+                        f"{normalized.decision} (batas {max_same_dir})"
+                    ),
+                )
 
     return True, normalized, "APPROVED"

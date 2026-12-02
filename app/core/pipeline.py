@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from ..ai.analyzer import (
     ANALYZER_PROMPT_VERSION,
     analyze_market_snapshot,
+    critique_trade_setup,
     load_strategy_prompts_map,
     rank_pairs_with_ai,
     resolve_active_llm_config,
@@ -23,7 +24,12 @@ from ..ai.analyzer import (
 from ..config import STRATEGY_MIN_RR, settings
 from ..database import SessionLocal
 from ..models import ScanEvaluation, ScanRun, Strategy, TradeSetup, utcnow
-from ..scanner.features import prefilter_and_build_snapshot, prescreen_for_strategy, summarize_timeframe
+from ..scanner.features import (
+    prefilter_and_build_snapshot,
+    prescreen_for_strategy,
+    summarize_orderbook,
+    summarize_timeframe,
+)
 from ..scanner.mexc_public import INTERVAL_SECONDS_MAP, MexcPublicClient
 from .market_mover import (
     analyze_btc_market_mover,
@@ -62,6 +68,11 @@ def _resolve_strategy_profiles(
                 row.suggested_expiry_hours if row and row.suggested_expiry_hours else settings.setup_expiry_hours
             ),
             "min_rr": float(row.min_rr) if (row is not None and row.min_rr is not None) else STRATEGY_MIN_RR.get(key, 1.5),
+            "trade_style": (
+                str(row.trade_style).strip().upper()
+                if (row is not None and row.trade_style)
+                else ("SCALP" if "SCALP" in key else "INTRADAY")
+            ),
         }
     return profiles
 
@@ -82,7 +93,37 @@ def _summarize_btc_tf(candles: list[dict[str, Any]], interval: str) -> dict[str,
         "ema_bias": s["ema_bias"],
         "ema21_slope_pct": s["ema21_slope_pct"],
         "rsi14": s["rsi14"],
+        "adx14": s["adx14"],
         "structure_bias": s["structure_bias"],
+        "return_1h_pct": s["return_1h_pct"],
+        "return_4h_pct": s["return_4h_pct"],
+    }
+
+
+_MACRO_TF_MAP: dict[str, str] = {
+    "Min30": "Hour4",
+    "Min60": "Hour4",
+    "Hour4": "Day1",
+}
+
+
+def _summarize_macro_tf(candles: list[dict[str, Any]], interval: str) -> dict[str, Any] | None:
+    """Compact 3rd-timeframe Macro summary (4H / 1D) so AI avoids entering into major S/R."""
+    if len(candles) < 30:
+        return None
+    s = summarize_timeframe(candles, interval)
+    return {
+        "interval": s["interval"],
+        "close": s["close"],
+        "ema_bias": s["ema_bias"],
+        "ema200": s["ema200"],
+        "dist_to_ema200_pct": s["dist_to_ema200_pct"],
+        "adx14": s["adx14"],
+        "structure_bias": s["structure_bias"],
+        "nearest_support": s["nearest_support"],
+        "nearest_resistance": s["nearest_resistance"],
+        "dist_to_support_pct": s["dist_to_support_pct"],
+        "dist_to_resistance_pct": s["dist_to_resistance_pct"],
     }
 
 
@@ -104,6 +145,30 @@ class ScanPipeline:
         self._cancel_requested: bool = False
         self.last_run_summary: Optional[dict[str, Any]] = None
         self.current_progress: Optional[dict[str, Any]] = None
+        self._oi_history: dict[str, tuple[float, float]] = {}
+
+    def _compute_and_record_oi_delta(
+        self,
+        symbol: str,
+        hold_vol: float,
+        now_s: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Compute % Open Interest change since the previous scan cycle (1m–6h window)."""
+        if hold_vol <= 0:
+            return None
+        ts = float(now_s if now_s is not None else time.time())
+        prev = self._oi_history.get(symbol)
+        self._oi_history[symbol] = (ts, hold_vol)
+        if prev is None:
+            return None
+        prev_ts, prev_oi = prev
+        elapsed = ts - prev_ts
+        if prev_oi <= 0 or elapsed < 60.0 or elapsed > 21600.0:
+            return None
+        return {
+            "oi_delta_pct": round((hold_vol - prev_oi) / prev_oi * 100.0, 3),
+            "oi_delta_minutes": round(elapsed / 60.0, 1),
+        }
 
     def request_stop(self, run_id: Optional[int] = None) -> bool:
         """Request cancellation of the currently running scan task."""
@@ -173,6 +238,9 @@ class ScanPipeline:
                 "max_atr_pct": rt_cfg["max_atr_pct"],
                 "min_confidence": rt_cfg["min_confidence"],
                 "risk_profile": rt_cfg["risk_profile"],
+                "sl_cooldown_minutes": rt_cfg["sl_cooldown_minutes"],
+                "max_active_same_direction": rt_cfg["max_active_same_direction"],
+                "ai_critic_enabled": rt_cfg["ai_critic_enabled"],
                 "prescreen_enabled": bool(settings.prescreen_enabled),
                 "mexc_base_url": rt_cfg["mexc_base_url"],
                 "llm_provider": llm_cfg["provider"],
@@ -313,6 +381,9 @@ class ScanPipeline:
             }
             for iv in (prof["htf"], prof["ltf"]):
                 interval_limits[iv] = max(interval_limits.get(iv, 0), int(prof["kline_limit"]))
+            macro_iv = _MACRO_TF_MAP.get(prof["htf"])
+            if macro_iv:
+                interval_limits[macro_iv] = max(interval_limits.get(macro_iv, 0), 120)
         unique_intervals = list(interval_limits.items())
 
         invalid_custom: list[dict[str, str]] = []
@@ -481,8 +552,12 @@ class ScanPipeline:
             uncommitted = 0
             ai_errors: list[str] = []
             passed_symbols: set[str] = set()
-            snapshot_cache: dict[tuple[str, str, str], tuple[bool, str, dict[str, Any] | None]] = {}
+            snapshot_cache: dict[tuple[str, str, str, bool], tuple[bool, str, dict[str, Any] | None]] = {}
+            prefilter_params = inspect.signature(prefilter_and_build_snapshot).parameters
+            prefilter_accepts_is_scalp = "is_scalp" in prefilter_params
+            prefilter_accepts_oi_delta = "oi_delta" in prefilter_params
             btc_context_cache: dict[tuple[str, str], dict[str, Any] | None] = {}
+            depth_cache: dict[str, dict[str, Any] | None] = {}
             commit_batch_size = 10
             self._set_progress(
                 scan_run.id,
@@ -499,6 +574,7 @@ class ScanPipeline:
                 strat: str,
                 decision: Any,
                 err: Optional[Exception],
+                critic_result: Optional[dict[str, Any]] = None,
             ) -> None:
                 """Validate one AI result and stage it in the DB (sync, no awaits => safe on shared session)."""
                 nonlocal ai_analyzed_count, setups_created, uncommitted
@@ -526,6 +602,11 @@ class ScanPipeline:
                         risk_profile=rt_cfg["risk_profile"],
                         min_rr_override=profiles.get(strat, {}).get("min_rr"),
                     )
+                    if is_valid and critic_result and critic_result.get("verdict") == "REJECT":
+                        is_valid = False
+                        flags_txt = "; ".join(critic_result.get("risk_flags") or [])
+                        critic_reason = critic_result.get("reason") or flags_txt or "Ditolak oleh AI Critic"
+                        reason = f"[AI CRITIC] {critic_reason}"
                     if not is_valid:
                         db.add(
                             ScanEvaluation(
@@ -540,6 +621,12 @@ class ScanPipeline:
                     else:
                         now = utcnow()
                         strat_expiry_hours = profiles.get(strat, {}).get("expiry_hours", settings.setup_expiry_hours)
+                        ai_payload_dict: dict[str, Any] = {
+                            **normalized.model_dump(),
+                            "prompt_version": prompt_versions.get(strat.strip().upper()),
+                        }
+                        if critic_result is not None:
+                            ai_payload_dict["ai_critic"] = critic_result
                         db.add(
                             TradeSetup(
                                 scan_run_id=scan_run.id,
@@ -581,10 +668,7 @@ class ScanPipeline:
                                 ],
                                 expires_at=now + timedelta(hours=int(strat_expiry_hours)),
                                 features_snapshot=snap,
-                                ai_payload={
-                                    **normalized.model_dump(),
-                                    "prompt_version": prompt_versions.get(strat.strip().upper()),
-                                },
+                                ai_payload=ai_payload_dict,
                             )
                         )
                         # Flush so the duplicate/conflict guard sees this setup for later results.
@@ -598,6 +682,7 @@ class ScanPipeline:
 
             async def run_one_ai(snap: dict[str, Any], strat: str) -> None:
                 nonlocal ai_done, save_cpu_s
+                critic_result: Optional[dict[str, Any]] = None
                 try:
                     kwargs: dict[str, Any] = {
                         "snapshot": snap,
@@ -617,12 +702,26 @@ class ScanPipeline:
                         kwargs["system_prompt"] = prompt_map.get(strat.strip().upper())
                     decision, _raw_resp = await analyze_market_snapshot(**kwargs)
                     ai_exc: Optional[Exception] = None
+                    if (
+                        rt_cfg.get("ai_critic_enabled")
+                        and decision is not None
+                        and decision.decision in ("LONG", "SHORT")
+                        and decision.confidence >= rt_cfg["min_confidence"]
+                    ):
+                        critic_result = await critique_trade_setup(
+                            snap,
+                            decision,
+                            llm_cfg,
+                            client=llm_client,
+                            timeout_seconds=rt_cfg["llm_timeout_seconds"],
+                            max_tokens=rt_cfg["llm_max_tokens"],
+                        )
                 except Exception as exc:
                     decision, ai_exc = None, exc
 
                 t_save0 = time.perf_counter()
                 try:
-                    persist_ai_result(snap, strat, decision, ai_exc)
+                    persist_ai_result(snap, strat, decision, ai_exc, critic_result=critic_result)
                 except Exception as exc:
                     # A DB/validation failure on one result must not kill the worker or lose other results.
                     log.exception("Failed persisting AI result %s (%s): %s", snap.get("symbol"), strat, exc)
@@ -682,6 +781,9 @@ class ScanPipeline:
                 )
 
                 t0 = time.perf_counter()
+                oi_delta_info = self._compute_and_record_oi_delta(
+                    sym, float((pair.get("ticker") or {}).get("holdVol") or 0.0)
+                )
                 for strat in strategies:
                     prof = profiles[strat]
                     tf_key = (prof["htf"], prof["ltf"])
@@ -691,23 +793,33 @@ class ScanPipeline:
                         btc_context_cache[tf_key] = (
                             {"btc": {"htf": btc_htf, "ltf": btc_ltf}} if (btc_htf or btc_ltf) else None
                         )
-                    cache_key = (sym, prof["htf"], prof["ltf"])
+                    strat_is_scalp = (
+                        str(prof.get("trade_style") or "").upper() == "SCALP"
+                        or "SCALP" in strat.upper()
+                        or INTERVAL_SECONDS_MAP.get(prof["ltf"], 900) <= 300
+                    )
+                    cache_key = (sym, prof["htf"], prof["ltf"], strat_is_scalp)
                     if cache_key not in snapshot_cache:
                         eff_min_atr, eff_max_atr = _scale_atr_bounds(
                             rt_cfg["min_atr_pct"], rt_cfg["max_atr_pct"], prof["ltf"]
                         )
-                        ok, reason, snap = prefilter_and_build_snapshot(
-                            symbol=sym,
-                            ticker=pair["ticker"],
-                            htf_candles=candles_by_iv.get(prof["htf"], []),
-                            ltf_candles=candles_by_iv.get(prof["ltf"], []),
-                            min_atr_pct=eff_min_atr,
-                            max_atr_pct=eff_max_atr,
-                            htf_interval=prof["htf"],
-                            ltf_interval=prof["ltf"],
-                            contract=pair.get("contract"),
-                            market_context=btc_context_cache[tf_key],
-                        )
+                        pf_kwargs: dict[str, Any] = {
+                            "symbol": sym,
+                            "ticker": pair["ticker"],
+                            "htf_candles": candles_by_iv.get(prof["htf"], []),
+                            "ltf_candles": candles_by_iv.get(prof["ltf"], []),
+                            "min_atr_pct": eff_min_atr,
+                            "max_atr_pct": eff_max_atr,
+                            "htf_interval": prof["htf"],
+                            "ltf_interval": prof["ltf"],
+                            "contract": pair.get("contract"),
+                            "market_context": btc_context_cache[tf_key],
+                        }
+                        if prefilter_accepts_is_scalp:
+                            pf_kwargs["is_scalp"] = strat_is_scalp
+                        if prefilter_accepts_oi_delta and oi_delta_info is not None:
+                            pf_kwargs["oi_delta"] = oi_delta_info
+                        ok, reason, snap = prefilter_and_build_snapshot(**pf_kwargs)
                         snapshot_cache[cache_key] = (ok, reason, snap)
                         if not ok:
                             db.add(
@@ -724,6 +836,12 @@ class ScanPipeline:
                     if not ok or snap is None:
                         continue
                     passed_symbols.add(sym)
+
+                    macro_iv = _MACRO_TF_MAP.get(prof["htf"])
+                    if macro_iv and "macro_tf" not in snap:
+                        macro_sum = _summarize_macro_tf(candles_by_iv.get(macro_iv, []), macro_iv)
+                        if macro_sum is not None:
+                            snap["macro_tf"] = macro_sum
 
                     if settings.prescreen_enabled:
                         pass_ps, ps_reason = prescreen_for_strategy(
@@ -742,6 +860,14 @@ class ScanPipeline:
                                 )
                             )
                             continue
+
+                    # Fetch orderbook depth once per surviving symbol (best-effort, non-blocking on error)
+                    if sym not in depth_cache:
+                        raw_depth = await mexc.get_depth(sym, limit=20)
+                        last_p = float((pair.get("ticker") or {}).get("lastPrice") or 0.0)
+                        depth_cache[sym] = summarize_orderbook(raw_depth, last_price=last_p)
+                    if depth_cache[sym] is not None and "orderbook" not in snap:
+                        snap["orderbook"] = depth_cache[sym]
 
                     enqueued += 1
                     queue.put_nowait((snap, strat))

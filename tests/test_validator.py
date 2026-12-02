@@ -231,3 +231,157 @@ def test_validator_risk_profile_adjusts_confidence_and_rr():
     ok_a, norm_a, _ = validate_and_guard_setup(dec, min_confidence=55, risk_profile="AGGRESSIVE")
     assert ok_a is True
     assert norm_a.risk_reward_ratio == 1.6
+
+
+def test_validator_enforces_hard_filters_f1_to_f4():
+    base_snap = {
+        "market_ticker": {"last_price": 100.0},
+        "htf_1h": {"ema_bias": "BULLISH_ALIGNED"},
+        "ltf_15m": {"close": 100.0, "atr14": 2.0, "dss": 50.0},
+        "market_context": {
+            "btc": {
+                "htf": {"ema_bias": "BULLISH_ALIGNED"},
+                "ltf": {"ema_bias": "BULLISH_ALIGNED"},
+            }
+        },
+    }
+
+    # F1: HTF MIXED requires confidence > 85 (except AGGRESSIVE)
+    mixed_snap = {**base_snap, "htf_1h": {"ema_bias": "MIXED"}}
+    d_mixed_low = _make_decision(
+        entry_price=100.0, stop_loss=97.0, take_profit=106.0, confidence=85
+    )
+    ok, _, reason = validate_and_guard_setup(d_mixed_low, snapshot=mixed_snap, risk_profile="CONSERVATIVE")
+    assert ok is False
+    assert "Hard filter F1" in reason
+
+    d_mixed_high = _make_decision(
+        entry_price=100.0, stop_loss=97.0, take_profit=106.0, confidence=86
+    )
+    ok_h, _, _ = validate_and_guard_setup(d_mixed_high, snapshot=mixed_snap, risk_profile="CONSERVATIVE")
+    assert ok_h is True
+
+    ok_agg, _, _ = validate_and_guard_setup(d_mixed_low, snapshot=mixed_snap, risk_profile="AGGRESSIVE")
+    assert ok_agg is True
+
+    # F2: LTF DSS directional filter
+    dss_high_snap = {**base_snap, "ltf_15m": {"close": 100.0, "atr14": 2.0, "dss": 74.5}}
+    d_long = _make_decision(decision="LONG", entry_price=100.0, stop_loss=97.0, take_profit=106.0)
+    ok_dss_l, _, reason_dss_l = validate_and_guard_setup(d_long, snapshot=dss_high_snap)
+    assert ok_dss_l is False
+    assert "Hard filter F2" in reason_dss_l
+
+    dss_low_snap = {**base_snap, "ltf_15m": {"close": 100.0, "atr14": 2.0, "dss": 24.0}}
+    d_short = _make_decision(decision="SHORT", entry_price=100.0, stop_loss=103.0, take_profit=94.0)
+    ok_dss_s, _, reason_dss_s = validate_and_guard_setup(d_short, snapshot=dss_low_snap)
+    assert ok_dss_s is False
+    assert "Hard filter F2" in reason_dss_s
+
+    # F3: SCALP_LIQUIDITY_SWEEP_REVERSAL counter-trend HTF forbidden
+    bear_htf_snap = {**base_snap, "htf_1h": {"ema_bias": "BEARISH_ALIGNED"}}
+    d_scalp_long = _make_decision(
+        strategy_used="SCALP_LIQUIDITY_SWEEP_REVERSAL",
+        decision="LONG",
+        entry_price=100.0,
+        stop_loss=97.0,
+        take_profit=106.0,
+    )
+    ok_f3, _, reason_f3 = validate_and_guard_setup(d_scalp_long, snapshot=bear_htf_snap)
+    assert ok_f3 is False
+    assert "Hard filter F3" in reason_f3
+
+    # F4 / BTC context filter for scalp strategies
+    btc_bear_snap = {
+        **base_snap,
+        "market_context": {
+            "btc": {
+                "htf": {"ema_bias": "BEARISH_ALIGNED"},
+                "ltf": {"ema_bias": "BEARISH_ALIGNED"},
+            }
+        },
+    }
+    ok_f4, _, reason_f4 = validate_and_guard_setup(d_scalp_long, snapshot=btc_bear_snap)
+    assert ok_f4 is False
+    assert "Hard filter BTC" in reason_f4
+
+    d_mr_long = _make_decision(
+        strategy_used="MEAN_REVERSION_SCALP",
+        decision="LONG",
+        entry_price=100.0,
+        stop_loss=97.0,
+        take_profit=105.0,
+    )
+    ok_mr_btc, _, reason_mr_btc = validate_and_guard_setup(d_mr_long, snapshot=btc_bear_snap)
+    assert ok_mr_btc is False
+    assert "Hard filter BTC" in reason_mr_btc
+
+
+def test_validator_enforces_sl_cooldown_and_directional_exposure_cap(db_session):
+    db, _, _ = db_session
+    from app.models import AppSetting
+
+    now = utcnow()
+    # 1. Recent HIT_SL on NEAR_USDT within 90m cooldown -> must block new setup on NEAR_USDT
+    recent_sl = TradeSetup(
+        symbol="NEAR_USDT",
+        strategy_used="TREND_PULLBACK",
+        decision="LONG",
+        market_regime="TRENDING_UP",
+        entry_type="LIMIT",
+        entry_price=Decimal("5.0"),
+        stop_loss=Decimal("4.8"),
+        take_profit=Decimal("5.4"),
+        risk_reward_ratio=Decimal("2.0"),
+        confidence=82,
+        invalidation_reason="test",
+        rationale="test",
+        status="HIT_SL",
+        resolved_at=now - timedelta(minutes=20),
+        expires_at=now + timedelta(hours=12),
+        features_snapshot={},
+        ai_payload={},
+    )
+    db.add(recent_sl)
+    db.commit()
+
+    d_near = _make_decision(symbol="NEAR_USDT", decision="LONG")
+    ok_cd, _, reason_cd = validate_and_guard_setup(d_near, db=db)
+    assert ok_cd is False
+    assert "SL cooldown active" in reason_cd
+
+    # 2. Directional exposure cap: set max_active_same_direction=2, seed 2 active LONG symbols -> 3rd LONG blocked
+    db.add(AppSetting(key="max_active_same_direction", value="2", description="test cap"))
+    for sym in ("BTC_USDT", "SOL_USDT"):
+        db.add(
+            TradeSetup(
+                symbol=sym,
+                strategy_used="TREND_PULLBACK",
+                decision="LONG",
+                market_regime="TRENDING_UP",
+                entry_type="LIMIT",
+                entry_price=Decimal("100.0"),
+                stop_loss=Decimal("95.0"),
+                take_profit=Decimal("110.0"),
+                risk_reward_ratio=Decimal("2.0"),
+                confidence=82,
+                invalidation_reason="test",
+                rationale="test",
+                status="OPEN",
+                expires_at=now + timedelta(hours=12),
+                features_snapshot={},
+                ai_payload={},
+            )
+        )
+    db.commit()
+
+    d_third_long = _make_decision(symbol="AVAX_USDT", decision="LONG")
+    ok_cap, _, reason_cap = validate_and_guard_setup(d_third_long, db=db)
+    assert ok_cap is False
+    assert "Directional exposure cap" in reason_cap
+
+    # Opposite direction (SHORT) is unaffected by LONG cap
+    d_short = _make_decision(
+        symbol="AVAX_USDT", decision="SHORT", entry_price=100.0, stop_loss=105.0, take_profit=90.0
+    )
+    ok_short, _, _ = validate_and_guard_setup(d_short, db=db)
+    assert ok_short is True

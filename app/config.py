@@ -100,6 +100,9 @@ class Settings(BaseSettings):
     min_confidence: int = 75
     risk_profile: str = "CONSERVATIVE"
     prescreen_enabled: bool = True
+    sl_cooldown_minutes: int = 90
+    max_active_same_direction: int = 5
+    ai_critic_enabled: bool = False
 
     # Web Server & Auth
     app_host: str = "0.0.0.0"

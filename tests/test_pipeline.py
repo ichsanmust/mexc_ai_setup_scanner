@@ -10,14 +10,16 @@ from app.schemas import AISetupDecision
 def _make_sample_candles(n: int = 80, base: float = 100.0) -> list[dict]:
     out = []
     price = base
+    pullback_start = max(10, n - 8)
     for i in range(n):
-        c = price + 0.4
+        step = 0.5 if i < pullback_start else -0.5
+        c = price + step
         out.append(
             {
                 "time": 1_700_000_000 + i * 900,
                 "open": price,
-                "high": c + 0.6,
-                "low": price - 0.4,
+                "high": max(price, c) + 0.6,
+                "low": min(price, c) - 0.4,
                 "close": c,
                 "volume": 2500.0,
             }
@@ -227,14 +229,15 @@ async def test_pipeline_multi_strategy_resolves_per_strategy_timeframes_and_dedu
     assert summary["ai_analyzed"] == 2
     assert summary["prescreen_skipped"] == 1
     assert "BREAKOUT_MOMENTUM" not in seen_intervals_by_strat
-    # Min60 and Min15 must only be fetched ONCE per symbol even though two strategies use them
+    # Min60, Min15, and Macro Hour4 must only be fetched ONCE per symbol even across multiple strategies
     eth_fetched = [x for x in fetched_intervals if x[0] == "ETH_USDT"]
     btc_fetched = [x for x in fetched_intervals if x[0] == "BTC_USDT"]
-    assert len(eth_fetched) == 4
-    assert len(btc_fetched) == 4
+    assert len(eth_fetched) == 5
+    assert len(btc_fetched) == 5
     assert set(eth_fetched) == {
         ("ETH_USDT", "Min60"),
         ("ETH_USDT", "Min15"),
+        ("ETH_USDT", "Hour4"),
         ("ETH_USDT", "Min30"),
         ("ETH_USDT", "Min5"),
     }
@@ -583,3 +586,88 @@ async def test_pipeline_auto_pair_mode_ai_failure_falls_back_to_rule_score(db_se
     auto = snap["auto_selection"]
     assert auto["ai_ranking_used"] is False
     assert "LLM down" in auto["ai_ranking_error"]
+
+
+@pytest.mark.asyncio
+async def test_pipeline_ai_critic_rejects_and_approves_stage2(db_session, monkeypatch):
+    from app.core import pipeline as pipeline_mod
+
+    db, TestingSessionLocal, _ = db_session
+    key_row = db.query(AppSetting).filter(AppSetting.key == "commandcode_api_key").first()
+    key_row.value = "test-cmd-key"
+    db.add(AppSetting(key="ai_critic_enabled", value="true", description="enable stage 2 critic"))
+    db.commit()
+
+    monkeypatch.setattr(pipeline_mod, "SessionLocal", TestingSessionLocal)
+
+    async def fake_get_top_pairs(self, top_n=None, min_quote_volume=None):
+        pair = lambda s: {  # noqa: E731
+            "symbol": s,
+            "contract": {"symbol": s},
+            "ticker": {"lastPrice": 132.0, "amount24": 50_000_000, "fundingRate": 0.0001, "holdVol": 5000},
+            "amount24": 50_000_000,
+        }
+        return 2, [pair("GOOD_USDT"), pair("BAD_USDT")]
+
+    async def fake_get_kline(self, symbol, interval="Min15", limit=250, start_ts=None, end_ts=None):
+        return _make_sample_candles(80)
+
+    async def fake_analyze(snapshot, strategy, llm_config, client=None, timeout_seconds=None):
+        return (
+            AISetupDecision(
+                symbol=snapshot["symbol"],
+                strategy_used=strategy,
+                decision="LONG",
+                market_regime="TRENDING_UP",
+                entry_type="LIMIT",
+                entry_price=131.5,
+                stop_loss=129.5,
+                take_profit=136.5,
+                risk_reward_ratio=2.5,
+                confidence=86,
+                invalidation_reason="Break below 129.5",
+                rationale="Valid pullback",
+            ),
+            {"mock": True},
+        )
+
+    async def fake_critic(snapshot, decision, llm_config, **kwargs):
+        if snapshot["symbol"] == "BAD_USDT":
+            return {
+                "verdict": "REJECT",
+                "risk_flags": ["Dekat resistance makro 4H"],
+                "reason": "Entry tepat di bawah resistance makro 4H",
+                "skipped": False,
+            }
+        return {
+            "verdict": "APPROVE",
+            "risk_flags": [],
+            "reason": "Struktur dan ruang gerak bersih",
+            "skipped": False,
+        }
+
+    monkeypatch.setattr(pipeline_mod.MexcPublicClient, "get_top_pairs", fake_get_top_pairs)
+    monkeypatch.setattr(pipeline_mod.MexcPublicClient, "get_kline", fake_get_kline)
+    monkeypatch.setattr(pipeline_mod, "analyze_market_snapshot", fake_analyze)
+    monkeypatch.setattr(pipeline_mod, "critique_trade_setup", fake_critic)
+
+    summary = await ScanPipeline().run_once(strategies=["TREND_PULLBACK"], top_n=2)
+    assert summary["status"] == "COMPLETED"
+    assert summary["setups_created"] == 1
+
+    verify_db = TestingSessionLocal()
+    try:
+        setups = verify_db.query(TradeSetup).all()
+        assert len(setups) == 1
+        assert setups[0].symbol == "GOOD_USDT"
+        assert setups[0].ai_payload["ai_critic"]["verdict"] == "APPROVE"
+
+        critic_eval = (
+            verify_db.query(ScanEvaluation)
+            .filter(ScanEvaluation.symbol == "BAD_USDT", ScanEvaluation.strategy_used == "TREND_PULLBACK")
+            .first()
+        )
+        assert critic_eval is not None
+        assert "[AI CRITIC]" in critic_eval.rejection_reason
+    finally:
+        verify_db.close()

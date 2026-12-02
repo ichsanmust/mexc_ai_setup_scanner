@@ -1,5 +1,6 @@
 """Deterministic technical indicators, S/R structure detection, and pre-filter."""
 
+from datetime import datetime, timezone
 import time
 from typing import Any, Optional
 
@@ -51,6 +52,28 @@ def compute_indicators_df(candles: list[dict[str, Any]]) -> pd.DataFrame:
     ).max(axis=1)
     df["atr14"] = tr.ewm(alpha=1 / 14, min_periods=14, adjust=False).mean().bfill()
 
+    # Wilder ADX 14 (+DI / -DI / ADX)
+    up_move = high.diff()
+    down_move = -low.diff()
+    plus_dm = up_move.where((up_move > down_move) & (up_move > 0.0), 0.0)
+    minus_dm = down_move.where((down_move > up_move) & (down_move > 0.0), 0.0)
+    atr_safe = df["atr14"].replace(0.0, np.nan)
+    plus_di = 100.0 * (plus_dm.ewm(alpha=1 / 14, min_periods=14, adjust=False).mean() / atr_safe)
+    minus_di = 100.0 * (minus_dm.ewm(alpha=1 / 14, min_periods=14, adjust=False).mean() / atr_safe)
+    di_sum = (plus_di + minus_di).replace(0.0, np.nan)
+    dx = (100.0 * (plus_di - minus_di).abs() / di_sum).fillna(0.0)
+    df["plus_di14"] = plus_di.fillna(0.0).clip(0.0, 100.0)
+    df["minus_di14"] = minus_di.fillna(0.0).clip(0.0, 100.0)
+    df["adx14"] = dx.ewm(alpha=1 / 14, min_periods=14, adjust=False).mean().fillna(0.0).clip(0.0, 100.0)
+
+    # Choppiness Index 14 (>61.8 choppy/ranging, <38.2 strong trend)
+    tr_sum14 = tr.rolling(window=14, min_periods=14).sum()
+    hh14 = high.rolling(window=14, min_periods=14).max()
+    ll14 = low.rolling(window=14, min_periods=14).min()
+    hl_span14 = (hh14 - ll14).replace(0.0, np.nan)
+    chop_ratio = (tr_sum14 / hl_span14).clip(lower=1.0)
+    df["chop14"] = (100.0 * np.log10(chop_ratio) / np.log10(14.0)).fillna(50.0).clip(0.0, 100.0)
+
     df["vol_ma20"] = volume.rolling(window=20, min_periods=1).mean()
     df["volume_ratio"] = volume / df["vol_ma20"].replace(0.0, np.nan)
     df["volume_ratio"] = df["volume_ratio"].fillna(1.0)
@@ -72,6 +95,40 @@ def compute_indicators_df(candles: list[dict[str, Any]]) -> pd.DataFrame:
     df["dss"] = x_pre2.ewm(span=slw, adjust=False).mean().clip(0.0, 100.0)
     df["dss_signal"] = df["dss"].ewm(span=trig, adjust=False).mean().clip(0.0, 100.0)
     return df
+
+
+def _cluster_sr_zones(
+    pts: list[tuple[int, float]],
+    tolerance: float,
+    total_bars: int,
+) -> list[dict[str, Any]]:
+    """Cluster nearby pivot points within `tolerance` into S/R zones with touch counts."""
+    if not pts:
+        return []
+    ordered = sorted(pts, key=lambda x: x[1])
+    clusters: list[list[tuple[int, float]]] = []
+    for idx, price in ordered:
+        if not clusters:
+            clusters.append([(idx, price)])
+            continue
+        cur = clusters[-1]
+        cur_mean = sum(p for _, p in cur) / len(cur)
+        if abs(price - cur_mean) <= tolerance:
+            cur.append((idx, price))
+        else:
+            clusters.append([(idx, price)])
+    zones: list[dict[str, Any]] = []
+    for cl in clusters:
+        avg_price = sum(p for _, p in cl) / len(cl)
+        last_idx = max(i for i, _ in cl)
+        zones.append(
+            {
+                "price": round(avg_price, 8),
+                "touches": len(cl),
+                "last_bars_ago": (total_bars - 1) - last_idx,
+            }
+        )
+    return zones
 
 
 def detect_swings_and_sr(
@@ -138,6 +195,19 @@ def detect_swings_and_sr(
     nearest_support = max(supports_below) if supports_below else float(np.min(lows))
     nearest_resistance = min(resistances_above) if resistances_above else float(np.max(highs))
 
+    atr_last = float(sub["atr14"].iloc[-1]) if "atr14" in sub.columns and not sub.empty else 0.0
+    cluster_tol = max(0.4 * atr_last, current_close * 0.0025, 1e-12)
+    sup_zones_all = [
+        z for z in _cluster_sr_zones(pivot_low_pts, cluster_tol, n) if z["price"] < current_close
+    ]
+    res_zones_all = [
+        z for z in _cluster_sr_zones(pivot_high_pts, cluster_tol, n) if z["price"] > current_close
+    ]
+    sup_zones = sorted(sup_zones_all, key=lambda z: current_close - z["price"])[:3]
+    res_zones = sorted(res_zones_all, key=lambda z: z["price"] - current_close)[:3]
+    nearest_support_touches = sup_zones[0]["touches"] if sup_zones else 0
+    nearest_resistance_touches = res_zones[0]["touches"] if res_zones else 0
+
     return {
         "recent_swing_high": round(recent_swing_high, 8),
         "recent_swing_low": round(recent_swing_low, 8),
@@ -148,6 +218,10 @@ def detect_swings_and_sr(
         "structure_bias": structure_bias,
         "nearest_support": round(nearest_support, 8),
         "nearest_resistance": round(nearest_resistance, 8),
+        "nearest_support_touches": nearest_support_touches,
+        "nearest_resistance_touches": nearest_resistance_touches,
+        "support_zones": sup_zones,
+        "resistance_zones": res_zones,
         "support_is_fallback": support_is_fallback,
         "resistance_is_fallback": resistance_is_fallback,
         "pivot_highs_recent": [
@@ -272,6 +346,60 @@ def summarize_timeframe(
     ema21_slope_pct = round(((ema21 - ema21_prev5) / ema21_prev5 * 100.0) if ema21_prev5 else 0.0, 3)
     ema50_slope_pct = round(((ema50 - ema50_prev5) / ema50_prev5 * 100.0) if ema50_prev5 else 0.0, 3)
 
+    adx14 = float(last["adx14"])
+    plus_di14 = float(last["plus_di14"])
+    minus_di14 = float(last["minus_di14"])
+    chop14 = float(last["chop14"])
+    if adx14 >= 25.0:
+        adx_state = "STRONG_TREND"
+    elif adx14 >= 18.0:
+        adx_state = "WEAK_TREND"
+    else:
+        adx_state = "CHOPPY_NO_TREND"
+
+    # Daily VWAP (UTC day of last closed bar) & Previous Day High / Low (PDH / PDL)
+    daily_vwap: float | None = None
+    dist_to_vwap_pct: float | None = None
+    pdh: float | None = None
+    pdl: float | None = None
+    if "time" in df.columns and len(df) > 0:
+        ts_arr = df["time"].astype("int64")
+        day_arr = ts_arr // 86400
+        cur_day = int(day_arr.iloc[-1])
+        cur_day_df = df[day_arr == cur_day]
+        if not cur_day_df.empty:
+            tp_series = (
+                cur_day_df["high"].astype(float)
+                + cur_day_df["low"].astype(float)
+                + cur_day_df["close"].astype(float)
+            ) / 3.0
+            vol_series = cur_day_df["volume"].astype(float)
+            vol_sum = float(vol_series.sum())
+            if vol_sum > 0:
+                daily_vwap = round(float((tp_series * vol_series).sum() / vol_sum), 8)
+                if daily_vwap > 0:
+                    dist_to_vwap_pct = round((close - daily_vwap) / daily_vwap * 100.0, 3)
+        prev_day_df = df[day_arr == (cur_day - 1)]
+        if not prev_day_df.empty:
+            pdh = round(float(prev_day_df["high"].astype(float).max()), 8)
+            pdl = round(float(prev_day_df["low"].astype(float).min()), 8)
+
+    # Trailing 1h & 4h returns (used for Relative Strength vs BTC)
+    step_sec = INTERVAL_SECONDS_MAP.get(interval, 900)
+    return_1h_pct: float | None = None
+    return_4h_pct: float | None = None
+    if step_sec > 0 and close > 0:
+        bars_1h = max(1, round(3600 / step_sec))
+        bars_4h = max(1, round(14400 / step_sec))
+        if len(df) > bars_1h:
+            ref_1h = float(df.iloc[-1 - bars_1h]["close"])
+            if ref_1h > 0:
+                return_1h_pct = round((close - ref_1h) / ref_1h * 100.0, 3)
+        if len(df) > bars_4h:
+            ref_4h = float(df.iloc[-1 - bars_4h]["close"])
+            if ref_4h > 0:
+                return_4h_pct = round((close - ref_4h) / ref_4h * 100.0, 3)
+
     summary = {
         "interval": interval,
         "bars_count": len(df),
@@ -287,6 +415,17 @@ def summarize_timeframe(
         "dist_to_ema200_pct": round(((close - ema200) / ema200 * 100.0) if ema200 else 0.0, 3),
         "rsi14": round(rsi14, 2),
         "prev_rsi14": round(prev_rsi14, 2),
+        "adx14": round(adx14, 2),
+        "plus_di14": round(plus_di14, 2),
+        "minus_di14": round(minus_di14, 2),
+        "adx_state": adx_state,
+        "chop14": round(chop14, 2),
+        "daily_vwap": daily_vwap,
+        "dist_to_vwap_pct": dist_to_vwap_pct,
+        "pdh": pdh,
+        "pdl": pdl,
+        "return_1h_pct": return_1h_pct,
+        "return_4h_pct": return_4h_pct,
         "dss": round(dss_now, 2),
         "prev_dss": round(prev_dss, 2),
         "dss_signal": round(dss_sig_now, 2),
@@ -385,7 +524,7 @@ def prescreen_for_strategy(
     """
     strat = strategy.strip().upper()
     profile = (risk_profile or "CONSERVATIVE").strip().upper()
-    if strat == "TREND_PULLBACK":
+    if strat in {"TREND_PULLBACK", "SWING_TREND_PULLBACK"}:
         if htf_summary.get("ema_bias") == "FLAT_RANGING":
             return False, "HTF FLAT_RANGING: tidak ada arah tren untuk pullback"
     elif strat == "BREAKOUT_MOMENTUM":
@@ -393,11 +532,124 @@ def prescreen_for_strategy(
         vr = float(ltf_summary.get("volume_ratio") or 0.0)
         if vr < min_vr:
             return False, f"LTF volume_ratio {vr:.2f} < {min_vr:.2f} (syarat konfirmasi breakout)"
+    elif strat == "INTRADAY_BREAKOUT_RETEST":
+        min_vr = {"MODERATE": 1.0, "AGGRESSIVE": 0.85}.get(profile, 1.15)
+        vr = float(ltf_summary.get("volume_ratio") or 0.0)
+        if vr < min_vr:
+            return False, f"LTF volume_ratio {vr:.2f} < {min_vr:.2f} (syarat konfirmasi breakout/retest)"
     elif strat == "MEAN_REVERSION_SCALP":
         vr = float(ltf_summary.get("volume_ratio") or 0.0)
         if vr >= 1.8:
             return False, f"LTF volume_ratio {vr:.2f} >= 1.80 (ekspansi bervolume, bukan kondisi range)"
+    elif strat == "SCALP_LIQUIDITY_SWEEP_REVERSAL":
+        min_vr = {"MODERATE": 1.1, "AGGRESSIVE": 0.9}.get(profile, 1.35)
+        vr = float(ltf_summary.get("volume_ratio") or 0.0)
+        if vr < min_vr:
+            return False, f"LTF volume_ratio {vr:.2f} < {min_vr:.2f} (syarat konfirmasi volume liquidity sweep)"
+    elif strat == "SWING_CONTRARIAN_SQUEEZE":
+        min_vr = {"MODERATE": 1.0, "AGGRESSIVE": 0.85}.get(profile, 1.2)
+        vr = float(ltf_summary.get("volume_ratio") or 0.0)
+        if vr < min_vr:
+            return False, f"LTF volume_ratio {vr:.2f} < {min_vr:.2f} (syarat konfirmasi volume reversal squeeze)"
     return True, "OK"
+
+
+def build_session_context(
+    now_ts: int | None = None,
+    ticker: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute UTC market session and countdown to the next funding settlement."""
+    ref_ts = int(now_ts if now_ts is not None else time.time())
+    dt = datetime.fromtimestamp(ref_ts, tz=timezone.utc)
+    hour = dt.hour
+    if 0 <= hour < 7:
+        session = "ASIA"
+    elif 7 <= hour < 13:
+        session = "LONDON"
+    elif 13 <= hour < 17:
+        session = "NY_OVERLAP"
+    else:
+        session = "NY_LATE"
+
+    minutes_to_funding: int | None = None
+    next_settle_raw = (ticker or {}).get("nextSettleTime")
+    if next_settle_raw is not None:
+        try:
+            ns = int(next_settle_raw)
+            if ns > 10_000_000_000:
+                ns = ns // 1000
+            if ns > ref_ts:
+                minutes_to_funding = max(0, int(round((ns - ref_ts) / 60.0)))
+        except (TypeError, ValueError):
+            minutes_to_funding = None
+
+    if minutes_to_funding is None:
+        # Standard 8h crypto perpetual funding schedule: 00:00, 08:00, 16:00 UTC
+        sec_into_cycle = ref_ts % 28800
+        minutes_to_funding = max(0, int(round((28800 - sec_into_cycle) / 60.0)))
+
+    return {
+        "utc_hour": hour,
+        "session": session,
+        "minutes_to_funding": minutes_to_funding,
+        "funding_imminent": minutes_to_funding <= 20,
+    }
+
+
+def summarize_orderbook(
+    depth: dict[str, Any] | None,
+    last_price: float = 0.0,
+    top_levels: int = 10,
+) -> dict[str, Any] | None:
+    """Summarize MEXC orderbook depth into spread, top-N notional, and bid/ask imbalance."""
+    if not isinstance(depth, dict):
+        return None
+    raw_bids = depth.get("bids") or []
+    raw_asks = depth.get("asks") or []
+    if not raw_bids or not raw_asks:
+        return None
+
+    bids: list[tuple[float, float]] = []
+    asks: list[tuple[float, float]] = []
+    for row in raw_bids[:top_levels]:
+        if isinstance(row, (list, tuple)) and len(row) >= 2:
+            p, v = float(row[0]), float(row[1])
+            if p > 0 and v >= 0:
+                bids.append((p, v))
+    for row in raw_asks[:top_levels]:
+        if isinstance(row, (list, tuple)) and len(row) >= 2:
+            p, v = float(row[0]), float(row[1])
+            if p > 0 and v >= 0:
+                asks.append((p, v))
+
+    if not bids or not asks:
+        return None
+
+    best_bid = max(p for p, _ in bids)
+    best_ask = min(p for p, _ in asks)
+    ref_price = last_price if last_price > 0 else (best_bid + best_ask) / 2.0
+    spread_pct = round((best_ask - best_bid) / ref_price * 100.0, 4) if ref_price > 0 and best_ask >= best_bid else 0.0
+
+    bid_notional = sum(p * v for p, v in bids)
+    ask_notional = sum(p * v for p, v in asks)
+    total_notional = bid_notional + ask_notional
+    imbalance = round((bid_notional - ask_notional) / total_notional, 3) if total_notional > 0 else 0.0
+    if imbalance >= 0.2:
+        book_bias = "BID_HEAVY"
+    elif imbalance <= -0.2:
+        book_bias = "ASK_HEAVY"
+    else:
+        book_bias = "BALANCED"
+
+    return {
+        "best_bid": round(best_bid, 8),
+        "best_ask": round(best_ask, 8),
+        "spread_pct": spread_pct,
+        "bid_notional_top10": round(bid_notional, 2),
+        "ask_notional_top10": round(ask_notional, 2),
+        "imbalance_ratio": imbalance,
+        "book_bias": book_bias,
+    }
 
 
 def prefilter_and_build_snapshot(
@@ -413,6 +665,8 @@ def prefilter_and_build_snapshot(
     now_ts: int | None = None,
     contract: dict[str, Any] | None = None,
     market_context: dict[str, Any] | None = None,
+    is_scalp: bool | None = None,
+    oi_delta: dict[str, Any] | None = None,
 ) -> tuple[bool, str, Optional[dict[str, Any]]]:
     """Run lightweight pre-filters and build structured multi-timeframe AI snapshot."""
     min_atr = settings.min_atr_pct if min_atr_pct is None else min_atr_pct
@@ -445,10 +699,25 @@ def prefilter_and_build_snapshot(
     oi_usdt = round(hold_vol * contract_size * last_price, 2) if (contract_size > 0 and last_price > 0) else None
     oi_to_vol = round(oi_usdt / vol_24h_quote, 3) if (oi_usdt is not None and vol_24h_quote > 0) else None
 
+    fair_price = float(ticker.get("fairPrice") or 0.0)
+    index_price = float(ticker.get("indexPrice") or 0.0)
+    mark_index_basis_pct = (
+        round((fair_price - index_price) / index_price * 100.0, 4)
+        if (fair_price > 0 and index_price > 0)
+        else None
+    )
+    last_fair_diff_pct = (
+        round((last_price - fair_price) / fair_price * 100.0, 4)
+        if (last_price > 0 and fair_price > 0)
+        else None
+    )
+
     market_ticker: dict[str, Any] = {
         "last_price": last_price,
-        "fair_price": float(ticker.get("fairPrice") or 0.0),
-        "index_price": float(ticker.get("indexPrice") or 0.0),
+        "fair_price": fair_price,
+        "index_price": index_price,
+        "mark_index_basis_pct": mark_index_basis_pct,
+        "last_fair_diff_pct": last_fair_diff_pct,
         "change_24h_pct": round(float(ticker.get("riseFallRate") or 0.0) * 100.0, 3),
         "quote_volume_24h": round(vol_24h_quote, 2),
         "funding_rate": funding_rate,
@@ -461,20 +730,53 @@ def prefilter_and_build_snapshot(
     if oi_usdt is not None:
         market_ticker["open_interest_usdt"] = oi_usdt
         market_ticker["oi_to_volume_ratio"] = oi_to_vol
+    if isinstance(oi_delta, dict):
+        if oi_delta.get("oi_delta_pct") is not None:
+            market_ticker["oi_delta_pct"] = oi_delta["oi_delta_pct"]
+        if oi_delta.get("oi_delta_minutes") is not None:
+            market_ticker["oi_delta_minutes"] = oi_delta["oi_delta_minutes"]
 
     snapshot: dict[str, Any] = {
         "symbol": symbol,
         "market_ticker": market_ticker,
+        "session_context": build_session_context(now_ts=now_ts, ticker=ticker),
         "htf_1h": htf_summary,
         "ltf_15m": ltf_summary,
         "level_candidates": _build_level_candidates(
             htf_summary,
             ltf_summary,
             last_price,
-            # LTF <= Min5 dipakai strategi scalp: wick/stop-hunt lebih sering, SL butuh buffer ATR lebih lebar.
-            is_scalp=INTERVAL_SECONDS_MAP.get(ltf_iv, 900) <= 300,
+            # Strategi scalp (baik LTF <= Min5 maupun trade_style SCALP di Min15) butuh buffer SL ATR lebih lebar.
+            is_scalp=(
+                bool(is_scalp)
+                if is_scalp is not None
+                else INTERVAL_SECONDS_MAP.get(ltf_iv, 900) <= 300
+            ),
         ),
     }
     if market_context is not None:
         snapshot["market_context"] = market_context
+        btc_ctx = market_context.get("btc") if isinstance(market_context, dict) else None
+        if isinstance(btc_ctx, dict) and symbol.strip().upper() != "BTC_USDT":
+            btc_ltf = btc_ctx.get("ltf") or {}
+            btc_htf = btc_ctx.get("htf") or {}
+            alt_r1 = ltf_summary.get("return_1h_pct")
+            btc_r1 = btc_ltf.get("return_1h_pct")
+            alt_r4 = htf_summary.get("return_4h_pct") if htf_summary.get("return_4h_pct") is not None else ltf_summary.get("return_4h_pct")
+            btc_r4 = btc_htf.get("return_4h_pct") if btc_htf.get("return_4h_pct") is not None else btc_ltf.get("return_4h_pct")
+            rs_1h = round(float(alt_r1) - float(btc_r1), 3) if (alt_r1 is not None and btc_r1 is not None) else None
+            rs_4h = round(float(alt_r4) - float(btc_r4), 3) if (alt_r4 is not None and btc_r4 is not None) else None
+            if rs_1h is not None or rs_4h is not None:
+                anchor_rs = rs_4h if rs_4h is not None else rs_1h
+                if anchor_rs >= 0.5:
+                    rs_bias = "OUTPERFORMING"
+                elif anchor_rs <= -0.5:
+                    rs_bias = "UNDERPERFORMING"
+                else:
+                    rs_bias = "NEUTRAL"
+                snapshot["relative_strength_vs_btc"] = {
+                    "rs_1h_pct": rs_1h,
+                    "rs_4h_pct": rs_4h,
+                    "rs_bias": rs_bias,
+                }
     return True, "OK", snapshot

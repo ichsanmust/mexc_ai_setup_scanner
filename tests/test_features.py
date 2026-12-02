@@ -255,4 +255,138 @@ def test_prescreen_for_strategy_rules():
 
     assert prescreen_for_strategy("MEAN_REVERSION_SCALP", trend, hot_vol)[0] is False
     assert prescreen_for_strategy("MEAN_REVERSION_SCALP", trend, mid_vol)[0] is True
+    assert prescreen_for_strategy("SWING_TREND_PULLBACK", flat, low_vol)[0] is False
+    assert prescreen_for_strategy("SWING_TREND_PULLBACK", trend, low_vol)[0] is True
+
+    assert prescreen_for_strategy("INTRADAY_BREAKOUT_RETEST", trend, mid_vol)[0] is False
+    assert prescreen_for_strategy("INTRADAY_BREAKOUT_RETEST", trend, mid_vol, "MODERATE")[0] is True
+    assert prescreen_for_strategy("INTRADAY_BREAKOUT_RETEST", trend, low_vol, "AGGRESSIVE")[0] is True
+
+    assert prescreen_for_strategy("SCALP_LIQUIDITY_SWEEP_REVERSAL", trend, {"volume_ratio": 1.2})[0] is False
+    assert prescreen_for_strategy("SCALP_LIQUIDITY_SWEEP_REVERSAL", trend, {"volume_ratio": 1.2}, "MODERATE")[0] is True
+    assert prescreen_for_strategy("SCALP_LIQUIDITY_SWEEP_REVERSAL", trend, {"volume_ratio": 1.4})[0] is True
+
+    assert prescreen_for_strategy("SWING_CONTRARIAN_SQUEEZE", trend, mid_vol)[0] is False
+    assert prescreen_for_strategy("SWING_CONTRARIAN_SQUEEZE", trend, mid_vol, "MODERATE")[0] is True
+    assert prescreen_for_strategy("SWING_CONTRARIAN_SQUEEZE", trend, {"volume_ratio": 1.3})[0] is True
+
     assert prescreen_for_strategy("UNKNOWN_CUSTOM", flat, low_vol)[0] is True
+
+
+def test_prefilter_respects_explicit_is_scalp_flag_on_min15():
+    htf = _make_candles(80, start_price=100.0, step=0.5)
+    ltf = _make_candles(80, start_price=100.0, step=0.5)
+    ticker = {"lastPrice": 135.0, "amount24": 25_000_000, "fundingRate": 0.0001, "holdVol": 100000}
+
+    ok_n, _, snap_normal = prefilter_and_build_snapshot(
+        symbol="ETH_USDT",
+        ticker=ticker,
+        htf_candles=htf,
+        ltf_candles=ltf,
+        min_atr_pct=0.1,
+        max_atr_pct=10.0,
+        ltf_interval="Min15",
+        is_scalp=False,
+    )
+    ok_s, _, snap_scalp = prefilter_and_build_snapshot(
+        symbol="ETH_USDT",
+        ticker=ticker,
+        htf_candles=htf,
+        ltf_candles=ltf,
+        min_atr_pct=0.1,
+        max_atr_pct=10.0,
+        ltf_interval="Min15",
+        is_scalp=True,
+    )
+    assert ok_n is True and ok_s is True
+    assert snap_scalp["level_candidates"]["long"]["sl_candidates"]["swing_swing"] < snap_normal["level_candidates"]["long"]["sl_candidates"]["swing_swing"]
+
+
+def test_snapshot_includes_adx_chop_vwap_pdh_pdl_sr_clusters_basis_and_rs():
+    # Build 120 15m candles (30 hours -> spans 2 UTC days so PDH/PDL & Daily VWAP are both populated)
+    htf = _make_candles(120, start_price=100.0, step=0.3)
+    ltf = _make_candles(120, start_price=100.0, step=0.3)
+    # Create two nearby pivot lows around 110.0 to verify S/R clustering touches >= 2
+    for center in (70, 95):
+        for k in range(center - 3, center + 4):
+            ltf[k]["low"] = 115.0
+        ltf[center]["low"] = 110.0 if center == 70 else 110.2
+
+    ticker = {
+        "lastPrice": ltf[-1]["close"],
+        "fairPrice": ltf[-1]["close"] * 1.001,
+        "indexPrice": ltf[-1]["close"] * 1.0,
+        "amount24": 30_000_000,
+        "fundingRate": 0.0001,
+        "holdVol": 100000,
+    }
+    btc_ctx = {
+        "btc": {
+            "htf": {"ema_bias": "BULLISH_ALIGNED", "return_1h_pct": 0.1, "return_4h_pct": 0.2},
+            "ltf": {"ema_bias": "BULLISH_ALIGNED", "return_1h_pct": 0.1, "return_4h_pct": 0.2},
+        }
+    }
+
+    ok, reason, snap = prefilter_and_build_snapshot(
+        symbol="SOL_USDT",
+        ticker=ticker,
+        htf_candles=htf,
+        ltf_candles=ltf,
+        min_atr_pct=0.05,
+        max_atr_pct=15.0,
+        htf_interval="Min15",
+        ltf_interval="Min15",
+        market_context=btc_ctx,
+    )
+    assert ok is True, reason
+    assert snap is not None
+
+    ltf_s = snap["ltf_15m"]
+    assert 0.0 <= ltf_s["adx14"] <= 100.0
+    assert ltf_s["adx_state"] in ("STRONG_TREND", "WEAK_TREND", "CHOPPY_NO_TREND")
+    assert 0.0 <= ltf_s["chop14"] <= 100.0
+    assert ltf_s["daily_vwap"] is not None and ltf_s["daily_vwap"] > 0
+    assert ltf_s["dist_to_vwap_pct"] is not None
+    assert ltf_s["pdh"] is not None and ltf_s["pdl"] is not None and ltf_s["pdh"] > ltf_s["pdl"]
+    assert isinstance(ltf_s["support_zones"], list) and len(ltf_s["support_zones"]) >= 1
+    assert any(z["touches"] >= 2 for z in ltf_s["support_zones"])
+
+    mt = snap["market_ticker"]
+    assert mt["mark_index_basis_pct"] is not None and mt["mark_index_basis_pct"] > 0
+    assert mt["last_fair_diff_pct"] is not None and mt["last_fair_diff_pct"] < 0
+
+    rs = snap["relative_strength_vs_btc"]
+    assert rs["rs_1h_pct"] is not None
+    assert rs["rs_4h_pct"] is not None
+    assert rs["rs_bias"] == "OUTPERFORMING"
+
+
+def test_session_context_orderbook_summary_and_oi_delta():
+    from app.core.pipeline import ScanPipeline
+    from app.scanner.features import build_session_context, summarize_orderbook
+
+    # 2026-12-02 07:45:00 UTC -> LONDON session, 15 min to 08:00 funding -> funding_imminent=True
+    ts_imminent = 1796197500
+    sc = build_session_context(now_ts=ts_imminent)
+    assert sc["session"] == "LONDON"
+    assert sc["minutes_to_funding"] == 15
+    assert sc["funding_imminent"] is True
+
+    # Orderbook summary (bid-heavy)
+    depth = {
+        "bids": [[100.0, 50.0, 3], [99.9, 40.0, 2]],
+        "asks": [[100.1, 10.0, 1], [100.2, 15.0, 1]],
+    }
+    ob = summarize_orderbook(depth, last_price=100.05)
+    assert ob is not None
+    assert ob["best_bid"] == 100.0
+    assert ob["best_ask"] == 100.1
+    assert ob["spread_pct"] == 0.1
+    assert ob["book_bias"] == "BID_HEAVY"
+    assert ob["imbalance_ratio"] > 0.2
+
+    # OI delta tracking across scans
+    pipe = ScanPipeline()
+    assert pipe._compute_and_record_oi_delta("ETH_USDT", 1000.0, now_s=1000.0) is None
+    delta = pipe._compute_and_record_oi_delta("ETH_USDT", 1050.0, now_s=1900.0)
+    assert delta == {"oi_delta_pct": 5.0, "oi_delta_minutes": 15.0}

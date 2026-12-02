@@ -24,7 +24,7 @@ from ..schemas import AISetupDecision
 
 log = logging.getLogger(__name__)
 
-ANALYZER_PROMPT_VERSION = "v2"
+ANALYZER_PROMPT_VERSION = "v5"
 
 
 def _get_setting_map(db: Session | None) -> dict[str, str]:
@@ -331,10 +331,16 @@ async def analyze_market_snapshot(
         f"- dss_cross_up / dss_cross_down: cross DSS terhadap dss_signal yang sudah dihitung kode.\n"
         f"- structure_bias (HH_HL / LH_LL / MIXED_RANGE), ema21_slope_pct, ema50_slope_pct: arah struktur & kemiringan EMA.\n"
         f"- compact_candles_15: 15 candle closed terakhir format {{o,h,l,c,vr}} (vr = volume_ratio).\n"
-        f"- pivot_highs_recent / pivot_lows_recent (bars_ago), support_is_fallback / resistance_is_fallback (true = fallback min/max, bukan pivot asli; jangan dijadikan level kuat).\n"
+        f"- pivot_highs_recent / pivot_lows_recent (bars_ago), support_zones / resistance_zones (cluster S/R dengan jumlah sentuhan `touches`), nearest_support_touches / nearest_resistance_touches (level dengan touches >= 2 jauh lebih kuat dari pivot tunggal), support_is_fallback / resistance_is_fallback (true = fallback min/max, bukan pivot asli; jangan dijadikan level kuat).\n"
+        f"- adx14, plus_di14, minus_di14, adx_state (STRONG_TREND >=25 / WEAK_TREND 18-25 / CHOPPY_NO_TREND <18), chop14 (>61.8 choppy/ranging, <38.2 trending kuat): gunakan untuk memastikan kekuatan tren dan menghindari whipsaw.\n"
+        f"- daily_vwap, dist_to_vwap_pct, pdh (Previous Day High), pdl (Previous Day Low): level likuiditas institusional & magnet sweep/TP.\n"
         f"- level_candidates: kandidat SL/TP beserta R:R dari harga pasar yang sudah dihitung kode; prioritaskan memilih level dari sini dan jangan menghitung ulang secara bebas.\n"
-        f"- market_context.btc: bias BTC pada HTF/LTF yang sama; jika setup altcoin melawan bias BTC yang kuat, turunkan confidence.\n"
-        f"- market_ticker.open_interest_usdt, oi_to_volume_ratio, funding_rate_pct, funding_extreme: normalisasi OI & status funding.\n"
+        f"- market_context.btc & relative_strength_vs_btc (rs_1h_pct, rs_4h_pct, rs_bias: OUTPERFORMING/UNDERPERFORMING/NEUTRAL): untuk LONG altcoin utamakan yang OUTPERFORMING/searah BTC, untuk SHORT utamakan yang UNDERPERFORMING; jika melawan bias BTC kuat, turunkan confidence.\n"
+        f"- market_ticker.open_interest_usdt, oi_to_volume_ratio, oi_delta_pct (perubahan OI antar-scan: harga naik + OI naik = fresh trend; harga naik + OI turun = short covering/rawan fakeout), funding_rate_pct, funding_extreme, mark_index_basis_pct, last_fair_diff_pct: normalisasi OI, status funding, & deviasi harga.\n"
+        f"- session_context (session: ASIA/LONDON/NY_OVERLAP/NY_LATE, minutes_to_funding, funding_imminent): waspadai whipsaw sesi ASIA/NY_OVERLAP & hindari entry agresif saat funding_imminent=true dengan funding_extreme=true.\n"
+        f"- orderbook (spread_pct, imbalance_ratio [-1..+1], book_bias: BID_HEAVY/ASK_HEAVY/BALANCED, bila tersedia): hindari eksekusi jika spread_pct terlalu lebar atau tembok orderbook berlawanan ekstrem.\n"
+        f"- macro_tf (konteks timeframe makro 4H/1D bila tersedia: ema_bias, dist_to_ema200_pct, nearest_support/resistance, dist_to_support/resistance_pct): hindari LONG tepat di bawah resistance makro atau SHORT tepat di atas support makro.\n"
+        f"- Disiplin Entry LIMIT vs MARKET: SELALU prioritaskan entry_type='LIMIT' di area pullback/retest/S&R kunci untuk mencegah chasing; gunakan 'MARKET' HANYA jika konfirmasi A-Grade baru saja close sangat dekat level kunci (<= 0.3x atr14 LTF).\n"
         f"Instruksi Evaluasi Berurutan: Isi terlebih dahulu htf_analysis, ltf_trigger_analysis, dan checklist secara objektif "
         f"berdasarkan aturan strategi, baru kemudian tentukan market_regime, decision, level harga, dan confidence. "
         f"Aturan invalidation_reason: Untuk decision LONG/SHORT, WAJIB isi kondisi konkret yang membatalkan setup "
@@ -541,6 +547,133 @@ PAIR_RANKER_SYSTEM_PROMPT = (
     "mengindikasikan potensi squeeze/reversal. Hindari pair yang tampak sudah pump/dump ekstrem tanpa "
     "pola, terlalu sempit range-nya, atau bergerak acak. Jawab HANYA JSON valid."
 )
+
+
+CRITIC_SYSTEM_PROMPT = (
+    "Kamu adalah Senior Risk Manager (Devil's Advocate) untuk Crypto Futures MEXC. "
+    "Tugasmu BUKAN mencari alasan untuk masuk posisi, melainkan mencari CACAT FATAL pada kandidat setup "
+    "yang baru saja lolos tahap 1. Periksa secara kritis:\n"
+    "1. Apakah entry (terutama MARKET) mengejar harga atau masuk tepat di depan resistance mayor HTF/macro_tf (untuk LONG) "
+    "atau tepat di atas support mayor HTF/macro_tf (untuk SHORT)?\n"
+    "2. Apakah market terlalu choppy (adx14 < 18 / chop14 > 61.8) untuk strategi tren/breakout, atau SL terlalu rawan stop-hunt?\n"
+    "3. Apakah ada red flag derivatives/microstructure: funding_extreme + funding_imminent=true berlawanan, "
+    "oi_delta_pct bertentangan (short covering/fakeout), atau orderbook spread_pct terlalu lebar?\n"
+    "4. Apakah relative_strength_vs_btc altcoin sangat lemah (untuk LONG) / sangat kuat (untuk SHORT) melawan arah trade?\n"
+    "Aturan keputusan:\n"
+    "- Pilih 'REJECT' jika ada minimal 1 cacat fatal atau >= 2 red flag serius yang membuat setup rawan terkena SL cepat.\n"
+    "- Pilih 'APPROVE' jika struktur, level entry/SL/TP, dan konteks market secara keseluruhan sehat dan tidak ada cacat fatal.\n"
+    "Kembalikan HANYA JSON valid: "
+    '{"verdict":"APPROVE"|"REJECT","risk_flags":["<maks 4 poin singkat>"],"reason":"<ringkasan singkat Bahasa Indonesia maks 200 karakter>"}'
+)
+
+
+async def critique_trade_setup(
+    snapshot: dict[str, Any],
+    decision: AISetupDecision,
+    llm_config: dict[str, str],
+    client: Optional[httpx.AsyncClient] = None,
+    timeout_seconds: Optional[int] = None,
+    max_tokens: Optional[int] = None,
+) -> dict[str, Any]:
+    """Run Stage-2 Devil's Advocate critique on a candidate LONG/SHORT setup.
+
+    Returns {"verdict": "APPROVE"|"REJECT", "risk_flags": [...], "reason": "..."}.
+    Fail-open on transient API/parse errors so a critic hiccup does not drop valid setups.
+    """
+    api_key = llm_config.get("api_key", "").strip()
+    base_url = llm_config.get("base_url", "").strip()
+    model_id = llm_config.get("model_id", "").strip()
+    provider = llm_config.get("provider", "commandcode").strip()
+    if not api_key or not base_url:
+        return {"verdict": "APPROVE", "risk_flags": [], "reason": "Critic dilewati (konfigurasi LLM tidak lengkap)", "skipped": True}
+
+    compact_snap = {
+        "symbol": snapshot.get("symbol"),
+        "market_ticker": snapshot.get("market_ticker"),
+        "session_context": snapshot.get("session_context"),
+        "orderbook": snapshot.get("orderbook"),
+        "market_context": snapshot.get("market_context"),
+        "relative_strength_vs_btc": snapshot.get("relative_strength_vs_btc"),
+        "macro_tf": snapshot.get("macro_tf"),
+        "htf": {
+            k: (snapshot.get("htf_1h") or {}).get(k)
+            for k in (
+                "interval", "close", "ema_bias", "adx14", "chop14", "rsi14",
+                "structure_bias", "nearest_support", "nearest_resistance",
+                "dist_to_support_pct", "dist_to_resistance_pct", "daily_vwap", "pdh", "pdl",
+            )
+        },
+        "ltf": {
+            k: (snapshot.get("ltf_15m") or {}).get(k)
+            for k in (
+                "interval", "close", "ema_bias", "adx14", "chop14", "rsi14", "dss",
+                "atr14", "volume_ratio", "structure_bias", "swept_prior_low", "swept_prior_high",
+                "nearest_support", "nearest_resistance", "nearest_support_touches", "nearest_resistance_touches",
+            )
+        },
+    }
+    candidate_plan = {
+        "strategy_used": decision.strategy_used,
+        "decision": decision.decision,
+        "market_regime": decision.market_regime,
+        "entry_type": decision.entry_type,
+        "entry_price": decision.entry_price,
+        "stop_loss": decision.stop_loss,
+        "take_profit": decision.take_profit,
+        "risk_reward_ratio": decision.risk_reward_ratio,
+        "confidence": decision.confidence,
+        "rationale": decision.rationale,
+    }
+    user_msg = (
+        f"Evaluasi secara kritis kandidat setup berikut untuk {snapshot.get('symbol')}:\n"
+        f"KANDIDAT SETUP:\n{json.dumps(candidate_plan, ensure_ascii=False)}\n\n"
+        f"RINGKASAN MARKET:\n{json.dumps(compact_snap, ensure_ascii=False)}"
+    )
+    eff_max_tokens = min(1024, max(512, int(max_tokens if max_tokens is not None else settings.llm_max_tokens)))
+    payload: dict[str, Any] = {
+        "model": model_id,
+        "temperature": 0.0,
+        "max_tokens": eff_max_tokens,
+        "stream": False,
+        "messages": [
+            {"role": "system", "content": CRITIC_SYSTEM_PROMPT},
+            {"role": "user", "content": user_msg},
+        ],
+    }
+    headers = _build_headers(provider, api_key)
+
+    own_client = False
+    if client is None:
+        client = httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds or settings.llm_timeout_seconds))
+        own_client = True
+    try:
+        resp = await client.post(base_url, headers=headers, json={**payload, "response_format": {"type": "json_object"}})
+        if resp.status_code in (400, 422):
+            resp = await client.post(base_url, headers=headers, json=payload)
+        if resp.is_error:
+            log.warning("AI Critic HTTP %s on %s; fail-open APPROVE", resp.status_code, snapshot.get("symbol"))
+            return {"verdict": "APPROVE", "risk_flags": [], "reason": f"Critic error HTTP {resp.status_code}", "skipped": True}
+        raw = resp.json()
+        content, reasoning, _ = _extract_choice_fields(raw)
+        text = content or reasoning
+        if not text:
+            return {"verdict": "APPROVE", "risk_flags": [], "reason": "Critic response kosong", "skipped": True}
+        parsed = json.loads(_extract_json_content(text))
+        if not isinstance(parsed, dict):
+            return {"verdict": "APPROVE", "risk_flags": [], "reason": "Critic JSON bukan object", "skipped": True}
+        verdict = str(parsed.get("verdict") or "APPROVE").strip().upper()
+        if verdict not in {"APPROVE", "REJECT"}:
+            verdict = "APPROVE"
+        flags_raw = parsed.get("risk_flags")
+        flags = [str(f).strip()[:120] for f in flags_raw[:4]] if isinstance(flags_raw, list) else []
+        reason = str(parsed.get("reason") or "").strip()[:240]
+        return {"verdict": verdict, "risk_flags": flags, "reason": reason, "skipped": False}
+    except Exception as exc:
+        log.warning("AI Critic failed on %s (%s); fail-open APPROVE", snapshot.get("symbol"), exc)
+        return {"verdict": "APPROVE", "risk_flags": [], "reason": f"Critic error: {str(exc)[:120]}", "skipped": True}
+    finally:
+        if own_client:
+            await client.aclose()
 
 
 def _compact_candidate(c: dict[str, Any]) -> dict[str, Any]:

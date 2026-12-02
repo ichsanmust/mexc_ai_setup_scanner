@@ -441,6 +441,20 @@ class MexcPublicClient:
             log.debug("Could not fetch funding rate for %s: %s", symbol, exc)
         return None
 
+    async def get_depth(self, symbol: str, limit: int = 20) -> Optional[dict[str, Any]]:
+        """Fetch orderbook depth snapshot from /api/v1/contract/depth/{symbol}."""
+        try:
+            data = await self._get_json(
+                f"/api/v1/contract/depth/{symbol}",
+                params={"limit": max(5, min(100, int(limit)))},
+                retries=1,
+            )
+            if isinstance(data, dict) and (data.get("bids") or data.get("asks")):
+                return data
+        except Exception as exc:
+            log.debug("Could not fetch depth for %s: %s", symbol, exc)
+        return None
+
 
 def parse_mexc_kline_payload(data: Any, limit: int | None = None) -> list[dict[str, Any]]:
     """Normalize MEXC array-of-arrays/dict kline format into sorted candle dicts."""

@@ -128,9 +128,9 @@ def _evaluate_style(
         bull_score += 2
     elif htf_ema == "BEARISH_ALIGNED":
         bear_score += 2
-    if htf_struct == "BULLISH":
+    if htf_struct in {"HH_HL", "BULLISH"}:
         bull_score += 1
-    elif htf_struct == "BEARISH":
+    elif htf_struct in {"LH_LL", "BEARISH"}:
         bear_score += 1
     if htf_slope > 0.08:
         bull_score += 1

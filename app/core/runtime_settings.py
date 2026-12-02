@@ -30,6 +30,9 @@ RUNTIME_SETTING_KEYS = [
     "max_atr_pct",
     "min_confidence",
     "risk_profile",
+    "sl_cooldown_minutes",
+    "max_active_same_direction",
+    "ai_critic_enabled",
     "auto_pair_min_volume",
     "auto_use_ai_ranking",
 ]
@@ -168,4 +171,11 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         "max_atr_pct": _parse_float(rows.get("max_atr_pct"), settings.max_atr_pct, 0.1, 100.0),
         "min_confidence": _parse_int(rows.get("min_confidence"), settings.min_confidence, 0, 100),
         "risk_profile": _parse_risk_profile(rows.get("risk_profile"), settings.risk_profile),
+        "sl_cooldown_minutes": _parse_int(
+            rows.get("sl_cooldown_minutes"), settings.sl_cooldown_minutes, 0, 1440
+        ),
+        "max_active_same_direction": _parse_int(
+            rows.get("max_active_same_direction"), settings.max_active_same_direction, 0, 50
+        ),
+        "ai_critic_enabled": _parse_bool(rows.get("ai_critic_enabled"), settings.ai_critic_enabled),
     }

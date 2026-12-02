@@ -1045,6 +1045,31 @@
                   <input id="cfg-min-confidence" type="number" min="0" max="100" value="75" />
                 </div>
               </div>
+              <div class="settings-grid-2" style="margin-top: 10px;">
+                <div>
+                  <label for="cfg-sl-cooldown-minutes">
+                    SL Cooldown per Simbol (Menit)
+                    <button type="button" class="info-btn" data-info-title="SL Cooldown per Simbol" data-info="Jeda waktu (0–1440 menit) melarang setup baru pada pair yang baru saja kena HIT_SL/CLOSED_MANUAL_CL agar terhindar dari chop loop. Isi 0 untuk nonaktif.">i</button>
+                  </label>
+                  <input id="cfg-sl-cooldown-minutes" type="number" min="0" max="1440" value="90" />
+                </div>
+                <div>
+                  <label for="cfg-max-active-same-dir">
+                    Maks Pair Aktif Searah
+                    <button type="button" class="info-btn" data-info-title="Maks Pair Aktif Searah" data-info="Batas maksimal jumlah simbol berbeda yang aktif bersamaan pada arah yang sama (LONG atau SHORT) untuk mencegah risiko terkorelasi BTC. Isi 0 untuk tanpa batas.">i</button>
+                  </label>
+                  <input id="cfg-max-active-same-dir" type="number" min="0" max="50" value="5" />
+                </div>
+              </div>
+              <div style="margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border);">
+                <label class="checkbox-inline" style="margin-top: 2px;">
+                  <input id="cfg-ai-critic-enabled" type="checkbox" />
+                  <span>
+                    <strong>AI Second-Opinion / Critic (Tahap 2)</strong>
+                    <button type="button" class="info-btn" data-info-title="AI Second-Opinion / Critic" data-info="Menjalankan verifikasi AI tahap ke-2 (Devil's Advocate) khusus pada kandidat yang sudah lolos LONG/SHORT untuk menyaring cacat fatal (dekat S/R makro, choppy, spread lebar, atau funding/OI berlawanan) sebelum disimpan.">i</button>
+                  </span>
+                </label>
+              </div>
             </div>
           </div>
 

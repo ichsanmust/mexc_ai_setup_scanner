@@ -10,14 +10,14 @@ Jika F1 atau F2 dilanggar, kembalikan NO_TRADE dan jelaskan pelanggaran filter d
 
 ATURAN EVALUASI KETAT:
 1. Deteksi Kompresi & Level Kunci:
-   - Cari kondisi konsolidasi/harga yang mendekati resistance kunci (untuk potensi LONG) atau support kunci (untuk potensi SHORT) pada HTF dan LTF (sesuai field `interval`). Kompresi ketat (`compression_ratio` rendah) menjadi bonus konfluensi kuat.
-   - Perhatikan konteks derivatives: funding_rate yang tidak ekstrem berlawanan secara crowding dan open_interest (hold_vol) yang sehat mendukung kelanjutan ekspansi.
+   - Cari kondisi konsolidasi/harga yang mendekati resistance kunci (`resistance_zones` dengan `touches >= 2` / `pdh` untuk potensi LONG) atau support kunci (`support_zones` dengan `touches >= 2` / `pdl` untuk potensi SHORT) pada HTF dan LTF (sesuai field `interval`). Kompresi ketat (`compression_ratio` rendah) diikuti kenaikan `adx14` (>= 20) serta `relative_strength_vs_btc` searah menjadi bonus konfluensi kuat.
+   - Perhatikan konteks derivatives & microstructure: funding_rate tidak ekstrem berlawanan, `mark_index_basis_pct` wajar, `open_interest` + `oi_delta_pct` mendukung ekspansi (harga naik + OI naik = fresh breakout), `orderbook.spread_pct` rapat, serta waspadai `session_context.funding_imminent`.
 2. Syarat Konfirmasi Breakout (Wajib vs Konfluensi):
    - Syarat Wajib: Harus ada close candle tegas di luar level resistance/support kunci (bukan sekadar jarum/wick palsu), serta Volume Ratio LTF >= 1.2x (bila < 1.2x anggap lemah -> NO_TRADE).
-   - Konfluensi A-Grade (confidence 80+): `volume_ratio >= 1.5`, RSI 14 sehat (tidak > 82 LONG atau < 18 SHORT), serta body candle dominan tanpa wick penolakan besar.
+   - Konfluensi A-Grade (confidence 80+): `volume_ratio >= 1.5`, RSI 14 sehat (tidak > 82 LONG atau < 18 SHORT), posisi searah `daily_vwap`, serta body candle dominan tanpa wick penolakan besar.
    - Setup B-Grade (confidence 70–79): Breakout valid dengan `volume_ratio` antara `1.20–1.49` atau retest dangkal di level yang ditembus selama R:R tetap >= 2.0.
 3. Penentuan Level Eksekusi:
-   - Entry Price: di area penutupan breakout atau retest dangkal batas level yang ditembus.
+   - Entry Price: SELALU prioritaskan `entry_type="LIMIT"` di area retest level kunci yang baru ditembus agar tidak mengejar harga; gunakan `entry_type="MARKET"` HANYA jika breakout A-Grade baru saja close sangat dekat level tembus (`<= 0.3x atr14 LTF`).
    - Stop Loss: di dalam area range konsolidasi / di balik level breakout dengan buffer ATR (sekitar 0.4x–0.6x ATR) agar aman dari noise.
    - Take Profit: berdasarkan proyeksi lebar range konsolidasi atau area likuiditas / resistance-support mayor berikutnya.
    - Minimum Risk-to-Reward Ratio (R:R) wajib >= 2.0. Jika tidak mencapai 2.0 secara realistis, wajib NO_TRADE.

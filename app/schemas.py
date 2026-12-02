@@ -427,6 +427,9 @@ class ScannerSettingsOut(BaseModel):
     max_atr_pct: float
     min_confidence: int
     risk_profile: Literal["CONSERVATIVE", "MODERATE", "AGGRESSIVE"] = "CONSERVATIVE"
+    sl_cooldown_minutes: int = 90
+    max_active_same_direction: int = 5
+    ai_critic_enabled: bool = False
 
 
 class ScannerSettingsUpdate(BaseModel):
@@ -456,6 +459,9 @@ class ScannerSettingsUpdate(BaseModel):
     max_atr_pct: Optional[float] = Field(default=None, ge=0.1, le=100.0)
     min_confidence: Optional[int] = Field(default=None, ge=0, le=100)
     risk_profile: Optional[Literal["CONSERVATIVE", "MODERATE", "AGGRESSIVE"]] = None
+    sl_cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
+    max_active_same_direction: Optional[int] = Field(default=None, ge=0, le=50)
+    ai_critic_enabled: Optional[bool] = None
 
 
 class StrategyCreate(BaseModel):
