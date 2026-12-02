@@ -561,6 +561,29 @@ def _compact_candidate(c: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _recover_picks_from_truncated_json(text: str) -> list[dict[str, Any]]:
+    """Salvage complete `{"symbol": ..., "reason": ...}` objects from truncated JSON output."""
+    decoder = json.JSONDecoder()
+    recovered: list[dict[str, Any]] = []
+    idx = 0
+    n = len(text)
+    while idx < n:
+        pos = text.find("{", idx)
+        if pos == -1:
+            break
+        try:
+            obj, end = decoder.raw_decode(text, pos)
+        except ValueError:
+            idx = pos + 1
+            continue
+        if isinstance(obj, dict) and "symbol" in obj:
+            recovered.append(obj)
+            idx = end
+        else:
+            idx = pos + 1
+    return recovered
+
+
 async def rank_pairs_with_ai(
     candidates: list[dict[str, Any]],
     pick_n: int,
@@ -603,14 +626,17 @@ async def rank_pairs_with_ai(
         f"Pilih maksimal {pick_n} pair terbaik (urut dari paling menjanjikan) dari kandidat berikut.\n"
         f"'rule_score' adalah skor peluang berbasis rumus (0-100) sebagai referensi, bukan keharusan.\n"
         f"{btc_section}"
-        f"Kembalikan HANYA JSON: "
-        f'{{"picks":[{{"symbol":"<SYMBOL dari kandidat>","reason":"<alasan singkat maks 140 karakter>"}}]}}\n\n'
+        f"Kembalikan HANYA JSON kompak (tanpa komentar/markdown): "
+        f'{{"picks":[{{"symbol":"<SYMBOL dari kandidat>","reason":"<alasan singkat maks 100 karakter>"}}]}}\n\n'
         f"KANDIDAT:\n{json.dumps([_compact_candidate(c) for c in candidates], ensure_ascii=False)}"
     )
+    configured_max = int(max_tokens if max_tokens is not None else settings.llm_max_tokens)
+    needed_max = max(2048, pick_n * 120 + 1024)
+    effective_max_tokens = min(8192, max(configured_max, needed_max))
     payload: dict[str, Any] = {
         "model": model_id,
         "temperature": 0.2,
-        "max_tokens": max(1024, min(8192, int(max_tokens if max_tokens is not None else settings.llm_max_tokens))),
+        "max_tokens": effective_max_tokens,
         "stream": False,
         "messages": [
             {"role": "system", "content": PAIR_RANKER_SYSTEM_PROMPT},
@@ -637,7 +663,16 @@ async def rank_pairs_with_ai(
         try:
             parsed = json.loads(_extract_json_content(text))
         except ValueError as exc:
-            raise RuntimeError(f"Ranking pair AI bukan JSON valid: {exc}") from exc
+            recovered = _recover_picks_from_truncated_json(text)
+            if recovered:
+                log.warning(
+                    "AI pair ranking JSON truncated (%s); recovered %s complete picks.",
+                    exc,
+                    len(recovered),
+                )
+                parsed = {"picks": recovered}
+            else:
+                raise RuntimeError(f"Ranking pair AI bukan JSON valid: {exc}") from exc
     finally:
         if own_client:
             await client.aclose()

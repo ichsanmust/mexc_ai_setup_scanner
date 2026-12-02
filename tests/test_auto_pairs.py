@@ -204,3 +204,29 @@ async def test_get_active_usdt_contracts_crypto_only(monkeypatch):
 
     all_active = await client.get_active_usdt_contracts(crypto_only=False)
     assert [c["symbol"] for c in all_active] == ["BTC_USDT", "NEW_USDT", "NVIDIA_USDT", "XAU_USDT", "EUR_USDT"]
+
+
+@pytest.mark.asyncio
+async def test_rank_pairs_with_ai_recovers_truncated_json_and_scales_max_tokens():
+    from app.ai.analyzer import rank_pairs_with_ai
+
+    captured_payloads: list[dict] = []
+
+    class _CapturingClient(_FakeClient):
+        async def post(self, url, headers=None, json=None):
+            captured_payloads.append(json or {})
+            return await super().post(url, headers=headers, json=json)
+
+    # Simulate output truncated mid-way through the 3rd pick (like finish_reason=length)
+    truncated = (
+        '{"picks":['
+        '{"symbol":"B_USDT","reason":"momentum kuat"},'
+        '{"symbol":"A_USDT","reason":"likuiditas tinggi"},'
+        '{"symbol":"C_USDT","reason":"terpotong di tengah'
+    )
+    cands = _cands(*[f"P{i}_USDT" for i in range(30)], "A_USDT", "B_USDT", "C_USDT")
+    client = _CapturingClient(truncated)
+    picks, _ = await rank_pairs_with_ai(cands, 30, _LLM, client=client, max_tokens=1500)
+
+    assert [p["symbol"] for p in picks] == ["B_USDT", "A_USDT"]
+    assert captured_payloads[0]["max_tokens"] >= 4624
