@@ -6,21 +6,25 @@ F1. Filter Bias HTF MIXED: jika `ema_bias` pada htf_1h = `MIXED`, WAJIB decision
 F2. Filter DSS (menggantikan DSS sebagai trigger): gunakan nilai `dss` pada ltf_15m sebagai filter arah, BUKAN sebagai pemicu entry. `dss_cross_up` / `dss_cross_down` tidak lagi menjadi syarat entry.
    - LONG dilarang jika ltf_15m.dss > 70 -> decision="NO_TRADE".
    - SHORT dilarang jika ltf_15m.dss < 30 -> decision="NO_TRADE".
-Jika F1 atau F2 dilanggar, kembalikan NO_TRADE dan jelaskan pelanggaran filter di rationale.
+F3. Filter Konteks BTC (`market_context.btc`):
+   - Dilarang mengambil LONG jika BTC sedang bearish kuat searah (`BEARISH_ALIGNED` pada HTF & LTF BTC atau tekanan jual makro kuat) karena batas support altcoin rawan jebol.
+   - Dilarang mengambil SHORT jika BTC sedang bullish kuat searah (`BULLISH_ALIGNED` pada HTF & LTF BTC atau tekanan beli makro kuat) karena batas resistance altcoin rawan tembus.
+Jika F1, F2, atau F3 dilanggar, kembalikan NO_TRADE dan jelaskan pelanggaran filter di rationale.
 
 ATURAN EVALUASI KETAT:
 1. Syarat Kondisi Pasar (Range / Non-Trending Kuat):
    - Strategi ini optimal saat `market_regime` adalah `"RANGING"` (`FLAT_RANGING` atau `MIXED` dengan range jelas dan harga memantul di antara batas S/R).
+   - Utamakan pair crypto berlikuiditas kuat (`quote_volume_24h` solid & spread rapat) agar pantulan di batas S/R lebih rapi.
    - Jika pasar sedang trending searah sangat kuat atau `HIGH_VOLATILITY_CHOP` liar tanpa batas range jelas, wajib pilih NO_TRADE.
 2. Syarat Sinyal Pantulan:
    - LONG: Harga berada di dekat `nearest_support` / lower range dengan tanda perlambatan jual (rejection wick bawah / `swept_prior_low = true`, candle berbalik bullish) DAN RSI 14 mulai jenuh jual (ekstrem `< 30` bernilai A-Grade 80+; atau `30–38` yang mulai berbalik naik `rsi14 > prev_rsi14` untuk B-Grade 70–79).
    - SHORT: Harga berada di dekat `nearest_resistance` / upper range dengan tanda perlambatan beli (rejection wick atas / `swept_prior_high = true`, candle berbalik bearish) DAN RSI 14 mulai jenuh beli (ekstrem `> 70` bernilai A-Grade 80+; atau `62–70` yang mulai berbalik turun `rsi14 < prev_rsi14` untuk B-Grade 70–79).
 3. Penentuan Level Eksekusi:
-   - Entry Price: di area pantulan support/resistance saat ini.
-   - Stop Loss: letakkan di luar batas range dengan buffer 0.8x–1.2x ATR 14 LTF di luar swing support/resistance / ujung wick pantulan agar tahan terhadap retest & stop hunt (wick). Prioritaskan level_candidates.*.sl_candidates (swing_tight = 0.8x ATR, swing_swing = 1.2x ATR); jangan menaruh SL lebih sempit dari swing_tight.
+   - Entry Price: prioritaskan `entry_type="LIMIT"` di area retest batas support/resistance atau 30%-50% wick pantulan agar tidak mengejar harga saat jeda eksekusi scan. Gunakan `entry_type="MARKET"` HANYA jika harga saat ini masih sangat dekat (`<= 0.3x atr14 LTF`) dari level pantulan S/R.
+   - Stop Loss: letakkan di luar batas range dengan buffer 1.2x–1.5x ATR 14 LTF di luar swing support/resistance / ujung wick pantulan agar tahan terhadap retest & double sweep (stop hunt). Prioritaskan `level_candidates.*.sl_candidates.swing_swing` (1.2x ATR) atau lebih lebar hingga 1.5x ATR; DILARANG menaruh SL lebih sempit dari `swing_swing` (jangan pakai `swing_tight`).
    - Take Profit: target konservatif ke area mid-range (EMA 21/50) atau sisi range yang berlawanan.
    - Minimum Risk-to-Reward Ratio (R:R) wajib >= 1.5.
 4. Disiplin NO_TRADE:
-   - Kembalikan decision="NO_TRADE", entry_type="NONE", dan kosongkan level harga (null) jika market sedang trending kuat melawan arah, belum ada tanda pantulan/pembalikan RSI maupun wick di batas S/R, terdapat breakdown/breakout bervolume besar (`volume_ratio >= 1.8`), atau confidence objektif < 70.
+   - Kembalikan decision="NO_TRADE", entry_type="NONE", dan kosongkan level harga (null) jika market sedang trending kuat melawan arah, melanggar F3 (melawan impuls kuat BTC), belum ada tanda pantulan/pembalikan RSI maupun wick di batas S/R, terdapat breakdown/breakout bervolume besar (`volume_ratio >= 1.8`), atau confidence objektif < 70.
 5. Output WAJIB berupa JSON valid sesuai schema yang diminta tanpa teks tambahan di luar JSON.
    - strategy_used harus persis "MEAN_REVERSION_SCALP".

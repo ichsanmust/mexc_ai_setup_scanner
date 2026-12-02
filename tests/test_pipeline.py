@@ -160,9 +160,14 @@ async def test_pipeline_marks_run_failed_when_all_ai_calls_error(db_session, mon
 
 @pytest.mark.asyncio
 async def test_pipeline_multi_strategy_resolves_per_strategy_timeframes_and_deduplicates_klines(db_session, monkeypatch):
+    from app.models import Strategy
+
     db, TestingSessionLocal, _ = db_session
     key_row = db.query(AppSetting).filter(AppSetting.key == "commandcode_api_key").first()
     key_row.value = "test-cmd-key"
+    mr_row = db.query(Strategy).filter(Strategy.name == "MEAN_REVERSION_SCALP").first()
+    mr_row.suggested_htf = "Min30"
+    mr_row.suggested_ltf = "Min5"
     db.commit()
 
     from app.core import pipeline as pipeline_mod
@@ -248,9 +253,14 @@ async def test_pipeline_multi_strategy_resolves_per_strategy_timeframes_and_dedu
 
 @pytest.mark.asyncio
 async def test_pipeline_single_strategy_also_uses_per_strategy_timeframe(db_session, monkeypatch):
+    from app.models import Strategy
+
     db, TestingSessionLocal, _ = db_session
     key_row = db.query(AppSetting).filter(AppSetting.key == "commandcode_api_key").first()
     key_row.value = "test-cmd-key"
+    mr_row = db.query(Strategy).filter(Strategy.name == "MEAN_REVERSION_SCALP").first()
+    mr_row.suggested_htf = "Min30"
+    mr_row.suggested_ltf = "Min5"
     db.commit()
 
     from app.core import pipeline as pipeline_mod
