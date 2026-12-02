@@ -210,33 +210,31 @@ CREATE TABLE IF NOT EXISTS `order_executions` (
 
 -- Seed awal model AI & pengaturan provider
 INSERT IGNORE INTO `ai_models` (`name`, `model_id`, `provider`, `description`, `is_active`, `is_custom`) VALUES
-('Gemini 2.5 Flash (Command Code)', 'google/gemini-2.5-flash', 'commandcode', 'Cepat dan akurat untuk analisis JSON terstruktur multi-pair.', 1, 0),
-('GPT-4o Mini (Command Code)', 'openai/gpt-4o-mini', 'commandcode', 'Model ringan dan konsisten untuk output JSON Schema ketat.', 0, 0),
-('Claude 3.5 Sonnet (Command Code)', 'anthropic/claude-3.5-sonnet', 'commandcode', 'Penalaran teknikal mendalam untuk konfirmasi struktur multi-timeframe.', 0, 0),
+('anthropic/claude-sonnet-5-5', 'anthropic/claude-sonnet-5-5', 'commandcode', 'anthropic/claude-sonnet-5-5', 0, 0),
 ('Google Gemini 2.5 Flash (OpenRouter)', 'google/gemini-2.5-flash', 'openrouter', 'Rekomendasi cepat & hemat token melalui OpenRouter.', 0, 0),
-('OpenAI GPT-4o Mini (OpenRouter)', 'openai/gpt-4o-mini', 'openrouter', 'Model cepat OpenAI via OpenRouter dengan dukungan JSON Schema.', 0, 0),
 ('DeepSeek Chat V3 (OpenRouter)', 'deepseek/deepseek-chat-v3-0324', 'openrouter', 'Alternatif reasoning kuantitatif hemat biaya via OpenRouter.', 0, 0),
 ('Anthropic Claude 3.7 Sonnet (OpenRouter)', 'anthropic/claude-3.7-sonnet', 'openrouter', 'Model penalaran tinggi untuk filtering setup ketat.', 0, 0),
-('OpenRouter Free Router [Free]', 'openrouter/free', 'openrouter', 'Free - Router otomatis ke model gratis yang tersedia (mendukung structured_outputs & response_format).', 0, 0),
-('Google Gemma 4 31B [Free]', 'google/gemma-4-31b-it:free', 'openrouter', 'Free - Google Gemma 4 31B gratis, mendukung response_format & context 262k.', 0, 0),
-('Google Gemma 4 26B A4B [Free]', 'google/gemma-4-26b-a4b-it:free', 'openrouter', 'Free - Google Gemma 4 26B MoE cepat & gratis, mendukung response_format.', 0, 0),
-('Ling 3.2 Flash [Free]', 'inclusionai/ling-3.2-flash:free', 'openrouter', 'Free - Gratis, mendukung response_format & structured_outputs (context 1M).', 0, 0),
-('NVIDIA Nemotron 3.5 Lightning [Free]', 'nvidia/nemotron-3.5-lightning:free', 'openrouter', 'Free - Gratis, inferensi cepat (fallback JSON prompt).', 0, 0),
-('NVIDIA Nemotron 3 Ultra [Free]', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'openrouter', 'Free - Gratis, model reasoning besar (fallback JSON prompt).', 0, 0),
 ('anthropic/claude-haiku-5.5', 'anthropic/claude-haiku-5.5', 'openrouter', NULL, 0, 1),
 ('deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash-1017', 'custom', 'Flash', 0, 1),
 ('deepseek/deepseek-v3.2', 'deepseek/deepseek-v3.2', 'custom', 'Menengah', 0, 1),
+('NVIDIA Nemotron 3 Ultra [Free]', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'openrouter', 'Free - Gratis, model reasoning besar (fallback JSON prompt).', 0, 0),
 ('deepseek/deepseek-v4-pro-20260423', 'deepseek/deepseek-v4-pro-20260423', 'custom', 'Terbaik', 0, 1),
 ('qwen/qwen3.5-397b-a17b', 'qwen/qwen3.5-397b-a17b', 'custom', 'Terbaik', 0, 1),
 ('qwen/qwen3-next-80b-a3b-instruct', 'qwen/qwen3-next-80b-a3b-instruct', 'custom', 'Seimbang', 0, 1),
 ('qwen/qwen3.6-35b-a3b', 'qwen/qwen3.6-35b-a3b', 'custom', 'Terbaik', 0, 1),
 ('qwen/qwen3.8-27b', 'qwen/qwen3.8-27b', 'custom', 'Menengah', 0, 1),
-('qwen/qwen3.8-flash', 'qwen/qwen3.8-flash', 'commandcode', 'flash', 0, 1),
-('qwen/qwen3.6-35b-a3b', 'qwen/qwen3.6-35b-a3b', 'commandcode', NULL, 0, 1);
+('qwen/qwen3.8-flash', 'qwen/qwen3.8-flash', 'custom', 'Flash', 0, 1),
+('qwen/qwen3-30b-a3b', 'qwen/qwen3-30b-a3b', 'custom', 'qwen/qwen3-30b-a3b', 0, 1),
+('deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash', 'commandcode', 'deepseek/deepseek-v4.1-flash', 0, 1),
+('anthropic/claude-haiku-5-5', 'anthropic/claude-haiku-5-5', 'commandcode', 'anthropic/claude-haiku-5-5', 1, 1),
+('qwen/qwen3.8-27b', 'qwen/qwen3.8-27b', 'commandcode', 'qwen/qwen3.8-27b', 0, 1),
+('qwen/qwen3.8-flash', 'qwen/qwen3.8-flash', 'commandcode', 'qwen/qwen3.8-flash', 0, 1),
+('qwen/qwen3.7-plus', 'qwen/qwen3.7-plus', 'commandcode', 'qwen/qwen3.7-plus', 0, 1);
 
 INSERT IGNORE INTO `app_settings` (`key`, `value`, `description`) VALUES
 ('llm_active_provider', 'commandcode', 'Provider LLM aktif: commandcode, openrouter, atau custom'),
 ('commandcode_base_url', 'https://api.commandcode.ai/provider/v1/chat/completions', 'Endpoint Chat Completions untuk Command Code AI'),
+('commandcode_api_format', 'auto', 'Format API Command Code (auto / openai_chat / anthropic_messages / openai_responses)'),
 ('commandcode_api_key', '', 'API Key Command Code AI'),
 ('openrouter_base_url', 'https://openrouter.ai/api/v1/chat/completions', 'Endpoint Chat Completions untuk OpenRouter'),
 ('openrouter_api_key', '', 'API Key OpenRouter'),

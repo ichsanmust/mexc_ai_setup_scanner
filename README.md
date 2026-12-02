@@ -157,6 +157,11 @@ Setelah aplikasi berjalan pada port default `8001`:
 ### B. Pengaturan Aplikasi (`Settings & AI`)
 1. Buka `http://127.0.0.1:8001` di browser, klik tab **`Settings & AI`** di menu atas.
 2. Di tab **AI Provider & Models**: pilih provider (**Command Code AI**, **OpenRouter**, atau **Custom**), isi API Key, aktifkan model, lalu klik **Test Connection**.
+   - **Command Code AI — Multi-Format Adapter (`commandcode_api_format`):** mendukung pilihan **API Format / Compatibility** langsung di kartu Command Code AI:
+     - **`Auto (Deteksi dari Model)`** *(default)*: otomatis mengarahkan model `anthropic/*` / `claude*` ke endpoint **Anthropic Messages** (`/v1/messages`, `system` di top-level, header `anthropic-version: 2023-06-01`, otomatis menghapus prefix `anthropic/`) dan model lain (Qwen, DeepSeek, Gemini, GLM, Kimi, dll.) ke **OpenAI Chat Completions** (`/v1/chat/completions`).
+     - **`OpenAI Chat Completions`**, **`Anthropic Messages`**, dan **`OpenAI Responses`** (`/v1/responses`): pilihan override manual bila dibutuhkan.
+     - **Base URL Fleksibel:** dapat diisi ringkas (`https://api.commandcode.ai/provider` atau `https://api.commandcode.ai/provider/v1`) maupun lengkap (`.../v1/chat/completions`); backend otomatis melengkapi path sesuai format aktif.
+     - **Proteksi `temperature`:** otomatis tidak mengirim `temperature` pada model Claude seri 5 (`claude-*-5*`) serta melakukan retry otomatis tanpa `temperature` jika ada model lain yang menolak parameter tersebut. *(Pengaturan **OpenRouter** & **Custom** tetap berjalan terpisah dan tidak terpengaruh.)*
 3. Di tab **Scanner, MEXC & Risk Guard**:
    > **Perubahan Parameter Global → Per-Strategi:** Parameter global **HTF Interval**, **LTF Interval**, **Kline Limit (Candles)**, dan **Setup Expiry (Jam)** telah **dihilangkan dari pengaturan global** karena tiap strategi punya kebutuhan timeframe, panjang candle indikator, dan durasi trade berbeda. Keempatnya kini diatur **per strategi** di tabel **Kelola Strategi & Prompt Aturan AI**.
 
