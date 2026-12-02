@@ -522,8 +522,10 @@ async def _sync_mexc_orders_for_setups(
                         at_dt=now,
                     )
 
-                    # Opsi B: Automatically place Limit Close 50% on MEXC once LIMIT entry is filled
-                    if order.auto_tp50_bep and not order.tp50_order_id and settings.mexc_trading_enabled:
+                    # Opsi B: Handle Auto TP50+BEP vs Auto SL->BEP only once LIMIT entry is filled
+                    raw_mode = (getattr(order, "auto_tp50_mode", None) or "").strip().upper()
+                    auto_mode = raw_mode if raw_mode in ("SL_BEP_ONLY", "TP50_AND_BEP") else ("TP50_AND_BEP" if order.auto_tp50_bep else "NONE")
+                    if auto_mode in ("SL_BEP_ONLY", "TP50_AND_BEP") and settings.mexc_trading_enabled:
                         try:
                             detail = await client.get_contract_detail(order.symbol)
                             price_unit = float(detail.get("priceUnit") or 0.0001)
@@ -532,45 +534,56 @@ async def _sync_mexc_orders_for_setups(
                             tp_pct = bep_suggest_tp_pct if bep_suggest_tp_pct > 0 else 50
                             tp50_px = compute_tp50_price(fill_px, float(order.take_profit), price_unit, tp_pct=tp_pct)
                             order.tp50_target_price = Decimal(f"{tp50_px:.8f}")
-                            close_vol = compute_partial_close_vol(float(order.vol), vol_unit, min_vol)
-                            if close_vol > 0:
-                                close_side_int = 4 if order.side == "OPEN_LONG" else 2
-                                open_type_int = 1 if order.open_type == "ISOLATED" else 2
-                                tp50_resp = await client.submit_order(
-                                    symbol=order.symbol,
-                                    price=tp50_px,
-                                    vol=close_vol,
-                                    side=close_side_int,
-                                    order_type=1,  # LIMIT close
-                                    open_type=open_type_int,
-                                    leverage=int(order.leverage),
-                                    external_oid=f"tp50_{setup.id}_{int(time.time() * 1000)}",
-                                )
-                                tp50_oid = (
-                                    str(tp50_resp.get("orderId") or tp50_resp.get("data") or tp50_resp)
-                                    if isinstance(tp50_resp, dict)
-                                    else str(tp50_resp)
-                                )
-                                order.tp50_order_id = tp50_oid
+
+                            if auto_mode == "TP50_AND_BEP" and not order.tp50_order_id:
+                                close_vol = compute_partial_close_vol(float(order.vol), vol_unit, min_vol)
+                                if close_vol > 0:
+                                    close_side_int = 4 if order.side == "OPEN_LONG" else 2
+                                    open_type_int = 1 if order.open_type == "ISOLATED" else 2
+                                    tp50_resp = await client.submit_order(
+                                        symbol=order.symbol,
+                                        price=tp50_px,
+                                        vol=close_vol,
+                                        side=close_side_int,
+                                        order_type=1,  # LIMIT close
+                                        open_type=open_type_int,
+                                        leverage=int(order.leverage),
+                                        external_oid=f"tp50_{setup.id}_{int(time.time() * 1000)}",
+                                    )
+                                    tp50_oid = (
+                                        str(tp50_resp.get("orderId") or tp50_resp.get("data") or tp50_resp)
+                                        if isinstance(tp50_resp, dict)
+                                        else str(tp50_resp)
+                                    )
+                                    order.tp50_order_id = tp50_oid
+                                    _append_setup_history(
+                                        setup,
+                                        event="MEXC_TP50_ORDER_PLACED",
+                                        status=setup.status,
+                                        price=tp50_px,
+                                        note=f"Auto Partial TP 50% Limit dipasang di MEXC @ {tp50_px:g} ({close_vol:g} kontrak, id={tp50_oid})",
+                                        at_dt=now,
+                                    )
+                                else:
+                                    _append_setup_history(
+                                        setup,
+                                        event="MEXC_TP50_ORDER_PLACED",
+                                        status=setup.status,
+                                        price=tp50_px,
+                                        note=f"Vol ({float(order.vol):g} kontrak) terlalu kecil untuk dibagi 50% — Auto SL→BEP tetap aktif @ {tp50_px:g}",
+                                        at_dt=now,
+                                    )
+                            elif auto_mode == "SL_BEP_ONLY":
                                 _append_setup_history(
                                     setup,
-                                    event="MEXC_TP50_ORDER_PLACED",
+                                    event="MEXC_AUTO_BEP_ARMED",
                                     status=setup.status,
                                     price=tp50_px,
-                                    note=f"Auto Partial TP 50% Limit dipasang di MEXC @ {tp50_px:g} ({close_vol:g} kontrak, id={tp50_oid})",
-                                    at_dt=now,
-                                )
-                            else:
-                                _append_setup_history(
-                                    setup,
-                                    event="MEXC_TP50_ORDER_PLACED",
-                                    status=setup.status,
-                                    price=tp50_px,
-                                    note=f"Vol ({float(order.vol):g} kontrak) terlalu kecil untuk dibagi 50% — Auto SL→BEP tetap aktif @ {tp50_px:g}",
+                                    note=f"Auto SL→BEP aktif (tanpa Limit Partial TP) — target TP {tp_pct}% @ {tp50_px:g}",
                                     at_dt=now,
                                 )
                         except Exception as tp50_exc:
-                            log.warning("Tracker failed to place Auto TP 50%% limit for %s: %s", order.symbol, tp50_exc)
+                            log.warning("Tracker failed to arm Auto TP50/BEP for %s: %s", order.symbol, tp50_exc)
 
                     setup.updated_at = now
                     managed_ids.add(setup_id)
@@ -687,9 +700,11 @@ async def _sync_mexc_orders_for_setups(
                                     )
                                     setup.updated_at = now
 
-                    # 3) Opsi B: Auto move SL -> BEP (+0.1% fee buffer) once TP 50% Limit filled or price reached target
+                    # 3) Auto move SL -> BEP (+0.1% fee buffer) once TP target reached (both SL_BEP_ONLY & TP50_AND_BEP)
+                    raw_active_mode = (getattr(order, "auto_tp50_mode", None) or "").strip().upper()
+                    active_auto_mode = raw_active_mode if raw_active_mode in ("SL_BEP_ONLY", "TP50_AND_BEP") else ("TP50_AND_BEP" if order.auto_tp50_bep else "NONE")
                     if (
-                        order.auto_tp50_bep
+                        active_auto_mode in ("SL_BEP_ONLY", "TP50_AND_BEP")
                         and order.auto_tp50_executed_at is None
                         and settings.mexc_trading_enabled
                     ):

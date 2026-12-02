@@ -640,7 +640,11 @@ class OrderExecuteRequest(OrderPreviewRequest):
     )
     auto_tp50_bep: bool = Field(
         default=False,
-        description="Jika true, pasang Limit Close 50% di MEXC (TP 50%) & otomatis pindahkan SL ke BEP saat tersentuh.",
+        description="Legacy flag (setara auto_tp50_mode='TP50_AND_BEP').",
+    )
+    auto_tp50_mode: Literal["NONE", "SL_BEP_ONLY", "TP50_AND_BEP"] = Field(
+        default="NONE",
+        description="NONE=manual, SL_BEP_ONLY=auto SL->BEP tanpa Limit TP50, TP50_AND_BEP=Limit Close 50% + auto SL->BEP.",
     )
 
 
@@ -671,6 +675,7 @@ class OrderExecutionOut(BaseModel):
     mexc_order_id: Optional[str] = None
     mexc_stop_order_id: Optional[str] = None
     auto_tp50_bep: bool = False
+    auto_tp50_mode: str = "NONE"
     tp50_order_id: Optional[str] = None
     tp50_target_price: Optional[float] = None
     auto_tp50_executed_at: Optional[datetime] = None

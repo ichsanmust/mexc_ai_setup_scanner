@@ -434,6 +434,7 @@ def _ensure_schema_columns() -> None:
         ord_cols = {c["name"] for c in inspector.get_columns("order_executions")}
         ord_ddls = [
             ("auto_tp50_bep", "TINYINT(1) NOT NULL DEFAULT 0"),
+            ("auto_tp50_mode", "VARCHAR(24) NOT NULL DEFAULT 'NONE'"),
             ("tp50_order_id", "VARCHAR(64) NULL"),
             ("tp50_target_price", "DECIMAL(20, 8) NULL"),
             ("auto_tp50_executed_at", "DATETIME NULL"),
@@ -1191,17 +1192,35 @@ async def execute_setup_order(
             tp50_target_px: float | None = None
             tp50_order_id: str | None = None
             tp50_note: str | None = None
-            effective_auto_tp50_bep = False
-            if payload.auto_tp50_bep:
+            requested_mode = payload.auto_tp50_mode
+            if requested_mode == "NONE" and payload.auto_tp50_bep:
+                requested_mode = "TP50_AND_BEP"
+
+            effective_auto_mode = "NONE"
+            bep_pct = int(rt_cfg.get("bep_suggest_tp_pct") or 50)
+            target_pct = bep_pct if bep_pct > 0 else 50
+
+            if requested_mode == "SL_BEP_ONLY":
+                effective_auto_mode = "SL_BEP_ONLY"
+                tp50_target_px = compute_tp50_price(
+                    eff_fill_px,
+                    preview.take_profit,
+                    preview.price_unit,
+                    tp_pct=target_pct,
+                )
+                if is_filled:
+                    tp50_note = (
+                        f"Auto SL→BEP aktif (tanpa Limit Partial TP) — target TP {target_pct}% @ {tp50_target_px:g}"
+                    )
+            elif requested_mode == "TP50_AND_BEP":
                 close_vol = compute_partial_close_vol(preview.vol, preview.vol_unit, preview.min_vol)
                 if close_vol > 0:
-                    effective_auto_tp50_bep = True
-                    bep_pct = int(rt_cfg.get("bep_suggest_tp_pct") or 50)
+                    effective_auto_mode = "TP50_AND_BEP"
                     tp50_target_px = compute_tp50_price(
                         eff_fill_px,
                         preview.take_profit,
                         preview.price_unit,
-                        tp_pct=bep_pct if bep_pct > 0 else 50,
+                        tp_pct=target_pct,
                     )
                     if is_filled:
                         close_side_int = 4 if setup.decision == "LONG" else 2  # 4=close long, 2=close short
@@ -1229,6 +1248,8 @@ async def execute_setup_order(
                             log.warning("Failed to place Auto TP 50%% limit order for %s: %s", setup.symbol, tp50_exc)
                             tp50_note = f"Gagal pasang Limit Partial TP 50% di MEXC ({tp50_exc}); Auto SL→BEP tetap aktif."
 
+            effective_auto_tp50_bep = effective_auto_mode != "NONE"
+
             order_row = OrderExecution(
                 setup_id=setup.id,
                 external_oid=external_oid,
@@ -1246,6 +1267,7 @@ async def execute_setup_order(
                 take_profit=Decimal(f"{preview.take_profit:.8f}"),
                 mexc_order_id=mexc_order_id,
                 auto_tp50_bep=effective_auto_tp50_bep,
+                auto_tp50_mode=effective_auto_mode,
                 tp50_order_id=tp50_order_id,
                 tp50_target_price=Decimal(f"{tp50_target_px:.8f}") if tp50_target_px is not None else None,
                 status="FILLED" if is_filled else "LIMIT_PENDING",
@@ -1284,7 +1306,15 @@ async def execute_setup_order(
                         }
                     )
             else:
-                auto_txt = f" • Auto TP50+BEP aktif (target {tp50_target_px:g})" if payload.auto_tp50_bep and tp50_target_px else ""
+                auto_lbl = (
+                    f" • Auto SL→BEP aktif (target {tp50_target_px:g})"
+                    if effective_auto_mode == "SL_BEP_ONLY" and tp50_target_px
+                    else (
+                        f" • Auto TP50+BEP aktif (target {tp50_target_px:g})"
+                        if effective_auto_mode == "TP50_AND_BEP" and tp50_target_px
+                        else ""
+                    )
+                )
                 hist.append(
                     {
                         "at": now.isoformat(),
@@ -1293,7 +1323,7 @@ async def execute_setup_order(
                         "price": round(preview.exec_entry_price, 8),
                         "note": (
                             f"MEXC LIMIT Order dipasang @ {preview.exec_entry_price:g} "
-                            f"(vol={preview.vol:g}, {preview.leverage}x {preview.open_type}, id={mexc_order_id}){auto_txt}"
+                            f"(vol={preview.vol:g}, {preview.leverage}x {preview.open_type}, id={mexc_order_id}){auto_lbl}"
                         ),
                     }
                 )
