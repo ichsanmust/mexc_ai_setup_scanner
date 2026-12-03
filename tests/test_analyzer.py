@@ -597,3 +597,85 @@ async def test_analyze_market_snapshot_commandcode_openai_responses_format():
     assert "max_output_tokens" in seen["body"]
     assert decision.decision == "SHORT"
     assert decision.confidence == 80
+
+
+@pytest.mark.asyncio
+async def test_analyze_market_snapshot_retries_with_higher_max_tokens_on_truncated_json():
+    """Truncated JSON (EOF / stop_reason=max_tokens) must bump max_tokens and ask for concise JSON."""
+    seen_bodies = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_bodies.append(body)
+        if len(seen_bodies) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "id": "msg_trunc_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "stop_reason": "max_tokens",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": '{"symbol": "TRUMPOFFICIAL_USDT", "strategy_used": "SWING_TREND_PULLBACK", "risk_reward_ratio": 3.05, "confidence": 76,',
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "msg_ok_2",
+                "type": "message",
+                "role": "assistant",
+                "stop_reason": "end_turn",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "symbol": "TRUMPOFFICIAL_USDT",
+                                "strategy_used": "SWING_TREND_PULLBACK",
+                                "decision": "LONG",
+                                "market_regime": "TRENDING_UP",
+                                "entry_type": "LIMIT",
+                                "entry_price": 10.0,
+                                "stop_loss": 9.5,
+                                "take_profit": 11.55,
+                                "risk_reward_ratio": 3.1,
+                                "confidence": 76,
+                                "invalidation_reason": "Close di bawah 9.5",
+                                "rationale": "Pullback sehat di EMA21 HTF",
+                            }
+                        ),
+                    }
+                ],
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as client:
+        decision, _ = await analyze_market_snapshot(
+            snapshot={"symbol": "TRUMPOFFICIAL_USDT", "ltf_15m": {"close": 10.1}},
+            strategy="TREND_PULLBACK",
+            llm_config={
+                "provider": "commandcode",
+                "base_url": "https://api.commandcode.ai/provider/v1/chat/completions",
+                "api_format": "auto",
+                "api_key": "cmd-test-key",
+                "model_id": "anthropic/claude-haiku-5.5",
+            },
+            client=client,
+            max_tokens=4000,
+        )
+
+    assert len(seen_bodies) == 2
+    assert seen_bodies[0]["max_tokens"] == 4000
+    assert seen_bodies[1]["max_tokens"] == 8000
+    # Retry should not echo the broken truncated assistant message back
+    assert len(seen_bodies[1]["messages"]) == 1
+    assert "terpotong" in seen_bodies[1]["messages"][0]["content"].lower()
+    assert decision.decision == "LONG"
+    assert decision.confidence == 76
+    assert decision.symbol == "TRUMPOFFICIAL_USDT"

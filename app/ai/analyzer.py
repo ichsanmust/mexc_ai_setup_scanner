@@ -614,6 +614,7 @@ async def analyze_market_snapshot(
         f"- Disiplin Entry LIMIT vs MARKET: SELALU prioritaskan entry_type='LIMIT' di area pullback/retest/S&R kunci untuk mencegah chasing; gunakan 'MARKET' HANYA jika konfirmasi A-Grade baru saja close sangat dekat level kunci (<= 0.3x atr14 LTF).\n"
         f"Instruksi Evaluasi Berurutan: Isi terlebih dahulu htf_analysis, ltf_trigger_analysis, dan checklist secara objektif "
         f"berdasarkan aturan strategi, baru kemudian tentukan market_regime, decision, level harga, dan confidence. "
+        f"Tulis htf_analysis, ltf_trigger_analysis, invalidation_reason, dan rationale secara RINGKAS (maks 2-3 kalimat padat per field) agar output JSON tidak terpotong. "
         f"Aturan invalidation_reason: Untuk decision LONG/SHORT, WAJIB isi kondisi konkret yang membatalkan setup "
         f"(mis. candle close menembus level SL atau struktur kunci sebelum entry) dalam Bahasa Indonesia singkat; "
         f"JANGAN pernah mengisi 'null', 'None', 'N/A', '-', atau kosong. Untuk NO_TRADE, isi alasan utama penolakan. "
@@ -796,24 +797,55 @@ async def analyze_market_snapshot(
             try:
                 decision = AISetupDecision.model_validate_json(json_text)
             except (ValidationError, ValueError) as parse_err:
-                log.warning(
-                    "JSON/Schema validation failed for %s (%s); retrying once: %s",
-                    model_id,
-                    snapshot.get("symbol"),
-                    parse_err,
+                err_lower = str(parse_err).lower()
+                is_truncated = (
+                    finish_reason in {"length", "max_tokens", "incomplete"}
+                    or "eof while parsing" in err_lower
+                    or "unterminated string" in err_lower
+                    or "unexpected end of" in err_lower
                 )
-                retry_messages = [
-                    *messages,
-                    {"role": "assistant", "content": content},
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Output JSON sebelumnya gagal validasi schema: {str(parse_err)[:400]}. "
-                            f"Perbaiki dan kembalikan HANYA JSON valid sesuai schema tanpa teks lain."
-                        ),
-                    },
-                ]
-                raw_response = await _call_llm(retry_messages)
+                if is_truncated:
+                    retry_max_tokens = min(8192, max(eff_max_tokens * 2, 6144))
+                    log.warning(
+                        "Truncated JSON detected for %s (%s, finish_reason=%s); retrying once with max_tokens=%s and concise instruction: %s",
+                        model_id,
+                        snapshot.get("symbol"),
+                        finish_reason or "unknown",
+                        retry_max_tokens,
+                        parse_err,
+                    )
+                    retry_messages = [
+                        messages[0],
+                        {
+                            "role": "user",
+                            "content": (
+                                f"{messages[1]['content']}\n\n"
+                                "PENTING: Output JSON sebelumnya terpotong karena terlalu panjang. "
+                                "Berpikir singkat saja dan kembalikan HANYA 1 objek JSON valid yang LENGKAP sampai kurung tutup '}'. "
+                                "Tulis htf_analysis, ltf_trigger_analysis, invalidation_reason, dan rationale SANGAT SINGKAT (maks 1-2 kalimat per field)."
+                            ),
+                        },
+                    ]
+                    raw_response = await _call_llm(retry_messages, max_tokens_override=retry_max_tokens)
+                else:
+                    log.warning(
+                        "JSON/Schema validation failed for %s (%s); retrying once: %s",
+                        model_id,
+                        snapshot.get("symbol"),
+                        parse_err,
+                    )
+                    retry_messages = [
+                        *messages,
+                        {"role": "assistant", "content": content},
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Output JSON sebelumnya gagal validasi schema: {str(parse_err)[:400]}. "
+                                f"Perbaiki dan kembalikan HANYA JSON valid sesuai schema tanpa teks lain."
+                            ),
+                        },
+                    ]
+                    raw_response = await _call_llm(retry_messages)
                 content, _, _ = _extract_choice_fields(raw_response)
                 if not content:
                     raise RuntimeError(
