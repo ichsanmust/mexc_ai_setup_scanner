@@ -6762,6 +6762,8 @@ function initMarketSessionsBar() {
 let _mexcOrderTargetSetup = null;
 let _mexcOrderLastPreview = null;
 let _mexcPreviewDebounce = null;
+let _mexcPreviewReqId = 0;
+let _mexcLastPreviewKey = null;
 
 async function loadMexcAccountStatus() {
   const pill = document.getElementById("mexc-account-pill");
@@ -6926,6 +6928,11 @@ function renderSetupMexcOrderBox(setup) {
 function openMexcOrderModal(setup) {
   _mexcOrderTargetSetup = setup;
   _mexcOrderLastPreview = null;
+  _mexcLastPreviewKey = null;
+  if (_mexcPreviewDebounce) {
+    clearTimeout(_mexcPreviewDebounce);
+    _mexcPreviewDebounce = null;
+  }
   const modal = document.getElementById("mexc-order-modal");
   if (!modal) return;
 
@@ -6979,14 +6986,20 @@ function openMexcOrderModal(setup) {
 
   modal.classList.remove("hidden");
   updateMexcSubmitButtonState();
-  refreshMexcOrderPreview();
+  refreshMexcOrderPreview(true);
 }
 
 function closeMexcOrderModal() {
   const modal = document.getElementById("mexc-order-modal");
   if (modal) modal.classList.add("hidden");
+  if (_mexcPreviewDebounce) {
+    clearTimeout(_mexcPreviewDebounce);
+    _mexcPreviewDebounce = null;
+  }
+  _mexcPreviewReqId += 1;
   _mexcOrderTargetSetup = null;
   _mexcOrderLastPreview = null;
+  _mexcLastPreviewKey = null;
 }
 
 function _syncMexcOrderModeUI(tradingEnabled) {
@@ -7061,17 +7074,28 @@ function _buildMexcOrderPayload(confirmExecute = false) {
   };
 }
 
-async function refreshMexcOrderPreview() {
+async function refreshMexcOrderPreview(force = false) {
   if (!_mexcOrderTargetSetup) return;
+  if (_mexcPreviewDebounce) {
+    clearTimeout(_mexcPreviewDebounce);
+    _mexcPreviewDebounce = null;
+  }
   const box = document.getElementById("mexc-order-preview-box");
   const payload = _buildMexcOrderPayload(false);
+  const payloadKey = `${_mexcOrderTargetSetup.id}:${JSON.stringify(payload)}`;
+  if (!force && payloadKey === _mexcLastPreviewKey) {
+    return;
+  }
   if (!Number.isFinite(payload.amount_usdt) || payload.amount_usdt <= 0) {
+    _mexcLastPreviewKey = null;
     if (box) box.innerHTML = `<div class="text-red">Nominal USDT harus lebih besar dari 0.</div>`;
     _mexcOrderLastPreview = null;
     updateMexcSubmitButtonState();
     return;
   }
 
+  const reqId = ++_mexcPreviewReqId;
+  _mexcLastPreviewKey = payloadKey;
   if (box) {
     box.classList.add("is-loading");
     if (!box.querySelector(".mexc-preview-grid")) {
@@ -7083,6 +7107,7 @@ async function refreshMexcOrderPreview() {
       method: "POST",
       body: JSON.stringify(payload),
     });
+    if (reqId !== _mexcPreviewReqId || !_mexcOrderTargetSetup) return;
     _mexcOrderLastPreview = p;
 
     const isMarketBlocked = p.order_type === "MARKET" && !p.can_execute && (p.errors || []).some((e) => /Slippage|R:R/i.test(e));
@@ -7147,20 +7172,28 @@ async function refreshMexcOrderPreview() {
         ${errHtml}
         ${warnHtml}
       `;
-      document.getElementById("btn-mo-switch-limit")?.addEventListener("click", () => {
-        const sel = document.getElementById("mo-order-type");
-        if (sel) {
-          sel.value = "LIMIT";
-          refreshMexcOrderPreview();
-        }
-      });
-      document.getElementById("btn-mo-safe-lev")?.addEventListener("click", () => {
-        const levInput = document.getElementById("mo-leverage");
-        if (levInput && p.suggested_safe_leverage) {
-          levInput.value = String(p.suggested_safe_leverage);
-          refreshMexcOrderPreview();
-        }
-      });
+      const switchLimitBtn = document.getElementById("btn-mo-switch-limit");
+      if (switchLimitBtn) {
+        switchLimitBtn.addEventListener("mousedown", (e) => e.preventDefault());
+        switchLimitBtn.addEventListener("click", () => {
+          const sel = document.getElementById("mo-order-type");
+          if (sel) {
+            sel.value = "LIMIT";
+            refreshMexcOrderPreview(true);
+          }
+        });
+      }
+      const safeLevBtn = document.getElementById("btn-mo-safe-lev");
+      if (safeLevBtn) {
+        safeLevBtn.addEventListener("mousedown", (e) => e.preventDefault());
+        safeLevBtn.addEventListener("click", () => {
+          const levInput = document.getElementById("mo-leverage");
+          if (levInput && p.suggested_safe_leverage) {
+            levInput.value = String(p.suggested_safe_leverage);
+            refreshMexcOrderPreview(true);
+          }
+        });
+      }
     }
 
     const pctLblEl = document.getElementById("mo-auto-pct-label");
@@ -7199,12 +7232,16 @@ async function refreshMexcOrderPreview() {
       }
     }
   } catch (err) {
+    if (reqId !== _mexcPreviewReqId) return;
+    _mexcLastPreviewKey = null;
     _mexcOrderLastPreview = null;
     if (box) box.innerHTML = `<div class="text-red">Gagal memuat preview: ${escapeHtml(err.message)}</div>`;
   } finally {
-    if (box) box.classList.remove("is-loading");
+    if (reqId === _mexcPreviewReqId && box) box.classList.remove("is-loading");
   }
-  updateMexcSubmitButtonState();
+  if (reqId === _mexcPreviewReqId) {
+    updateMexcSubmitButtonState();
+  }
 }
 
 async function submitMexcOrder() {
@@ -7292,7 +7329,7 @@ async function executeCancelMexcOrder() {
 function wireMexcOrderUI() {
   document.getElementById("btn-close-mexc-order")?.addEventListener("click", closeMexcOrderModal);
   document.getElementById("btn-mo-cancel")?.addEventListener("click", closeMexcOrderModal);
-  document.getElementById("btn-mo-refresh-preview")?.addEventListener("click", refreshMexcOrderPreview);
+  document.getElementById("btn-mo-refresh-preview")?.addEventListener("click", () => refreshMexcOrderPreview(true));
   document.getElementById("btn-mo-submit")?.addEventListener("click", submitMexcOrder);
   document.getElementById("mo-confirm-cb")?.addEventListener("change", updateMexcSubmitButtonState);
   document.getElementById("mo-confirm-cb")?.addEventListener("click", updateMexcSubmitButtonState);
@@ -7308,13 +7345,22 @@ function wireMexcOrderUI() {
   ["mo-sizing-mode", "mo-amount-usdt", "mo-leverage", "mo-open-type", "mo-order-type", "mo-max-slippage"].forEach((id) => {
     const el = document.getElementById(id);
     if (!el) return;
-    el.addEventListener("input", () => {
-      if (_mexcPreviewDebounce) clearTimeout(_mexcPreviewDebounce);
-      _mexcPreviewDebounce = setTimeout(refreshMexcOrderPreview, 350);
-    });
+    const isSelect = el.tagName === "SELECT";
+    if (!isSelect) {
+      el.addEventListener("input", () => {
+        if (_mexcPreviewDebounce) clearTimeout(_mexcPreviewDebounce);
+        _mexcPreviewDebounce = setTimeout(() => {
+          _mexcPreviewDebounce = null;
+          refreshMexcOrderPreview(false);
+        }, 350);
+      });
+    }
     el.addEventListener("change", () => {
-      if (_mexcPreviewDebounce) clearTimeout(_mexcPreviewDebounce);
-      refreshMexcOrderPreview();
+      if (_mexcPreviewDebounce) {
+        clearTimeout(_mexcPreviewDebounce);
+        _mexcPreviewDebounce = null;
+      }
+      refreshMexcOrderPreview(false);
     });
   });
 
