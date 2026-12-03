@@ -573,16 +573,16 @@ async def analyze_market_snapshot(
         confidence_instruction = (
             f"Mode Risiko Aktif: MODERATE (mengesampingkan batas ketat < 70 dan syarat minor pada aturan strategi). "
             f"Nilai confidence (0-100) berdasarkan kualitas konfluensi: 80-95 (A-Grade lengkap), "
-            f"{eff_min_conf}-79 (B/C-Grade: struktur utama & arah jelas dengan R:R layak walau 1-2 konfluensi tambahan moderat/belum ekstrem -> "
-            f"tetap keluarkan LONG/SHORT, utamakan LIMIT di level kunci jika belum terkonfirmasi penuh), "
+            f"{eff_min_conf}-79 (B/C-Grade: struktur utama, trigger candle, & R:R valid walau 1-2 konfluensi tambahan moderat/belum ekstrem -> "
+            f"tetap keluarkan LONG/SHORT selama checklist.trigger_candle_ok=true dan checklist.rr_ok=true, utamakan LIMIT di level kunci), "
             f"<{eff_min_conf} (lemah/berkonflik berat -> NO_TRADE)."
         )
     elif eff_risk_profile == "AGGRESSIVE":
         confidence_instruction = (
             f"Mode Risiko Aktif: AGGRESSIVE (mengesampingkan batas ketat < 70 dan syarat volume/konfluensi sekunder pada aturan strategi). "
             f"Nilai confidence (0-100) untuk setup taktis/early entry: 75-95 (A-Grade), "
-            f"{eff_min_conf}-74 (B/C-Grade: ada edge arah, sweep, atau pullback S/R yang layak dengan R:R masuk akal meski konfluensi parsial seperti volume moderat atau HTF MIXED -> "
-            f"tetap keluarkan LONG/SHORT dan jelaskan risikonya di rationale), "
+            f"{eff_min_conf}-74 (B/C-Grade: ada edge arah, sweep, atau pullback S/R yang layak dengan trigger candle & R:R masuk akal meski konfluensi parsial seperti volume moderat atau HTF MIXED -> "
+            f"tetap keluarkan LONG/SHORT selama checklist.trigger_candle_ok=true dan checklist.rr_ok=true dan jelaskan risikonya di rationale), "
             f"<{eff_min_conf} (sangat lemah/berkonflik ekstrem -> NO_TRADE)."
         )
     else:
@@ -614,6 +614,11 @@ async def analyze_market_snapshot(
         f"- Disiplin Entry LIMIT vs MARKET: SELALU prioritaskan entry_type='LIMIT' di area pullback/retest/S&R kunci untuk mencegah chasing; gunakan 'MARKET' HANYA jika konfirmasi A-Grade baru saja close sangat dekat level kunci (<= 0.3x atr14 LTF).\n"
         f"Instruksi Evaluasi Berurutan: Isi terlebih dahulu htf_analysis, ltf_trigger_analysis, dan checklist secara objektif "
         f"berdasarkan aturan strategi, baru kemudian tentukan market_regime, decision, level harga, dan confidence. "
+        f"Aturan Konsistensi Checklist (WAJIB): Jika checklist.trigger_candle_ok=false ATAU checklist.rr_ok=false, "
+        f"WAJIB kembalikan decision='NO_TRADE', entry_type='NONE', dan entry_price/stop_loss/take_profit/risk_reward_ratio=null "
+        f"(berlaku di semua mode risiko termasuk MODERATE/AGGRESSIVE maupun order LIMIT). "
+        f"Jangan memaksa trigger_candle_ok=true jika candle closed terakhir LTF belum memberi konfirmasi trigger yang valid, "
+        f"dan jangan mengisi checklist.volume_ok=true jika ltf_15m.volume_ratio < 0.95. "
         f"Tulis htf_analysis, ltf_trigger_analysis, invalidation_reason, dan rationale secara RINGKAS (maks 2-3 kalimat padat per field) agar output JSON tidak terpotong. "
         f"Aturan invalidation_reason: Untuk decision LONG/SHORT, WAJIB isi kondisi konkret yang membatalkan setup "
         f"(mis. candle close menembus level SL atau struktur kunci sebelum entry) dalam Bahasa Indonesia singkat; "
