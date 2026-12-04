@@ -39,7 +39,7 @@ Sebelum menjalankan perintah apa pun di VPS, **tanyakan terlebih dahulu** kepada
    - Aplikasi ini menjalankan background loop in-memory: `_scheduler_scan_loop`, `_event_radar_loop` (`AI_EVENT_DRIVEN`), `_scheduler_tracker_loop`, `_scheduler_invalidation_loop`, `mexc_public_ws_relay`, `mexc_private_ws_client`, dan `asyncio.Lock` pada `scan_pipeline` & `tracker_sync_lock`.
    - **JANGAN pernah menjalankan lebih dari 1 worker** (`--workers 1` saja), agar radar/scheduler/tracker tidak berjalan ganda.
 2. **Bind Lokal Saja (`127.0.0.1:8001`):**
-   - Aplikasi FastAPI cukup listen di `127.0.0.1:8001` di belakang Reverse Proxy (**Caddy** atau **Nginx + Certbot**) dengan **HTTPS (`wss://`)**.
+   - Aplikasi FastAPI tetap cukup listen di `127.0.0.1:8001` di belakang Reverse Proxy (**Caddy** atau **Nginx**) — baik saat memakai domain/HTTPS (`wss://`), gratis HTTPS via `<IP_VPS>.sslip.io`, maupun HTTP langsung via IP pada port `80` (`ws://`, lihat Tahap 5 Opsi C). Jangan buka port `8001` langsung ke publik.
 3. **Kredensial Sensitif di Database (Bukan `.env`):**
    - `MEXC API Key/Secret`, `Telegram Bot Token`, dan `LLM API Key` disimpan di tabel MySQL `app_settings` (Fernet-encrypted untuk MEXC & Telegram) melalui UI **Settings** — bukan di `.env`.
    - File `.env` hanya menyimpan `DATABASE_URL`, `APP_HOST`, `APP_PORT`, `AUTO_START_SCHEDULER`, dan `AUTH_SECRET_KEY`.
@@ -286,6 +286,33 @@ sudo systemctl reload nginx
 sudo certbot --nginx -d scanner.domainanda.com
 ```
 
+### Opsi C — Belum Punya Domain (Masih Pakai IP Publik VPS)
+
+Jika belum punya domain, ada **2 cara** yang bisa dipilih (AI Agent wajib menanyakan pilihan ini ke user):
+
+#### C1. Gratis HTTPS Instan via `sslip.io` + Caddy *(Disarankan — tetap dapat HTTPS & `wss://` gratis tanpa beli domain!)*
+Cukup gunakan domain wildcard publik gratis `<IP_VPS>.sslip.io` (misal IP VPS `203.0.113.10` → `203.0.113.10.sslip.io` otomatis mengarah ke IP VPS tersebut tanpa setting DNS apa pun!).
+Edit `/etc/caddy/Caddyfile`:
+```caddyfile
+203.0.113.10.sslip.io {
+    encode gzip
+    reverse_proxy 127.0.0.1:8001
+}
+```
+Reload Caddy (`sudo systemctl reload caddy`), lalu akses dashboard aman lewat `https://203.0.113.10.sslip.io`.
+
+#### C2. Akses Langsung HTTP via IP (`http://<IP_VPS>`)
+Jika ingin langsung akses lewat IP tanpa domain sama sekali (port `80` HTTP; WebSocket otomatis memakai `ws://`):
+- **Dengan Caddy** (`/etc/caddy/Caddyfile`):
+  ```caddyfile
+  :80 {
+      encode gzip
+      reverse_proxy 127.0.0.1:8001
+  }
+  ```
+- **Atau dengan Nginx** (`/etc/nginx/sites-available/mexc-scanner`): gunakan konfigurasi Opsi B dengan `server_name _;` dan lewati perintah `certbot`.
+- *(Catatan: tetap pertahankan uvicorn di `127.0.0.1:8001` di belakang Caddy/Nginx dan port `8001` tetap tertutup di UFW; hindari login dari WiFi publik tanpa HTTPS, dan segera pindah ke domain/C1 jika sudah siap.)*
+
 ---
 
 ## Tahap 6: Konfigurasi Pasca-Deploy di Dashboard UI
@@ -303,7 +330,7 @@ Buka `https://scanner.domainanda.com` dan login dengan akun admin:
 4. **MEXC Private API & Master Toggle (Opsional, untuk Order Execution):**
    - Tersedia **Master Toggle `Aktifkan Koneksi Private API MEXC` (`mexc_private_enabled`)**:
      - Jika ingin **100% Dry-Run / Scanner Publik saja**, matikan toggle ini (`OFF`) → **0 koneksi ke Private API & Private WS MEXC** (Live Trading otomatis `OFF`), sementara Live Chart, Live Tracker, AI Event Radar, dan Telegram tetap berjalan penuh.
-     - Jika ingin mengaktifkan baca saldo/posisi atau Live Trading: buat/edit API Key di akun MEXC (**aktifkan** hanya izin *Contract/Futures Read & Trade*, **MATIKAN** izin *Withdraw*, dan **daftarkan IP Publik VPS** ke **IP Whitelist** via `curl -s ifconfig.me`).
+     - Jika ingin mengaktifkan baca saldo/posisi atau Live Trading: buat/edit API Key di akun MEXC (**aktifkan** hanya izin *Contract/Futures Read & Trade*, **MATIKAN** izin *Withdraw*, dan **daftarkan IPv4 Publik VPS** ke **IP Whitelist** — cek di terminal VPS dengan `curl -4 -s ifconfig.me`).
      - Masukkan API Key & Secret di Settings Dashboard, nyalakan **Koneksi Private API MEXC**, uji dulu dengan **Live Trading = OFF** (Dry-Run) sebelum menyalakan Live Trading.
 5. **Perawatan Database Berkala (Smart Prune):**
    - Dari tab **Riwayat Scan → Bersihkan Riwayat**, Anda dapat menghapus `scan_runs` kosong (`setups_created_count = 0`) & `scan_evaluations` lama secara berkala tanpa menyentuh `trade_setups` maupun `order_executions`.
