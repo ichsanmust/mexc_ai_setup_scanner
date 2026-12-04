@@ -6251,6 +6251,7 @@ function wireEvents() {
     });
   });
   document.getElementById("btn-save-scanner-settings").addEventListener("click", saveScannerSettings);
+  wireSystemStatusDropdown();
   document.getElementById("cfg-telegram-enabled")?.addEventListener("change", syncTelegramDetailsVisibility);
   document.getElementById("btn-test-telegram")?.addEventListener("click", async () => {
     const btn = document.getElementById("btn-test-telegram");
@@ -6427,6 +6428,64 @@ function updateWsStatusPill(mode = "offline", detail = "") {
     label.textContent = "WS Offline";
     pill.title = detail || "WebSocket tidak terhubung (fallback ke REST polling)";
   }
+  syncSystemStatusSummary();
+}
+
+function syncSystemStatusSummary() {
+  const trigger = document.getElementById("btn-system-status-toggle");
+  const summaryEl = document.getElementById("system-status-summary");
+  if (!trigger || !summaryEl) return;
+  const acc = state.mexcAccount;
+  const wsPill = document.getElementById("ws-status-pill");
+  const llmPill = document.getElementById("active-llm-pill");
+
+  const parts = [];
+  if (acc && acc.configured && acc.connected) {
+    parts.push(`$${Number(acc.usdt_available ?? 0).toFixed(2)}`);
+  }
+  if (wsPill && !wsPill.classList.contains("hidden")) {
+    if (wsPill.classList.contains("is-connected")) parts.push("Live");
+    else if (wsPill.classList.contains("is-reconnecting")) parts.push("Reconnecting");
+    else parts.push("Offline");
+  }
+  summaryEl.textContent = parts.length ? `Status • ${parts.join(" • ")}` : "Status Sistem";
+
+  trigger.classList.remove("is-warn", "is-error");
+  if (
+    (acc && acc.configured && !acc.connected) ||
+    (wsPill && !wsPill.classList.contains("hidden") && wsPill.classList.contains("is-offline"))
+  ) {
+    trigger.classList.add("is-error");
+  } else if (
+    (llmPill && llmPill.classList.contains("warn")) ||
+    (wsPill && !wsPill.classList.contains("hidden") && wsPill.classList.contains("is-reconnecting"))
+  ) {
+    trigger.classList.add("is-warn");
+  }
+}
+
+function wireSystemStatusDropdown() {
+  const wrap = document.getElementById("system-status-dropdown");
+  const btn = document.getElementById("btn-system-status-toggle");
+  const menu = document.getElementById("system-status-menu");
+  if (!wrap || !btn || !menu || btn.dataset.bound) return;
+  btn.dataset.bound = "1";
+
+  const setOpen = (open) => {
+    menu.classList.toggle("hidden", !open);
+    wrap.classList.toggle("open", open);
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setOpen(menu.classList.contains("hidden"));
+  });
+  menu.addEventListener("click", (e) => e.stopPropagation());
+  document.addEventListener("click", () => setOpen(false));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") setOpen(false);
+  });
 }
 
 function sendWsJson(payload) {
@@ -7637,6 +7696,7 @@ async function loadMexcAccountStatus() {
     state.mexcAccount = null;
     if (pill) pill.classList.add("hidden");
   }
+  syncSystemStatusSummary();
 }
 
 function mexcOrderBadge(order) {

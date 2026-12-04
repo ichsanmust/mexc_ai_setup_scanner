@@ -16,7 +16,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261202a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261204a" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -63,17 +63,43 @@
           <p class="subtitle">Public Futures Data &bull; Manual Execution &bull; Risk Guard</p>
         </div>
       </div>
-      <div id="active-llm-pill" class="llm-pill" title="Provider & Model Aktif">
-        <span class="dot"></span>
-        <span id="active-llm-label">Loading AI...</span>
-      </div>
-      <div id="mexc-account-pill" class="llm-pill mexc-pill hidden" title="Status Koneksi & Saldo Futures MEXC">
-        <span class="dot"></span>
-        <span id="mexc-account-label">MEXC...</span>
-      </div>
-      <div id="ws-status-pill" class="llm-pill ws-pill hidden" title="Status WebSocket Realtime (App & MEXC Chart)">
-        <span class="dot"></span>
-        <span id="ws-status-label">WS...</span>
+      <div id="system-status-dropdown" class="status-dropdown">
+        <button
+          type="button"
+          id="btn-system-status-toggle"
+          class="llm-pill status-dropdown-trigger"
+          aria-haspopup="true"
+          aria-expanded="false"
+          title="Lihat status AI, Akun MEXC, dan WebSocket"
+        >
+          <span id="system-status-dot" class="dot"></span>
+          <span id="system-status-summary">Status</span>
+          <span class="status-caret" aria-hidden="true">&#9662;</span>
+        </button>
+        <div id="system-status-menu" class="status-dropdown-menu hidden" role="menu">
+          <div class="status-dropdown-header">Status Koneksi &amp; Sistem</div>
+          <div id="active-llm-pill" class="status-dropdown-item llm-pill" title="Provider & Model Aktif">
+            <span class="dot"></span>
+            <div class="status-item-body">
+              <span class="status-item-k">AI Model</span>
+              <span id="active-llm-label" class="status-item-v">Loading AI...</span>
+            </div>
+          </div>
+          <div id="mexc-account-pill" class="status-dropdown-item llm-pill mexc-pill hidden" title="Status Koneksi & Saldo Futures MEXC">
+            <span class="dot"></span>
+            <div class="status-item-body">
+              <span class="status-item-k">MEXC Futures</span>
+              <span id="mexc-account-label" class="status-item-v">MEXC...</span>
+            </div>
+          </div>
+          <div id="ws-status-pill" class="status-dropdown-item llm-pill ws-pill hidden" title="Status WebSocket Realtime (App & MEXC Chart)">
+            <span class="dot"></span>
+            <div class="status-item-body">
+              <span class="status-item-k">Realtime WS</span>
+              <span id="ws-status-label" class="status-item-v">WS...</span>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 

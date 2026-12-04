@@ -353,6 +353,101 @@ button, a, .btn, .nav-tab, .btn-chip {
 
 .llm-pill.warn .dot { background: var(--amber); }
 
+/* Compact Topbar System Status Dropdown */
+.status-dropdown {
+  position: relative;
+  flex-shrink: 0;
+}
+.status-dropdown-trigger {
+  cursor: pointer;
+  max-width: 210px;
+  gap: 7px;
+  padding: 6px 12px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.status-dropdown-trigger:hover {
+  border-color: var(--accent);
+}
+.status-dropdown-trigger .status-caret {
+  font-size: 10px;
+  opacity: 0.75;
+  margin-left: 2px;
+  transition: transform 0.15s ease;
+}
+.status-dropdown.open .status-dropdown-trigger .status-caret {
+  transform: rotate(180deg);
+}
+.status-dropdown-trigger.is-warn .dot { background: var(--amber); }
+.status-dropdown-trigger.is-error .dot { background: var(--red); }
+
+.status-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  min-width: 300px;
+  max-width: 360px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.status-dropdown-menu.hidden {
+  display: none !important;
+}
+.status-dropdown-header {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  padding: 2px 4px 4px;
+  border-bottom: 1px solid var(--border);
+}
+.status-dropdown-menu .status-dropdown-item.llm-pill {
+  max-width: none;
+  width: 100%;
+  border-radius: 8px;
+  padding: 8px 10px;
+  white-space: normal;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 10px;
+}
+.status-dropdown-menu .status-dropdown-item .dot {
+  margin-top: 5px;
+}
+.status-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.status-item-k {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+.status-item-v {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  word-break: break-word;
+  white-space: normal;
+}
+.status-dropdown-menu #active-llm-label {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
 .btn {
   border: none;
   border-radius: 6px;
