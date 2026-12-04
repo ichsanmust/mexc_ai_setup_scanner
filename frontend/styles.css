@@ -147,6 +147,9 @@ button, a, .btn, .nav-tab, .btn-chip {
   top: calc(100% + 7px);
   right: 0;
   min-width: 245px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 76px);
+  overflow-y: auto;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -385,7 +388,9 @@ button, a, .btn, .nav-tab, .btn-chip {
   top: calc(100% + 8px);
   left: 0;
   min-width: 300px;
-  max-width: 360px;
+  max-width: min(360px, calc(100vw - 24px));
+  max-height: calc(100dvh - 76px);
+  overflow-y: auto;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -2007,7 +2012,27 @@ textarea:focus {
   margin-top: 2px;
   white-space: nowrap;
 }
-@media (max-width: 1120px) {
+@media (max-width: 1080px) {
+  .market-sessions-bar {
+    padding: 8px 12px;
+    gap: 8px 10px;
+  }
+  .market-sessions-list {
+    flex: 1 1 100%;
+    gap: 6px;
+  }
+  .market-session-item {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .market-session-name {
+    font-size: 11.5px;
+  }
+  .market-session-hours {
+    font-size: 10px;
+  }
+}
+@media (max-width: 859px) {
   .market-sessions-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2016,6 +2041,11 @@ textarea:focus {
   .market-sessions-bar {
     padding: 8px 10px;
     gap: 8px;
+  }
+  .market-sessions-clock {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
   }
   .market-sessions-list {
     grid-template-columns: 1fr 1fr;
@@ -2051,7 +2081,7 @@ textarea:focus {
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-@media (max-width: 960px) {
+@media (max-width: 720px) {
   .levels-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2565,9 +2595,13 @@ input:disabled, select:disabled {
   border-radius: 6px;
   font-size: 12.5px;
 }
-  border-radius: 6px;
-  padding: 6px 10px;
-  font-size: 13px;
+.settings-inline-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.settings-inline-2 > div {
+  min-width: 0;
 }
 .scanner-settings-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 #modal-scan-running-info { padding: 8px 14px; font-size: 12px; line-height: 1.3; }
@@ -2636,6 +2670,7 @@ input:disabled, select:disabled {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
   margin-bottom: 10px;
 }
 .models-header h3 { margin: 0 0 2px; font-size: 15px; }
@@ -2949,12 +2984,12 @@ code {
 }
 
 @media (max-width: 1120px) {
-  .analytics-grid, .middle-two-col, .workspace-grid, .provider-grid, .settings-form-grid, .add-model-form, .strategy-form-grid, .strategy-suggest-grid, .legend-grid { grid-template-columns: 1fr; }
+  .analytics-grid, .middle-two-col, .workspace-grid { grid-template-columns: 1fr; }
+  .provider-grid, .strategy-form-grid, .strategy-suggest-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@media (max-width: 920px) {
-  .topbar { flex-wrap: wrap; padding: 10px 16px; }
-  .topbar-actions { flex-wrap: wrap; }
+@media (max-width: 859px) {
+  .legend-grid { grid-template-columns: 1fr; }
 }
 
 
@@ -3097,7 +3132,7 @@ code {
   background: #fef2f2;
   color: #991b1b;
 }
-@media (max-width: 960px) {
+@media (max-width: 859px) {
   .btc-mover-styles-grid,
   .btc-advisor-grid {
     grid-template-columns: 1fr;
@@ -3544,43 +3579,67 @@ code {
   }
 }
 
-/* 11" Portrait (~800–834px) & 8.8" Landscape (~854–1024px) */
+/* 8.8" Landscape (~860–1024px, e.g. Lenovo Legion Tab Gen 3 Landscape) & Compact Tablets */
 @media (max-width: 1024px) {
   .topbar {
-    flex-wrap: wrap;
-    padding: 10px 16px;
-    gap: 10px;
+    flex-wrap: nowrap;
+    padding: 8px 14px;
+    gap: 8px;
   }
   .topbar-left {
-    flex: 1 1 100%;
-    justify-content: space-between;
+    gap: 8px;
+  }
+  .brand {
+    gap: 8px;
+  }
+  .brand-badge {
+    width: 32px;
+    height: 32px;
+    font-size: 16px;
+  }
+  .brand h1 {
+    font-size: 15px;
+  }
+  .status-dropdown-trigger {
+    padding: 5px 10px;
+    font-size: 12px;
+    max-width: 135px;
   }
   .topbar-actions {
-    flex: 1 1 100%;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
+  }
+  .topbar-nav {
+    padding: 2px;
+  }
+  .topbar-nav .nav-tab {
+    padding: 6px 9px;
+    font-size: 12.5px;
+  }
+  .topbar-actions > .btn {
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
+  .topbar-menu-trigger {
+    padding: 0 9px;
+    font-size: 12.5px;
   }
   .topbar-divider {
     display: none;
   }
-  .topbar-nav {
-    max-width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .topbar-nav::-webkit-scrollbar {
-    display: none;
-  }
   .btn,
   .nav-tab {
-    min-height: 36px;
+    min-height: 34px;
+  }
+  .dash-range-popover-right {
+    left: 0;
+    right: auto;
+    max-width: calc(100vw - 32px);
   }
   .chart-box {
-    height: 360px;
+    height: 350px;
   }
   .dss-chart-box {
-    height: 135px;
+    height: 130px;
   }
   .modal-backdrop {
     padding: 12px;
@@ -3600,8 +3659,36 @@ code {
   }
 }
 
-/* 11" Portrait & Compact 8.8" Landscape */
-@media (max-width: 900px) {
+/* 11" Portrait (~800–834px), 8.8" Portrait (DPR 2.0 ~800px) & Compact Landscape (<860px) */
+@media (max-width: 859px) {
+  .topbar {
+    flex-wrap: wrap;
+    padding: 9px 14px;
+    gap: 8px;
+  }
+  .topbar-left {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+  .topbar-actions {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .topbar-nav {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .topbar-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .status-dropdown-menu {
+    left: auto;
+    right: 0;
+    min-width: min(300px, calc(100vw - 24px));
+  }
   .card-header {
     flex-wrap: wrap;
     gap: 8px;
@@ -3628,6 +3715,7 @@ code {
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
     padding-bottom: 4px;
+    scroll-padding-inline: 8px;
   }
   .status-tabs::-webkit-scrollbar {
     display: none;
@@ -3640,9 +3728,13 @@ code {
   .setups-table {
     min-width: 720px;
   }
+  .setup-row-actions .btn-sm {
+    min-height: 32px;
+    padding: 5px 9px;
+  }
 }
 
-/* 8.8" Portrait (~534–640px) & Small Tablets */
+/* 8.8" Portrait (Lenovo Legion Tab Gen 3 at DPR 2.5–3.0: ~534–640px) & Small Tablets */
 @media (max-width: 720px) {
   .container {
     padding: 12px 12px 28px;
@@ -3702,6 +3794,9 @@ code {
     padding: 10px 12px;
     gap: 10px;
   }
+  .dash-presets-wrap .btn-chip {
+    min-height: 32px;
+  }
   .dash-cal-months {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -3712,7 +3807,7 @@ code {
     width: min(360px, calc(100vw - 24px));
   }
 
-  /* Filter bars (symmetric 2-column grid on vertical tablet) */
+  /* Filter bars (balanced 2-column grid on vertical 8.8" tablet) */
   .filters-row {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3727,6 +3822,10 @@ code {
   .filters-row > .btn {
     width: 100%;
     min-width: 0;
+  }
+  /* 5th item in Scanner filters spans full width for a clean symmetric grid */
+  #filter-strategy-wrap {
+    grid-column: 1 / -1;
   }
   .filters-row .dash-range-trigger.compact,
   .filters-row .multi-select-trigger,
@@ -3758,10 +3857,19 @@ code {
     margin-left: auto;
     flex-shrink: 0;
   }
-  .multi-select-menu {
+  /* Keep multi-select popovers inside viewport bounds on portrait */
+  #filter-run-wrap .multi-select-menu {
+    left: auto;
+    right: 0;
+    min-width: min(300px, calc(100vw - 24px));
+    max-width: calc(100vw - 24px);
+  }
+  #filter-strategy-wrap .multi-select-menu {
     left: 0;
-    right: auto;
-    min-width: min(260px, calc(100vw - 24px));
+    right: 0;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
   }
   #filter-run-id {
     width: 100% !important;
@@ -3806,10 +3914,16 @@ code {
     text-align: center;
     padding: 6px 4px;
     font-size: 12px;
+    min-height: 34px;
   }
-  .chart-controls > .btn-chip[data-interval] {
+  .chart-controls > .btn-chip[data-interval],
+  #btn-reset-chart-view {
     padding: 6px 9px;
+    min-height: 34px;
+  }
+  .chart-controls .ema-toggle {
     min-height: 32px;
+    padding: 4px 8px;
   }
   .dss-params {
     display: none;
@@ -3849,6 +3963,13 @@ code {
   .manual-actions .btn {
     flex: 1 1 calc(50% - 4px);
   }
+  .pagination-bar {
+    gap: 8px;
+  }
+  .pagination-right .btn-sm {
+    min-height: 34px;
+    padding: 6px 12px;
+  }
 
   /* Settings, AI, & Runs */
   .settings-page-header {
@@ -3868,12 +3989,22 @@ code {
   .settings-page-body {
     padding: 14px;
   }
+  .ai-filter-bar input[type="text"] {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .ai-filter-bar select {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+  }
   .field-grid-3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .scanner-num-fields,
   .pair-mode-radios,
-  .add-model-form {
+  .add-model-form,
+  .strategy-form-grid,
+  .strategy-suggest-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .run-metrics {
@@ -3894,7 +4025,43 @@ code {
   }
 }
 
+/* Short Landscape Height Optimization (Lenovo Legion Tab Gen 3 Landscape ~440–600px viewport height) */
+@media (max-height: 650px) and (orientation: landscape) {
+  .topbar {
+    padding: 6px 14px;
+  }
+  .container {
+    padding: 10px 14px 24px;
+    gap: 10px;
+  }
+  .table-wrap {
+    max-height: clamp(220px, 46dvh, 360px);
+  }
+  .chart-box {
+    height: clamp(235px, 50dvh, 330px);
+  }
+  .dss-chart-box {
+    height: clamp(94px, 18dvh, 122px);
+  }
+  .modal-backdrop {
+    padding: 8px 12px;
+  }
+  .modal-card {
+    max-height: 94dvh;
+    padding: 12px 16px;
+  }
+  .multi-select-options,
+  .run-select-options {
+    max-height: min(210px, 40dvh);
+  }
+}
+
 /* Narrow Phone Fallback */
+@media (max-width: 520px) {
+  .settings-inline-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 480px) {
   .filters-row,
   .field-grid-2,
@@ -4899,6 +5066,7 @@ html[data-theme="dark"] .toast {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
   padding-top: 4px;
 }
@@ -4906,4 +5074,19 @@ html[data-theme="dark"] .toast {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .mexc-modal-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .mexc-modal-footer > .btn,
+  .mexc-modal-footer-right {
+    width: 100%;
+  }
+  .mexc-modal-footer-right .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
 }

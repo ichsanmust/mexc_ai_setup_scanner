@@ -16,7 +16,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261204c" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261205a" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -955,7 +955,7 @@
                 </div>
               </div>
               <div id="cfg-autopilot-wrapper" class="settings-field hidden">
-                <div class="settings-inline-2" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="settings-inline-2">
                   <div>
                     <label for="cfg-autopilot-pool-size">
                       Pool Sapuan Stage-1
@@ -991,7 +991,7 @@
                 <p class="subtitle-sm" style="margin: 0 0 8px;">
                   Radar memantau ticker &amp; OI seluruh pair likuid secara berkala (<strong>0 token AI saat market sepi</strong>). Begitu anomali terpicu, AI langsung menganalisa pair terkait dengan 1 strategi terbaik. Mode Auto/Manual &amp; Interval otomatis dinonaktifkan.
                 </p>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="settings-inline-2">
                   <div>
                     <label for="cfg-event-poll-sec">Poll Radar (Detik)</label>
                     <input id="cfg-event-poll-sec" type="number" min="10" max="120" value="20" />
@@ -1948,6 +1948,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261204d"></script>
+  <script src="/static/app.js?v=20261205a"></script>
 </body>
 </html>

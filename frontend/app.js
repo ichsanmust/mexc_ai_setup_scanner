@@ -7028,9 +7028,9 @@ function updateTopbarOverflow() {
   moreBtn.innerHTML = "Lainnya &#9662;";
   moreBtn.title = "Menu lainnya";
 
-  // On tablet/compact widths (<= 1024px), the topbar intentionally uses a 2-row layout
-  // with all 4 main nav tabs visible on their own bar, so skip collapsing into the dropdown.
-  if (window.innerWidth <= 1024) {
+  // On portrait tablet / narrow widths (<= 859px), the topbar intentionally uses a 2-row layout
+  // with all 3 main nav tabs visible on their own bar, so skip collapsing into the dropdown.
+  if (window.innerWidth <= 859) {
     return;
   }
 

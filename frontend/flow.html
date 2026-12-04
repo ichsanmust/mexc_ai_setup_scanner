@@ -16,7 +16,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261204c" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261205a" />
   <style>
     .flow-container {
       max-width: 1320px;
@@ -261,8 +261,8 @@
     }
     @media (max-width: 1024px) {
       .flow-container {
-        margin: 16px auto 40px;
-        padding: 0 16px;
+        margin: 14px auto 36px;
+        padding: 0 14px;
         gap: 14px;
       }
       .topbar .brand {
@@ -272,6 +272,12 @@
       }
       .topbar .brand .subtitle {
         display: none;
+      }
+    }
+    @media (max-width: 859px) {
+      .topbar .topbar-actions {
+        flex: 0 0 auto;
+        justify-content: flex-end;
       }
     }
     @media (max-width: 720px) {
