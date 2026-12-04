@@ -271,6 +271,22 @@ const state = {
   syncingTimeRange: false,
   priceLines: [],
   strategyChart: null,
+  ws: null,
+  wsConnected: false,
+  wsManualClose: false,
+  wsReconnectTimer: null,
+  wsReconnectDelayMs: 1500,
+  wsPingTimer: null,
+  wsSubscribedChartKey: null,
+  mexcWsConnected: false,
+  mexcWsError: null,
+  mexcPrivateWsConnected: false,
+  mexcPrivateWsError: null,
+  wsLastEma: null,
+  wsSetupsDebounceTimer: null,
+  wsEvalRefreshTimer: null,
+  wsLastHandledScanRunId: 0,
+  wsChartFallbackTimer: null,
 };
 
 function showErrorBanner(title, message) {
@@ -594,14 +610,19 @@ async function loadHealthAndStatus() {
 
   const trackerBtn = document.getElementById("btn-run-tracker");
   const trackerLabelEl = document.getElementById("tracker-btn-label");
+  const trackerMode = String(scannerStatus.tracker_mode || "LIVE").toUpperCase();
   const trackerSec = scannerStatus.tracker_interval_seconds || 60;
-  trackerBtnLabel = `Check Outcomes (${trackerSec}s)`;
+  trackerBtnLabel = trackerMode === "LIVE"
+    ? `Check Outcomes (Live • ${trackerSec}s)`
+    : `Check Outcomes (${trackerSec}s)`;
   if (!trackerRunInFlight) {
     if (trackerLabelEl) trackerLabelEl.textContent = trackerBtnLabel;
     else if (trackerBtn) trackerBtn.textContent = trackerBtnLabel;
   }
   if (trackerBtn) {
-    trackerBtn.title = `Tracker berjalan otomatis setiap ${trackerSec} detik untuk mengecek TP/SL/Expired setup OPEN. Klik untuk cek sekarang.`;
+    trackerBtn.title = trackerMode === "LIVE"
+      ? `Tracker berjalan realtime (WebSocket Live) dengan rekonsiliasi REST setiap ${trackerSec} detik. Klik untuk cek manual sekarang.`
+      : `Tracker berjalan otomatis setiap ${trackerSec} detik untuk mengecek TP/SL/Expired setup OPEN. Klik untuk cek sekarang.`;
   }
 
   badge.className = "badge";
@@ -698,11 +719,71 @@ async function loadScanRuns() {
 }
 
 function renderScanRuns(scannerStatus) {
+  state.lastScannerStatus = scannerStatus;
   const meta = document.getElementById("scan-runs-meta");
-  const modeText = scannerStatus.auto_scan_enabled
-    ? `AUTO (${scannerStatus.scan_interval_minutes}m)`
-    : "MANUAL";
-  meta.textContent = `Mode: ${modeText} • Top ${scannerStatus.top_n_pairs} Pairs • MEXC: ${scannerStatus.mexc_base_url || "-"}`;
+  const isEventRadar =
+    String(scannerStatus.pair_selection_mode || "").toUpperCase() === "AI_EVENT_DRIVEN" ||
+    String(scannerStatus.scan_mode || "").toUpperCase() === "EVENT_RADAR";
+  const radarInfo = scannerStatus.event_radar || {};
+  const pendingCount = Number(radarInfo.pending_count || 0);
+  const trackedCount = Number(radarInfo.tracked_symbols || 0);
+  const candleIv = radarInfo.candle_interval || "Min15";
+  const pendingSyms = Array.isArray(radarInfo.pending_symbols) ? radarInfo.pending_symbols : [];
+  const nextCloseTxt = radarInfo.next_close_at ? formatJakartaTimeOnly(radarInfo.next_close_at) : "";
+
+  if (meta) {
+    if (isEventRadar) {
+      const watchBadge = `<span class="badge badge-open" style="margin-right:4px;">📡 EVENT RADAR &bull; ${trackedCount} pair dipantau</span>`;
+      const queueBadge = pendingCount > 0
+        ? `<span class="badge badge-bep" style="margin-right:4px;" title="Pair menunggu candle ${escapeHtml(candleIv)} close: ${escapeHtml(pendingSyms.join(", "))}">⏳ Antre close ${escapeHtml(candleIv)}: ${pendingCount} pair${nextCloseTxt ? ` (${escapeHtml(nextCloseTxt)} WIB)` : ""}</span>`
+        : `<span class="badge badge-neutral" style="margin-right:4px;">Standby (0 antrean)</span>`;
+      meta.innerHTML = `${watchBadge}${queueBadge}<span class="subtitle-sm">MEXC: ${escapeHtml(scannerStatus.mexc_base_url || "-")}</span>`;
+    } else {
+      const modeText = scannerStatus.auto_scan_enabled
+        ? `AUTO (${scannerStatus.scan_interval_minutes}m)`
+        : "MANUAL";
+      meta.textContent = `Mode: ${modeText} • MEXC: ${scannerStatus.mexc_base_url || "-"}`;
+    }
+  }
+
+  // Update AI Event Radar row inside topbar Status dropdown
+  const radarPill = document.getElementById("event-radar-status-pill");
+  const radarLabel = document.getElementById("event-radar-status-label");
+  if (radarPill && radarLabel) {
+    if (isEventRadar) {
+      radarPill.classList.remove("hidden", "warn");
+      if (pendingCount > 0) radarPill.classList.add("warn");
+      const symPreview = pendingSyms.length
+        ? ` (${pendingSyms.slice(0, 5).join(", ")}${pendingSyms.length > 5 ? ` +${pendingSyms.length - 5}` : ""})`
+        : "";
+      radarLabel.textContent = pendingCount > 0
+        ? `Memantau ${trackedCount} pair • Antre close ${candleIv}: ${pendingCount} pair${nextCloseTxt ? ` @ ${nextCloseTxt} WIB` : ""}${symPreview}`
+        : `Memantau ${trackedCount} pair • Standby (0 token AI)`;
+      radarPill.title = pendingSyms.length
+        ? `Antre close ${candleIv}: ${pendingSyms.join(", ")}`
+        : `Memantau ${trackedCount} pair likuid untuk anomali harga/OI/BTC`;
+    } else {
+      radarPill.classList.add("hidden");
+    }
+  }
+  syncSystemStatusSummary();
+}
+
+function formatJakartaTimeOnly(isoStr) {
+  if (!isoStr) return "";
+  try {
+    const dt = new Date(isoStr);
+    if (Number.isNaN(dt.getTime())) return "";
+    return dt.toLocaleTimeString("id-ID", {
+      timeZone: "Asia/Jakarta",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+  } catch (_) {
+    return "";
+  }
 }
 
 function formatStrategyProfilesSummary(cfg, fallbackStrategy = "") {
@@ -864,7 +945,32 @@ function buildScanSettingsHtml(cfg, fallbackStrategy) {
           <span class="eval-setting-value">Custom (${customPairs.length} pair)</span>
           <span class="eval-setting-sub"><code>${escapeHtml(customPairs.slice(0, 8).join(", ") || "-")}${customPairs.length > 8 ? ` +${customPairs.length - 8}` : ""}</code></span>
         </div>`
-    : pairMode === "AUTO"
+    : pairMode === "AI_EVENT_DRIVEN"
+      ? (() => {
+          const ev = cfg.event_radar || {};
+          const routes = Array.isArray(ev.routes) ? ev.routes : [];
+          const preview = routes.slice(0, 6).map((r) => `${r.symbol}→${r.strategy}`).join(", ");
+          const srcTxt = ev.trigger_source === "AUTO_RADAR" ? "Auto Radar" : "Manual Scan";
+          return `<div class="eval-setting-item">
+          <span class="eval-setting-label">Pemilihan Pair</span>
+          <span class="eval-setting-value">AI Event Radar (${srcTxt} &bull; ${routes.length} routed)</span>
+          <span class="eval-setting-sub"><code>${escapeHtml(preview || "-")}${routes.length > 6 ? ` +${routes.length - 6}` : ""}</code></span>
+        </div>`;
+        })()
+      : pairMode === "AI_AUTOPILOT"
+      ? (() => {
+          const ap = cfg.ai_autopilot || {};
+          const routes = Array.isArray(ap.routes) ? ap.routes : [];
+          const preview = routes.slice(0, 6).map((r) => `${r.symbol}→${r.strategy}`).join(", ");
+          const savedTxt = ap.estimated_calls_saved != null ? ` • Hemat ~${ap.estimated_calls_saved} call AI` : "";
+          const triageModelTxt = ap.triage_model ? ` • Triage: ${ap.triage_model}` : "";
+          return `<div class="eval-setting-item">
+          <span class="eval-setting-label">Pemilihan Pair</span>
+          <span class="eval-setting-value">AI Hunter + Autopilot (Pool ${ap.pool_fetched ?? cfg.autopilot_pool_size ?? 40} &rarr; ${routes.length} routed${savedTxt})</span>
+          <span class="eval-setting-sub"><code>${escapeHtml(preview || "-")}${routes.length > 6 ? ` +${routes.length - 6}` : ""}</code>${escapeHtml(triageModelTxt)}</span>
+        </div>`;
+        })()
+      : pairMode === "AUTO"
       ? (() => {
           const autoData = cfg.auto_selection || {};
           const autoPairs = Array.isArray(autoData.selected) ? autoData.selected : (Array.isArray(cfg.auto_selected_pairs) ? cfg.auto_selected_pairs : []);
@@ -885,11 +991,11 @@ function buildScanSettingsHtml(cfg, fallbackStrategy) {
         <span class="eval-setting-value">${value}</span>
         ${sub ? `<span class="eval-setting-sub">${sub}</span>` : ""}
       </div>`;
-  // Volume 24h mengikuti mode pemilihan pair: TOP_N memakai Min/Max, AUTO memakai liquidity floor,
+  // Volume 24h mengikuti mode pemilihan pair: TOP_N memakai Min/Max, AUTO/AI_AUTOPILOT memakai liquidity floor,
   // CUSTOM melewati filter volume (pair dipilih manual).
   const fmtUsd = (v) => `$${Number(v || 0).toLocaleString("en-US")}`;
-  const volumeItem = pairMode === "AUTO"
-    ? item("Volume 24h", `<b>Min ${fmtUsd(cfg.auto_pair_min_volume ?? 2000000)}</b>`, "Likuiditas minimum (mode Auto Opportunity, tanpa batas atas)")
+  const volumeItem = (pairMode === "AUTO" || pairMode === "AI_AUTOPILOT" || pairMode === "AI_EVENT_DRIVEN")
+    ? item("Volume 24h", `<b>Min ${fmtUsd(cfg.auto_pair_min_volume ?? 2000000)}</b>`, `Likuiditas minimum (mode ${pairMode === "AI_EVENT_DRIVEN" ? "AI Event Radar" : pairMode === "AI_AUTOPILOT" ? "AI Hunter + Autopilot" : "Auto Opportunity"}, tanpa batas atas)`)
     : pairMode === "CUSTOM"
       ? item("Volume 24h", "<b>Dilewati</b>", "Mode Pilih Pair Manual tidak memakai filter volume")
       : item("Volume 24h", `<b>${fmtUsd(cfg.min_24h_quote_volume)}</b> – <b>${maxVolStr}</b>`, "Min – Max (mode Top N by Volume)");
@@ -1096,9 +1202,12 @@ async function openScanEvaluationsModal(runId) {
       }, 1500);
     }
   } catch (err) {
-    document.getElementById("eval-modal-summary").textContent = err.message;
+    const isNotFound = /404|tidak ditemukan|not found/i.test(String(err?.message || ""));
+    document.getElementById("eval-modal-summary").textContent = isNotFound
+      ? "Data riwayat scan ini telah dihapus (pruned). Data Trade Setup & evaluasi performa tetap tersimpan utuh."
+      : err.message;
     document.getElementById("eval-modal-tbody").innerHTML =
-      `<tr><td colspan="5" class="empty-cell">Gagal memuat detail evaluasi.</td></tr>`;
+      `<tr><td colspan="5" class="empty-cell">${isNotFound ? "Riwayat scan telah dibersihkan (pruned)." : "Gagal memuat detail evaluasi."}</td></tr>`;
   }
 }
 
@@ -2077,11 +2186,15 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
         : "";
       const closeLine = s.resolved_price ? `<div>Close: ${fmtPrice(s.resolved_price)}</div>` : "";
       let pnlHtml = "";
+      const isPnlTracked = s.status === "ENTRY_HIT" || s.status === "EXTENDED" || s.status === "MANUAL_TAKEN";
       if (s.unrealized_pnl_pct !== null && s.unrealized_pnl_pct !== undefined) {
         const pnl = Number(s.unrealized_pnl_pct);
         const toTp = pnl >= 0;
-        pnlHtml = `<div class="subtitle-sm" title="Pnl Persentase: progres harga dari Entry. 100% = TP tercapai, 100% ke SL = SL tercapai. Update mengikuti interval Check Outcomes.">Pnl Persentase:</div>
-          <div class="${toTp ? "text-green" : "text-red"}"><b>${Math.abs(pnl).toFixed(2)}%</b> ${toTp ? "to TP" : "to SL"}</div>`;
+        pnlHtml = `<div class="subtitle-sm" title="Pnl Persentase: progres harga dari Entry. 100% = TP tercapai, 100% ke SL = SL tercapai.">Pnl Persentase:</div>
+          <div data-live-pnl-setup="${s.id}" class="${toTp ? "text-green" : "text-red"}"><b>${Math.abs(pnl).toFixed(2)}%</b> ${toTp ? "to TP" : "to SL"}</div>`;
+      } else if (isPnlTracked) {
+        pnlHtml = `<div class="subtitle-sm">Pnl Persentase:</div>
+          <div data-live-pnl-setup="${s.id}" class="subtitle-sm">-</div>`;
       }
       let tp50Html = "";
       if (s.tp50_hit_at) {
@@ -2227,6 +2340,15 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
       const id = Number(btn.dataset.mexcCancel);
       const found = state.setups.find((x) => x.id === id);
       if (found) cancelMexcOrder(found);
+    });
+  });
+
+  tbody.querySelectorAll("button[data-mexc-close]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const id = Number(btn.dataset.mexcClose);
+      const found = state.setups.find((x) => x.id === id);
+      if (found) closeMexcPosition(found);
     });
   });
 
@@ -3079,6 +3201,15 @@ async function renderSetupChart(setup, isLiveRefresh = false, loadingLabel = "")
       state.ema200Series.setData(showEma ? chartData.ema200 : []);
     }
     state.lastCandleTime = latestCandle ? latestCandle.time : null;
+    state.wsLastEma = {
+      time: latestCandle ? latestCandle.time : null,
+      ema21: chartData.ema21?.length ? chartData.ema21[chartData.ema21.length - 1].value : null,
+      ema50: chartData.ema50?.length ? chartData.ema50[chartData.ema50.length - 1].value : null,
+      ema200: chartData.ema200?.length ? chartData.ema200[chartData.ema200.length - 1].value : null,
+      prevEma21: chartData.ema21?.length > 1 ? chartData.ema21[chartData.ema21.length - 2].value : null,
+      prevEma50: chartData.ema50?.length > 1 ? chartData.ema50[chartData.ema50.length - 2].value : null,
+      prevEma200: chartData.ema200?.length > 1 ? chartData.ema200[chartData.ema200.length - 2].value : null,
+    };
 
     const dssWrap = document.getElementById("dss-chart-wrap");
     if (dssWrap) dssWrap.classList.toggle("hidden", !showDss);
@@ -3133,6 +3264,7 @@ async function renderSetupChart(setup, isLiveRefresh = false, loadingLabel = "")
       state.renderedSetupId = setup.id;
       state.renderedInterval = requestedInterval;
     }
+    syncChartWsSubscription();
     scheduleOverlayRender();
   } catch (err) {
     if (reqSeq !== state.chartRequestSeq) return;
@@ -3242,7 +3374,7 @@ function selectSetup(setup) {
     const meta = resolveSetupStrategyMeta(setup);
     const runBadge = setup.scan_run_id
       ? `<button type="button" class="run-id-chip" id="btn-detail-run-chip" title="Klik untuk melihat detail Scan Run #${setup.scan_run_id}">Scan Run #${setup.scan_run_id}</button>`
-      : `<span class="badge badge-neutral">Tanpa Scan Run</span>`;
+      : `<span class="badge badge-neutral" title="Riwayat scan untuk setup ini telah dibersihkan (pruned) atau tidak tertaut">Riwayat Scan Dihapus</span>`;
     const runTimeStr = setup.scan_run_started_at
       ? ` &bull; <span class="subtitle-sm">${escapeHtml(formatJakartaDateTime(setup.scan_run_started_at))}</span>`
       : "";
@@ -3636,13 +3768,59 @@ function openEditStatusModal(setup, presetStatus = null) {
 // --- AI Models & Provider Settings Modal ---
 
 function syncScanIntervalState() {
+  const isEventDriven = getSelectedPairMode() === "AI_EVENT_DRIVEN";
+  const scanModeRadios = document.querySelectorAll('input[name="scan_mode"]');
+  const radiosWrap = document.getElementById("cfg-scanner-mode-radios");
+  const intervalWrap = document.getElementById("wrap-cfg-scan-interval");
+  const intervalInput = document.getElementById("cfg-scan-interval");
+
+  scanModeRadios.forEach((radio) => {
+    radio.disabled = isEventDriven;
+  });
+  if (radiosWrap) radiosWrap.classList.toggle("is-field-disabled", isEventDriven);
+
   const checked = document.querySelector('input[name="scan_mode"]:checked');
   const isManual = checked ? checked.value === "manual" : false;
-  const intervalInput = document.getElementById("cfg-scan-interval");
-  intervalInput.disabled = isManual;
-  intervalInput.title = isManual
-    ? "Nonaktif pada mode Manual Only. Pilih Auto Scan untuk mengatur interval."
-    : "Jeda waktu antar siklus auto-scan (menit).";
+  if (intervalInput) {
+    intervalInput.disabled = isEventDriven || isManual;
+    intervalInput.title = isEventDriven
+      ? "Nonaktif saat mode AI Event Radar aktif (scan dipicu otomatis oleh anomali market)."
+      : isManual
+        ? "Nonaktif pada mode Manual Only. Pilih Auto Scan untuk mengatur interval."
+        : "Jeda waktu antar siklus auto-scan (menit).";
+  }
+  if (intervalWrap) intervalWrap.classList.toggle("is-field-disabled", isEventDriven || isManual);
+}
+
+function syncTelegramDetailsVisibility() {
+  const enabled = document.getElementById("cfg-telegram-enabled")?.checked ?? false;
+  document.getElementById("cfg-telegram-details-wrapper")?.classList.toggle("hidden", !enabled);
+}
+
+function syncTelegramFieldsUI(scannerCfg) {
+  const enabledEl = document.getElementById("cfg-telegram-enabled");
+  if (enabledEl) enabledEl.checked = Boolean(scannerCfg.telegram_enabled);
+  const tokenInput = document.getElementById("cfg-telegram-bot-token");
+  if (tokenInput) tokenInput.value = "";
+  const clearTokenEl = document.getElementById("cfg-clear-telegram-token");
+  if (clearTokenEl) clearTokenEl.checked = false;
+  const statusEl = document.getElementById("cfg-telegram-token-status");
+  if (statusEl) {
+    statusEl.textContent = scannerCfg.has_telegram_bot_token
+      ? `Bot Token tersimpan (${scannerCfg.telegram_bot_token_masked || "••••••••"}). Kosongkan input jika tidak ingin mengubah.`
+      : "Belum ada Bot Token tersimpan.";
+  }
+  const chatEl = document.getElementById("cfg-telegram-chat-id");
+  if (chatEl) chatEl.value = scannerCfg.telegram_chat_id || "";
+  const nsEl = document.getElementById("cfg-tg-notify-new-setup");
+  if (nsEl) nsEl.checked = scannerCfg.telegram_notify_new_setup !== false;
+  const ehEl = document.getElementById("cfg-tg-notify-entry-hit");
+  if (ehEl) ehEl.checked = scannerCfg.telegram_notify_entry_hit !== false;
+  const tp50El = document.getElementById("cfg-tg-notify-tp50-bep");
+  if (tp50El) tp50El.checked = scannerCfg.telegram_notify_tp50_bep !== false;
+  const tpslEl = document.getElementById("cfg-tg-notify-tp-sl");
+  if (tpslEl) tpslEl.checked = scannerCfg.telegram_notify_tp_sl !== false;
+  syncTelegramDetailsVisibility();
 }
 
 function escapeHtml(raw) {
@@ -4254,6 +4432,8 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   if (modeRadio) modeRadio.checked = true;
   document.getElementById("cfg-scan-interval").value = scannerCfg.scan_interval_minutes;
   syncScanIntervalState();
+  const trackerModeEl = document.getElementById("cfg-tracker-mode");
+  if (trackerModeEl) trackerModeEl.value = String(scannerCfg.tracker_mode || "LIVE").toUpperCase();
   document.getElementById("cfg-tracker-interval").value = scannerCfg.tracker_interval_seconds;
   const invEnabledEl = document.getElementById("cfg-invalidation-check-enabled");
   const invIntervalEl = document.getElementById("cfg-invalidation-check-interval");
@@ -4271,6 +4451,7 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   document.getElementById("cfg-mexc-base-url").value = scannerCfg.mexc_base_url || "";
   document.getElementById("cfg-mexc-proxy-url").value = scannerCfg.mexc_proxy_url || "";
   document.getElementById("cfg-mexc-concurrency").value = scannerCfg.mexc_max_concurrency;
+  syncMexcCredentialFieldsUI(scannerCfg);
   document.getElementById("cfg-llm-timeout").value = scannerCfg.llm_timeout_seconds;
   document.getElementById("cfg-llm-concurrency").value = scannerCfg.llm_max_concurrency;
   document.getElementById("cfg-llm-max-tokens").value = scannerCfg.llm_max_tokens ?? 1500;
@@ -4279,6 +4460,41 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   const autoUseAiEl = document.getElementById("cfg-auto-use-ai");
   if (autoUseAiEl) autoUseAiEl.checked = scannerCfg.auto_use_ai_ranking !== false;
   setGroupedNumberValue("cfg-auto-min-vol", "cfg-auto-min-vol-hint", scannerCfg.auto_pair_min_volume ?? 2000000, false);
+  const apPoolEl = document.getElementById("cfg-autopilot-pool-size");
+  if (apPoolEl) apPoolEl.value = scannerCfg.autopilot_pool_size ?? 40;
+  const apMaxPicksEl = document.getElementById("cfg-autopilot-max-picks");
+  if (apMaxPicksEl) apMaxPicksEl.value = scannerCfg.autopilot_max_picks ?? 8;
+  const apAdaptBtcEl = document.getElementById("cfg-autopilot-auto-adapt-btc");
+  if (apAdaptBtcEl) apAdaptBtcEl.checked = scannerCfg.autopilot_auto_adapt_btc !== false;
+  const apTriageModelEl = document.getElementById("cfg-autopilot-triage-model");
+  if (apTriageModelEl) {
+    const activeProv = String(cfg?.active_provider || "").trim().toLowerCase();
+    const savedTriage = String(scannerCfg.autopilot_triage_model_id || "").trim();
+    const providerModels = (state.aiModels || []).filter(
+      (m) => !activeProv || String(m.provider || "").trim().toLowerCase() === activeProv
+    );
+    const modelOpts = providerModels.map((m) => {
+      const label = m.name && m.name !== m.model_id ? `${m.name} (${m.model_id})` : m.model_id;
+      return `<option value="${escapeHtml(m.model_id)}">${escapeHtml(label)}</option>`;
+    });
+    apTriageModelEl.innerHTML =
+      `<option value="">Gunakan Model Aktif (1 Model — Tetap Hemat Token)</option>` + modelOpts.join("");
+    const hasSavedInProv = providerModels.some((m) => m.model_id === savedTriage);
+    apTriageModelEl.value = hasSavedInProv ? savedTriage : "";
+  }
+  const evPollEl = document.getElementById("cfg-event-poll-sec");
+  if (evPollEl) evPollEl.value = scannerCfg.event_radar_poll_seconds ?? 20;
+  const evMaxEl = document.getElementById("cfg-event-max-pairs");
+  if (evMaxEl) evMaxEl.value = scannerCfg.event_max_pairs_per_trigger ?? 5;
+  const evBurstEl = document.getElementById("cfg-event-price-burst");
+  if (evBurstEl) evBurstEl.value = scannerCfg.event_price_burst_pct ?? 1.2;
+  const evOiEl = document.getElementById("cfg-event-oi-spike");
+  if (evOiEl) evOiEl.value = scannerCfg.event_oi_spike_pct ?? 1.5;
+  const evBtcEl = document.getElementById("cfg-event-btc-shock");
+  if (evBtcEl) evBtcEl.value = scannerCfg.event_btc_shock_pct ?? 0.8;
+  const evCdEl = document.getElementById("cfg-event-cooldown-min");
+  if (evCdEl) evCdEl.value = scannerCfg.event_cooldown_minutes ?? 30;
+  syncTelegramFieldsUI(scannerCfg);
   document.getElementById("cfg-min-confidence").value = scannerCfg.min_confidence;
   const slCooldownEl = document.getElementById("cfg-sl-cooldown-minutes");
   if (slCooldownEl) slCooldownEl.value = scannerCfg.sl_cooldown_minutes ?? 90;
@@ -4521,9 +4737,53 @@ function getSelectedPairMode() {
 function syncPairSelectionModeUI() {
   const mode = getSelectedPairMode();
   const isCustom = mode === "CUSTOM";
-  document.getElementById("cfg-top-n-wrapper")?.classList.toggle("hidden", isCustom);
+  const isTopN = mode === "TOP_N";
+  const isAuto = mode === "AUTO";
+  const isAutopilot = mode === "AI_AUTOPILOT";
+  const isEventDriven = mode === "AI_EVENT_DRIVEN";
+  document.getElementById("cfg-top-n-wrapper")?.classList.toggle("hidden", isCustom || isAutopilot || isEventDriven);
   document.getElementById("cfg-custom-pairs-wrapper")?.classList.toggle("hidden", !isCustom);
-  document.getElementById("cfg-auto-pairs-wrapper")?.classList.toggle("hidden", mode !== "AUTO");
+  document.getElementById("cfg-auto-pairs-wrapper")?.classList.toggle("hidden", !(isAuto || isAutopilot || isEventDriven));
+  document.getElementById("cfg-auto-use-ai-row")?.classList.toggle("hidden", !isAuto);
+  document.getElementById("cfg-autopilot-wrapper")?.classList.toggle("hidden", !isAutopilot);
+  document.getElementById("cfg-event-radar-wrapper")?.classList.toggle("hidden", !isEventDriven);
+  syncScanIntervalState();
+
+  // Min/Max 24h Quote Volume only apply to TOP_N mode
+  const minVolInput = document.getElementById("cfg-min-vol");
+  const maxVolInput = document.getElementById("cfg-max-vol");
+  const wrapMinVol = document.getElementById("wrap-cfg-min-vol");
+  const wrapMaxVol = document.getElementById("wrap-cfg-max-vol");
+  const noticeEl = document.getElementById("cfg-risk-mode-notice");
+
+  if (minVolInput) minVolInput.disabled = !isTopN;
+  if (maxVolInput) maxVolInput.disabled = !isTopN;
+  if (wrapMinVol) wrapMinVol.classList.toggle("is-field-disabled", !isTopN);
+  if (wrapMaxVol) wrapMaxVol.classList.toggle("is-field-disabled", !isTopN);
+
+  if (noticeEl) {
+    if (isEventDriven) {
+      noticeEl.innerHTML =
+        "Mode <strong>AI Event Radar</strong> aktif: Auto/Manual &amp; Scan Interval dinonaktifkan otomatis — radar memantau anomali (Price Burst / OI Spike / BTC Shock) 24/7 dengan 0 token AI saat sepi, lalu langsung scan pair terpicu. Likuiditas diatur lewat <strong>Batas Minimal Likuiditas 24h</strong>.";
+      noticeEl.classList.remove("hidden");
+    } else if (isAutopilot) {
+      noticeEl.innerHTML =
+        "Mode <strong>AI Hunter + Autopilot</strong> aktif: Stage-1 menyapu pool luas (0 token AI) &rarr; Stage-2 AI triage memetakan tiap pair ke <strong>1 strategi terbaik</strong> &rarr; Stage-3 analisa mendalam hanya pada kandidat terpilih. Likuiditas diatur lewat <strong>Batas Minimal Likuiditas 24h</strong> di panel kiri.";
+      noticeEl.classList.remove("hidden");
+    } else if (isAuto) {
+      noticeEl.innerHTML =
+        "Mode <strong>Auto Opportunity</strong> aktif: <em>Min/Max 24h Vol</em> dinonaktifkan (likuiditas diatur lewat <strong>Batas Minimal Likuiditas 24h</strong> di panel kiri). Filter ATR% &amp; Risk Guard tetap berlaku.";
+      noticeEl.classList.remove("hidden");
+    } else if (isCustom) {
+      noticeEl.innerHTML =
+        "Mode <strong>Pilih Pair Manual</strong> aktif: <em>Min/Max 24h Vol</em> dinonaktifkan (hanya memindai pair pilihan Anda). Filter ATR% &amp; Risk Guard tetap berlaku.";
+      noticeEl.classList.remove("hidden");
+    } else {
+      noticeEl.classList.add("hidden");
+      noticeEl.innerHTML = "";
+    }
+  }
+
   if (isCustom) {
     ensureMexcPairsCatalog();
   }
@@ -4725,6 +4985,76 @@ function bindPairPickerEvents() {
   });
 }
 
+function syncMexcPrivateToggleUI() {
+  const privEl = document.getElementById("cfg-mexc-private-enabled");
+  const tradeEl = document.getElementById("cfg-mexc-trading-enabled");
+  const tradeWrap = document.getElementById("wrap-cfg-mexc-trading-enabled");
+  const privOn = privEl ? privEl.checked : true;
+  if (tradeEl) {
+    if (!privOn) tradeEl.checked = false;
+    tradeEl.disabled = !privOn;
+  }
+  if (tradeWrap) tradeWrap.classList.toggle("is-field-disabled", !privOn);
+}
+
+function syncMexcCredentialFieldsUI(scannerCfg) {
+  if (!scannerCfg) return;
+  const hasKey = Boolean(scannerCfg.has_mexc_api_key);
+  const hasSecret = Boolean(scannerCfg.has_mexc_api_secret);
+
+  const mexcPrivEl = document.getElementById("cfg-mexc-private-enabled");
+  if (mexcPrivEl) mexcPrivEl.checked = scannerCfg.mexc_private_enabled !== false;
+
+  const mexcTradeEl = document.getElementById("cfg-mexc-trading-enabled");
+  if (mexcTradeEl) mexcTradeEl.checked = Boolean(scannerCfg.mexc_trading_enabled);
+  syncMexcPrivateToggleUI();
+
+  const mexcKeyEl = document.getElementById("cfg-mexc-api-key");
+  if (mexcKeyEl) {
+    mexcKeyEl.value = "";
+    mexcKeyEl.placeholder = hasKey
+      ? "Tersimpan — kosongkan jika tidak diubah"
+      : "Masukkan MEXC API Key";
+  }
+  const mexcSecretEl = document.getElementById("cfg-mexc-api-secret");
+  if (mexcSecretEl) {
+    mexcSecretEl.value = "";
+    mexcSecretEl.placeholder = hasSecret
+      ? "Tersimpan — kosongkan jika tidak diubah"
+      : "Masukkan MEXC API Secret";
+  }
+
+  const clearKeyEl = document.getElementById("cfg-clear-mexc-api-key");
+  if (clearKeyEl) clearKeyEl.checked = false;
+  const clearSecretEl = document.getElementById("cfg-clear-mexc-api-secret");
+  if (clearSecretEl) clearSecretEl.checked = false;
+
+  const wrapClearKey = document.getElementById("wrap-clear-mexc-api-key");
+  if (wrapClearKey) wrapClearKey.classList.toggle("hidden", !hasKey);
+  const wrapClearSecret = document.getElementById("wrap-clear-mexc-api-secret");
+  if (wrapClearSecret) wrapClearSecret.classList.toggle("hidden", !hasSecret);
+
+  const keyStatusEl = document.getElementById("cfg-mexc-api-key-status");
+  if (keyStatusEl) {
+    keyStatusEl.textContent = hasKey
+      ? `(Tersimpan: ${scannerCfg.mexc_api_key_masked || "****"})`
+      : "(Belum diatur)";
+  }
+  const secretStatusEl = document.getElementById("cfg-mexc-api-secret-status");
+  if (secretStatusEl) {
+    secretStatusEl.textContent = hasSecret
+      ? "(Tersimpan & Terenkripsi)"
+      : "(Belum diatur)";
+  }
+
+  const mexcMaxRiskEl = document.getElementById("cfg-mexc-max-risk");
+  if (mexcMaxRiskEl) mexcMaxRiskEl.value = scannerCfg.mexc_max_risk_usdt ?? 25;
+  const mexcMaxMarginEl = document.getElementById("cfg-mexc-max-margin");
+  if (mexcMaxMarginEl) mexcMaxMarginEl.value = scannerCfg.mexc_max_margin_usdt ?? 100;
+  const mexcMaxLevEl = document.getElementById("cfg-mexc-max-leverage");
+  if (mexcMaxLevEl) mexcMaxLevEl.value = scannerCfg.mexc_max_leverage ?? 20;
+}
+
 async function saveScannerSettings() {
   const checked = document.querySelector('input[name="scan_mode"]:checked');
   const autoScan = checked ? checked.value === "auto" : true;
@@ -4753,6 +5083,7 @@ async function saveScannerSettings() {
   const payload = {
     auto_scan_enabled: autoScan,
     scan_interval_minutes: parseNumField("cfg-scan-interval"),
+    tracker_mode: document.getElementById("cfg-tracker-mode")?.value || "LIVE",
     tracker_interval_seconds: parseNumField("cfg-tracker-interval"),
     invalidation_check_enabled: document.getElementById("cfg-invalidation-check-enabled")?.checked ?? true,
     invalidation_check_interval_seconds: parseNumField("cfg-invalidation-check-interval"),
@@ -4762,10 +5093,33 @@ async function saveScannerSettings() {
     top_n_pairs: parseNumField("cfg-top-n-pairs"),
     auto_pair_min_volume: parseGroupedInt(document.getElementById("cfg-auto-min-vol")?.value, 2000000),
     auto_use_ai_ranking: document.getElementById("cfg-auto-use-ai")?.checked ?? true,
+    autopilot_pool_size: parseNumField("cfg-autopilot-pool-size") ?? 40,
+    autopilot_max_picks: parseNumField("cfg-autopilot-max-picks") ?? 8,
+    autopilot_auto_adapt_btc: document.getElementById("cfg-autopilot-auto-adapt-btc")?.checked ?? true,
+    autopilot_triage_model_id: (document.getElementById("cfg-autopilot-triage-model")?.value || "").trim(),
+    event_radar_poll_seconds: parseNumField("cfg-event-poll-sec") ?? 20,
+    event_max_pairs_per_trigger: parseNumField("cfg-event-max-pairs") ?? 5,
+    event_price_burst_pct: parseNumField("cfg-event-price-burst") ?? 1.2,
+    event_oi_spike_pct: parseNumField("cfg-event-oi-spike") ?? 1.5,
+    event_btc_shock_pct: parseNumField("cfg-event-btc-shock") ?? 0.8,
+    event_cooldown_minutes: parseNumField("cfg-event-cooldown-min") ?? 30,
+    telegram_enabled: document.getElementById("cfg-telegram-enabled")?.checked ?? false,
+    telegram_chat_id: (document.getElementById("cfg-telegram-chat-id")?.value || "").trim(),
+    telegram_notify_new_setup: document.getElementById("cfg-tg-notify-new-setup")?.checked ?? true,
+    telegram_notify_entry_hit: document.getElementById("cfg-tg-notify-entry-hit")?.checked ?? true,
+    telegram_notify_tp50_bep: document.getElementById("cfg-tg-notify-tp50-bep")?.checked ?? true,
+    telegram_notify_tp_sl: document.getElementById("cfg-tg-notify-tp-sl")?.checked ?? true,
     active_strategies: activeStrategies,
     mexc_base_url: document.getElementById("cfg-mexc-base-url").value.trim(),
     mexc_proxy_url: document.getElementById("cfg-mexc-proxy-url").value.trim(),
     mexc_max_concurrency: parseNumField("cfg-mexc-concurrency"),
+    mexc_private_enabled: document.getElementById("cfg-mexc-private-enabled")?.checked ?? true,
+    mexc_trading_enabled: (document.getElementById("cfg-mexc-private-enabled")?.checked ?? true)
+      ? (document.getElementById("cfg-mexc-trading-enabled")?.checked ?? false)
+      : false,
+    mexc_max_risk_usdt: parseNumField("cfg-mexc-max-risk"),
+    mexc_max_margin_usdt: parseNumField("cfg-mexc-max-margin"),
+    mexc_max_leverage: parseNumField("cfg-mexc-max-leverage"),
     llm_timeout_seconds: parseNumField("cfg-llm-timeout"),
     llm_max_concurrency: parseNumField("cfg-llm-concurrency"),
     llm_max_tokens: parseNumField("cfg-llm-max-tokens"),
@@ -4780,6 +5134,25 @@ async function saveScannerSettings() {
     max_atr_pct: parseNumField("cfg-max-atr"),
   };
 
+  const newMexcKey = document.getElementById("cfg-mexc-api-key")?.value?.trim() || "";
+  const newMexcSecret = document.getElementById("cfg-mexc-api-secret")?.value?.trim() || "";
+  if (document.getElementById("cfg-clear-mexc-api-key")?.checked) {
+    payload.clear_mexc_api_key = true;
+  } else if (newMexcKey) {
+    payload.mexc_api_key = newMexcKey;
+  }
+  if (document.getElementById("cfg-clear-mexc-api-secret")?.checked) {
+    payload.clear_mexc_api_secret = true;
+  } else if (newMexcSecret) {
+    payload.mexc_api_secret = newMexcSecret;
+  }
+  const newTgToken = document.getElementById("cfg-telegram-bot-token")?.value?.trim() || "";
+  if (document.getElementById("cfg-clear-telegram-token")?.checked) {
+    payload.clear_telegram_bot_token = true;
+  } else if (newTgToken) {
+    payload.telegram_bot_token = newTgToken;
+  }
+
   try {
     const saved = await apiRequest("/api/scanner/settings", {
       method: "POST",
@@ -4787,6 +5160,10 @@ async function saveScannerSettings() {
     });
     state.scannerSettings = saved;
     state.bepSuggestTpPct = saved.bep_suggest_tp_pct ?? 50;
+    syncMexcCredentialFieldsUI(saved);
+    syncTelegramFieldsUI(saved);
+    loadMexcAccountStatus();
+    loadHealthAndStatus();
     loadSetups({ silentSound: true });
     if (state.selectedSetup) {
       const dTp50Row = document.getElementById("d-tp50-row");
@@ -4805,9 +5182,13 @@ async function saveScannerSettings() {
     }
     const pairInfo = saved.pair_selection_mode === "CUSTOM"
       ? `${(saved.selected_pairs || []).length} Custom Pairs`
-      : saved.pair_selection_mode === "AUTO"
-        ? `Auto Opportunity (${saved.top_n_pairs} pair)`
-        : `Top ${saved.top_n_pairs}`;
+      : saved.pair_selection_mode === "AI_EVENT_DRIVEN"
+        ? `AI Event Radar (Poll ${saved.event_radar_poll_seconds ?? 20}s • Burst ${saved.event_price_burst_pct ?? 1.2}%)`
+        : saved.pair_selection_mode === "AI_AUTOPILOT"
+        ? `AI Hunter + Autopilot (Pool ${saved.autopilot_pool_size ?? 40} → Maks ${saved.autopilot_max_picks ?? 8})`
+        : saved.pair_selection_mode === "AUTO"
+          ? `Auto Opportunity (${saved.top_n_pairs} pair)`
+          : `Top ${saved.top_n_pairs}`;
     showToast(`Tersimpan: ${saved.scan_mode} • ${pairInfo} • ${saved.mexc_base_url}`);
     await Promise.all([loadStrategies(), loadAIModalData(false), loadHealthAndStatus(), loadAnalytics(), loadBtcMarketMover()]);
   } catch (err) {
@@ -5128,6 +5509,8 @@ function wireEvents() {
     state.runsPage = 1;
     runsRangePicker.applyPreset("this_month", true);
   });
+
+  wirePruneRunsModal();
 
   document.getElementById("runs-per-page").addEventListener("change", (e) => {
     state.runsPageSize = Number(e.target.value) || 10;
@@ -5789,9 +6172,13 @@ function wireEvents() {
       pairModeEl.innerHTML =
         pairMode === "CUSTOM"
           ? `<span class="badge badge-open">Custom Pairs (Pilih Manual)</span>`
-          : pairMode === "AUTO"
-            ? `<span class="badge badge-open">Auto Opportunity</span>`
-            : `<span class="badge badge-neutral">Top N by Volume</span>`;
+          : pairMode === "AI_EVENT_DRIVEN"
+            ? `<span class="badge badge-open">AI Event Radar</span>`
+            : pairMode === "AI_AUTOPILOT"
+            ? `<span class="badge badge-open">AI Hunter + Autopilot</span>`
+            : pairMode === "AUTO"
+              ? `<span class="badge badge-open">Auto Opportunity</span>`
+              : `<span class="badge badge-neutral">Top N by Volume</span>`;
     }
     if (pairsDetailEl) {
       if (pairMode === "CUSTOM") {
@@ -5804,6 +6191,15 @@ function wireEvents() {
         } else {
           pairsDetailEl.innerHTML = `<span class="badge badge-hit-sl">Belum ada pair dipilih di Settings</span>`;
         }
+      } else if (pairMode === "AI_EVENT_DRIVEN") {
+        const autoMin = `$${Number(scannerCfg.auto_pair_min_volume || 0).toLocaleString("en-US")}`;
+        pairsDetailEl.innerHTML = `<span class="badge badge-neutral">Scan instan maks ${scannerCfg.event_max_pairs_per_trigger ?? 5} pair anomali</span> <span class="subtitle-sm">Min vol: ${autoMin} • Burst ≥${scannerCfg.event_price_burst_pct ?? 1.2}% / OI ≥${scannerCfg.event_oi_spike_pct ?? 1.5}%</span>`;
+      } else if (pairMode === "AI_AUTOPILOT") {
+        const autoMin = `$${Number(scannerCfg.auto_pair_min_volume || 0).toLocaleString("en-US")}`;
+        const triageLbl = scannerCfg.autopilot_triage_model_id
+          ? ` • Triage: ${escapeHtml(scannerCfg.autopilot_triage_model_id)}`
+          : " • 1 Model";
+        pairsDetailEl.innerHTML = `<span class="badge badge-neutral">Sapu ${scannerCfg.autopilot_pool_size ?? 40} pair &rarr; Maks ${scannerCfg.autopilot_max_picks ?? 8} routed</span> <span class="subtitle-sm">Min vol: ${autoMin}${triageLbl}</span>`;
       } else if (pairMode === "AUTO") {
         const autoMin = `$${Number(scannerCfg.auto_pair_min_volume || 0).toLocaleString("en-US")}`;
         pairsDetailEl.innerHTML = `<span class="badge badge-neutral">Top ${scannerCfg.top_n_pairs ?? "-"} skor peluang</span> <span class="subtitle-sm">Min likuiditas 24h: ${autoMin}</span>`;
@@ -5935,6 +6331,29 @@ function wireEvents() {
     });
   });
   document.getElementById("btn-save-scanner-settings").addEventListener("click", saveScannerSettings);
+  document.getElementById("cfg-mexc-private-enabled")?.addEventListener("change", syncMexcPrivateToggleUI);
+  wireSystemStatusDropdown();
+  document.getElementById("cfg-telegram-enabled")?.addEventListener("change", syncTelegramDetailsVisibility);
+  document.getElementById("btn-test-telegram")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btn-test-telegram");
+    if (btn) btn.disabled = true;
+    try {
+      const botToken = document.getElementById("cfg-telegram-bot-token")?.value?.trim() || "";
+      const chatId = document.getElementById("cfg-telegram-chat-id")?.value?.trim() || "";
+      const res = await apiRequest("/api/telegram/test", {
+        method: "POST",
+        body: JSON.stringify({
+          bot_token: botToken || null,
+          chat_id: chatId || null,
+        }),
+      });
+      showToast(res.message || "OK", !res.success);
+    } catch (err) {
+      showToast(err.message || "Gagal test Telegram", true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
   bindPairPickerEvents();
   document.querySelectorAll('input[name="scan_mode"]').forEach((radio) => {
     radio.addEventListener("change", syncScanIntervalState);
@@ -6012,7 +6431,19 @@ function restartLiveChartTimer() {
     clearInterval(state.liveChartTimer);
     state.liveChartTimer = null;
   }
-  const intervalMs = Number(document.getElementById("live-chart-interval").value || 0);
+  stopWsChartFallbackTimer();
+
+  const rawVal = String(document.getElementById("live-chart-interval")?.value || "ws");
+  if (rawVal === "ws") {
+    syncChartWsSubscription();
+    if (!state.wsConnected || !state.mexcWsConnected) {
+      startWsChartFallbackTimer();
+    }
+    return;
+  }
+
+  unsubscribeChartWs();
+  const intervalMs = Number(rawVal || 0);
   if (intervalMs > 0) {
     state.liveChartTimer = setInterval(() => {
       if (state.selectedSetup && !document.hidden) {
@@ -6020,6 +6451,560 @@ function restartLiveChartTimer() {
       }
     }, intervalMs);
   }
+}
+
+function isLiveChartWsMode() {
+  return String(document.getElementById("live-chart-interval")?.value || "ws") === "ws";
+}
+
+function startWsChartFallbackTimer() {
+  if (state.wsChartFallbackTimer || !isLiveChartWsMode()) return;
+  state.wsChartFallbackTimer = setInterval(() => {
+    if (!isLiveChartWsMode()) {
+      stopWsChartFallbackTimer();
+      return;
+    }
+    if (state.wsConnected && state.mexcWsConnected) {
+      stopWsChartFallbackTimer();
+      return;
+    }
+    if (state.selectedSetup && !document.hidden) {
+      renderSetupChart(state.selectedSetup, true);
+    }
+  }, 5000);
+}
+
+function stopWsChartFallbackTimer() {
+  if (state.wsChartFallbackTimer) {
+    clearInterval(state.wsChartFallbackTimer);
+    state.wsChartFallbackTimer = null;
+  }
+}
+
+function updateWsStatusPill(mode = "offline", detail = "") {
+  const pill = document.getElementById("ws-status-pill");
+  const label = document.getElementById("ws-status-label");
+  if (!pill || !label) return;
+  if (!getAuthToken()) {
+    pill.classList.add("hidden");
+    return;
+  }
+  pill.classList.remove("hidden", "is-connected", "is-reconnecting", "is-offline");
+  if (mode === "connected") {
+    pill.classList.add("is-connected");
+    const tags = [];
+    if (state.mexcWsConnected) tags.push("Chart");
+    if (state.mexcPrivateWsConnected) tags.push("MEXC Private");
+    label.textContent = tags.length ? `WS Live • ${tags.join(" + ")}` : "WS Live";
+    pill.title =
+      `WebSocket App aktif` +
+      ` | MEXC Public WS: ${state.mexcWsConnected ? "Connected" : "Standby"}` +
+      ` | MEXC Private WS: ${state.mexcPrivateWsConnected ? "Connected" : "Off/Standby"}`;
+  } else if (mode === "reconnecting") {
+    pill.classList.add("is-reconnecting");
+    label.textContent = "WS Reconnecting...";
+    pill.title = detail || "Menyambung ulang WebSocket...";
+  } else {
+    pill.classList.add("is-offline");
+    label.textContent = "WS Offline";
+    pill.title = detail || "WebSocket tidak terhubung (fallback ke REST polling)";
+  }
+  syncSystemStatusSummary();
+}
+
+function syncSystemStatusSummary() {
+  const trigger = document.getElementById("btn-system-status-toggle");
+  const summaryEl = document.getElementById("system-status-summary");
+  if (!trigger || !summaryEl) return;
+  const acc = state.mexcAccount;
+  const wsPill = document.getElementById("ws-status-pill");
+  const llmPill = document.getElementById("active-llm-pill");
+
+  const parts = [];
+  if (acc && acc.configured && acc.connected) {
+    parts.push(`$${Number(acc.usdt_available ?? 0).toFixed(2)}`);
+  }
+  const st = state.lastScannerStatus || {};
+  const radar = st.event_radar || {};
+  if (radar.active) {
+    parts.push(Number(radar.pending_count || 0) > 0 ? `Radar: ${radar.pending_count}` : `Radar`);
+  }
+  if (wsPill && !wsPill.classList.contains("hidden")) {
+    if (wsPill.classList.contains("is-connected")) parts.push("Live");
+    else if (wsPill.classList.contains("is-reconnecting")) parts.push("Reconnecting");
+    else parts.push("Offline");
+  }
+  summaryEl.textContent = parts.length ? parts.join(" • ") : "Status Sistem";
+
+  trigger.classList.remove("is-warn", "is-error");
+  if (
+    (acc && acc.configured && !acc.connected) ||
+    (wsPill && !wsPill.classList.contains("hidden") && wsPill.classList.contains("is-offline"))
+  ) {
+    trigger.classList.add("is-error");
+  } else if (
+    (llmPill && llmPill.classList.contains("warn")) ||
+    (wsPill && !wsPill.classList.contains("hidden") && wsPill.classList.contains("is-reconnecting"))
+  ) {
+    trigger.classList.add("is-warn");
+  }
+}
+
+function wireSystemStatusDropdown() {
+  const wrap = document.getElementById("system-status-dropdown");
+  const btn = document.getElementById("btn-system-status-toggle");
+  const menu = document.getElementById("system-status-menu");
+  if (!wrap || !btn || !menu || btn.dataset.bound) return;
+  btn.dataset.bound = "1";
+
+  const setOpen = (open) => {
+    menu.classList.toggle("hidden", !open);
+    wrap.classList.toggle("open", open);
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setOpen(menu.classList.contains("hidden"));
+  });
+  menu.addEventListener("click", (e) => e.stopPropagation());
+  document.addEventListener("click", () => setOpen(false));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") setOpen(false);
+  });
+}
+
+function sendWsJson(payload) {
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return false;
+  try {
+    state.ws.send(JSON.stringify(payload));
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
+
+function unsubscribeChartWs() {
+  if (state.wsSubscribedChartKey) {
+    sendWsJson({ action: "unsubscribe_chart" });
+    state.wsSubscribedChartKey = null;
+  }
+}
+
+function syncChartWsSubscription() {
+  if (!isLiveChartWsMode() || !state.selectedSetup) {
+    unsubscribeChartWs();
+    return;
+  }
+  const sym = String(state.selectedSetup.symbol || "").trim().toUpperCase();
+  const iv = String(state.chartInterval || "Min15").trim();
+  if (!sym || !iv) return;
+
+  const key = `${sym}|${iv}`;
+  if (!state.wsConnected) {
+    state.wsSubscribedChartKey = null;
+    startWsChartFallbackTimer();
+    return;
+  }
+  if (state.wsSubscribedChartKey === key) return;
+
+  if (sendWsJson({ action: "subscribe_chart", symbol: sym, interval: iv, replace: true })) {
+    state.wsSubscribedChartKey = key;
+  }
+}
+
+function applyRealtimeChartCandle(candle) {
+  if (!candle || !state.selectedSetup || !state.candleSeries || !state.chartCandles.length) return;
+  if (state.chartLoading) return;
+
+  const nextTime = Number(candle.time);
+  const lastExisting = state.chartCandles[state.chartCandles.length - 1];
+  if (!Number.isFinite(nextTime) || !lastExisting) return;
+  if (nextTime < lastExisting.time) return;
+
+  const isNewBar = nextTime > lastExisting.time;
+  const bar = {
+    time: nextTime,
+    open: Number(candle.open),
+    high: Number(candle.high),
+    low: Number(candle.low),
+    close: Number(candle.close),
+    volume: Number(candle.volume || 0),
+  };
+
+  if (isNewBar) {
+    state.chartCandles.push(bar);
+    if (state.chartCandles.length > 320) {
+      state.chartCandles.shift();
+    }
+  } else {
+    state.chartCandles[state.chartCandles.length - 1] = bar;
+  }
+  state.lastCandleTime = nextTime;
+
+  state.candleSeries.update(bar);
+
+  const showVolume = document.getElementById("toggle-volume")?.checked ?? true;
+  if (showVolume && state.volumeSeries) {
+    state.volumeSeries.update({
+      time: bar.time,
+      value: bar.volume,
+      color: bar.close >= bar.open ? "rgba(16, 185, 129, 0.45)" : "rgba(239, 68, 68, 0.45)",
+    });
+  }
+
+  const showEma = document.getElementById("toggle-ema")?.checked ?? false;
+  if (showEma && state.wsLastEma) {
+    if (isNewBar) {
+      state.wsLastEma.prevEma21 = state.wsLastEma.ema21;
+      state.wsLastEma.prevEma50 = state.wsLastEma.ema50;
+      state.wsLastEma.prevEma200 = state.wsLastEma.ema200;
+      state.wsLastEma.time = bar.time;
+    }
+    const updateEmaPoint = (prevVal, period, series) => {
+      if (!Number.isFinite(prevVal) || !series) return null;
+      const k = 2 / (period + 1);
+      const val = bar.close * k + prevVal * (1 - k);
+      series.update({ time: bar.time, value: val });
+      return val;
+    };
+    const e21 = updateEmaPoint(state.wsLastEma.prevEma21, 21, state.ema21Series);
+    const e50 = updateEmaPoint(state.wsLastEma.prevEma50, 50, state.ema50Series);
+    const e200 = updateEmaPoint(state.wsLastEma.prevEma200, 200, state.ema200Series);
+    if (e21 !== null) state.wsLastEma.ema21 = e21;
+    if (e50 !== null) state.wsLastEma.ema50 = e50;
+    if (e200 !== null) state.wsLastEma.ema200 = e200;
+  }
+
+  const subtitleEl = document.getElementById("chart-subtitle");
+  if (subtitleEl) {
+    subtitleEl.textContent =
+      `Interval ${state.chartInterval} • Live WS: ${fmtPrice(bar.close)} • Status: ${state.selectedSetup.status} • Update ${formatJakartaTime()}`;
+  }
+
+  scheduleOverlayRender();
+
+  // When a brand new candle bar opens, trigger one silent REST refresh so DSS Bressert & EMAs resync cleanly
+  if (isNewBar && !document.hidden) {
+    renderSetupChart(state.selectedSetup, true);
+  }
+}
+
+function scheduleDebouncedSetupsRefresh() {
+  if (state.wsSetupsDebounceTimer) {
+    clearTimeout(state.wsSetupsDebounceTimer);
+  }
+  state.wsSetupsDebounceTimer = setTimeout(async () => {
+    state.wsSetupsDebounceTimer = null;
+    if (!getAuthToken()) return;
+    try {
+      await Promise.all([loadSetups(), loadAnalytics(), loadMexcAccountStatus()]);
+    } catch (_err) {
+      // ignore transient error
+    }
+  }, 500);
+}
+
+function handleAppWsEvent(msg) {
+  if (!msg || typeof msg !== "object") return;
+  const type = msg.type;
+  const data = msg.data || {};
+
+  if (type === "connected") {
+    state.mexcWsConnected = Boolean(data.mexc_ws_connected);
+    state.mexcWsError = data.mexc_ws_error || null;
+    state.mexcPrivateWsConnected = Boolean(data.mexc_private_ws_connected);
+    state.mexcPrivateWsError = data.mexc_private_ws_error || null;
+    updateWsStatusPill("connected");
+    syncChartWsSubscription();
+    if (state.mexcWsConnected) {
+      stopWsChartFallbackTimer();
+    } else if (isLiveChartWsMode()) {
+      startWsChartFallbackTimer();
+    }
+    return;
+  }
+
+  if (type === "mexc_private_ws_status") {
+    state.mexcPrivateWsConnected = Boolean(data.connected);
+    state.mexcPrivateWsError = data.error || null;
+    updateWsStatusPill(state.wsConnected ? "connected" : "offline");
+    return;
+  }
+
+  if (type === "mexc_account_updated") {
+    loadMexcAccountStatus().catch(() => {});
+    return;
+  }
+
+  if (type === "live_price") {
+    const sym = String(data.symbol || "").toUpperCase();
+    const px = Number(data.price);
+    if (!sym || !Number.isFinite(px) || px <= 0) return;
+    updateLiveSetupPnlCells(sym, px);
+    return;
+  }
+
+  if (type === "mexc_ws_status") {
+    state.mexcWsConnected = Boolean(data.connected);
+    state.mexcWsError = data.error || null;
+    updateWsStatusPill(state.wsConnected ? "connected" : "offline");
+    if (state.mexcWsConnected) {
+      stopWsChartFallbackTimer();
+      // Resync chart once upon MEXC WS reconnect to close any candle gap
+      if (isLiveChartWsMode() && state.selectedSetup && !document.hidden) {
+        renderSetupChart(state.selectedSetup, true);
+      }
+    } else if (isLiveChartWsMode()) {
+      startWsChartFallbackTimer();
+    }
+    return;
+  }
+
+  if (type === "chart_kline") {
+    if (!isLiveChartWsMode() || !state.selectedSetup) return;
+    const sym = String(data.symbol || "").toUpperCase();
+    const iv = String(data.interval || "");
+    if (sym === String(state.selectedSetup.symbol || "").toUpperCase() && iv === state.chartInterval) {
+      if (!state.mexcWsConnected) {
+        state.mexcWsConnected = true;
+        updateWsStatusPill("connected");
+        stopWsChartFallbackTimer();
+      }
+      applyRealtimeChartCandle(data.candle);
+    }
+    return;
+  }
+
+  if (type === "scan_progress") {
+    const prog = data.progress;
+    const badge = document.getElementById("scanner-status-badge");
+    if (badge && data.is_running && prog) {
+      badge.className = "badge badge-open";
+      badge.textContent = Number.isFinite(prog.percent) ? `Scanning... ${prog.percent}%` : "Scanning...";
+      badge.title = prog.stage_label
+        ? `${prog.stage_label}${prog.detail ? ` — ${prog.detail}` : ""}`
+        : "";
+    }
+    syncScanButtonsState(Boolean(data.is_running));
+
+    const modal = document.getElementById("scan-eval-modal");
+    if (
+      modal &&
+      !modal.classList.contains("hidden") &&
+      state.evalModalRunId &&
+      prog &&
+      Number(prog.scan_run_id) === Number(state.evalModalRunId)
+    ) {
+      if (!state.wsEvalRefreshTimer) {
+        state.wsEvalRefreshTimer = setTimeout(async () => {
+          state.wsEvalRefreshTimer = null;
+          if (state.evalModalRunId && !modal.classList.contains("hidden")) {
+            try {
+              await fetchAndRenderScanEvaluations(state.evalModalRunId, { preserveFilter: true });
+            } catch (_err) {
+              // ignore transient error
+            }
+          }
+        }, 700);
+      }
+    }
+    return;
+  }
+
+  if (type === "scan_status") {
+    const isRunning = Boolean(data.is_running);
+    const runId = Number(data.scan_run_id || 0);
+    const runStatus = String(data.status || "");
+    syncScanButtonsState(isRunning);
+
+    if (isRunning) {
+      loadHealthAndStatus().catch(() => {});
+      return;
+    }
+
+    if (state.scanPollTimer) {
+      clearInterval(state.scanPollTimer);
+      state.scanPollTimer = null;
+    }
+    state.scanStartingUntilMs = 0;
+
+    if (runId > 0 && state.wsLastHandledScanRunId !== runId) {
+      state.wsLastHandledScanRunId = runId;
+      Promise.all([loadHealthAndStatus(), loadSetups({ silentSound: true }), loadAnalytics()]).catch(() => {});
+      if (runStatus === "FAILED") {
+        showToast(`Scan #${runId} gagal: ${data.error_message || "Cek banner error"}`, true);
+        playNotificationSound("loss");
+      } else if (runStatus === "CANCELLED") {
+        showToast(`Scan #${runId} dihentikan.`);
+        playNotificationSound("status");
+      } else if (runStatus === "COMPLETED") {
+        const cnt = Number(data.setups_created_count || 0);
+        showToast(`Scan #${runId} selesai: ${cnt} setup baru.`);
+        playNotificationSound(cnt > 0 ? "win" : "status");
+      }
+    }
+
+    const modal = document.getElementById("scan-eval-modal");
+    if (modal && !modal.classList.contains("hidden") && state.evalModalRunId === runId) {
+      stopEvalModalPolling();
+      fetchAndRenderScanEvaluations(runId, { preserveFilter: true }).catch(() => {});
+    }
+    return;
+  }
+
+  if (type === "setup_created" || type === "setups_updated") {
+    scheduleDebouncedSetupsRefresh();
+    return;
+  }
+
+  if (type === "btc_market_mover_updated") {
+    loadBtcMarketMover().catch(() => {});
+  }
+}
+
+function updateLiveSetupPnlCells(symbol, livePrice) {
+  if (!Array.isArray(state.setups) || !state.setups.length) return;
+  for (const s of state.setups) {
+    if (String(s.symbol || "").toUpperCase() !== symbol) continue;
+    if (s.status !== "ENTRY_HIT" && s.status !== "EXTENDED" && s.status !== "MANUAL_TAKEN") continue;
+    const entry = Number(s.manual_entry_price ?? s.entry_price);
+    const tp = Number(s.take_profit);
+    const sl = Number(s.stop_loss);
+    if (!Number.isFinite(entry) || !Number.isFinite(tp) || !Number.isFinite(sl)) continue;
+
+    let pnl = null;
+    if (s.decision === "LONG") {
+      if (livePrice >= entry && tp > entry) {
+        pnl = ((livePrice - entry) / (tp - entry)) * 100;
+      } else if (livePrice < entry && entry > sl) {
+        pnl = -((entry - livePrice) / (entry - sl)) * 100;
+      }
+    } else {
+      if (livePrice <= entry && entry > tp) {
+        pnl = ((entry - livePrice) / (entry - tp)) * 100;
+      } else if (livePrice > entry && sl > entry) {
+        pnl = -((livePrice - entry) / (sl - entry)) * 100;
+      }
+    }
+    if (pnl === null || !Number.isFinite(pnl)) continue;
+
+    s.unrealized_pnl_pct = pnl;
+    const cell = document.querySelector(`[data-live-pnl-setup="${s.id}"]`);
+    if (cell) {
+      const toTp = pnl >= 0;
+      cell.className = toTp ? "text-green" : "text-red";
+      cell.innerHTML = `<b>${Math.abs(pnl).toFixed(2)}%</b> ${toTp ? "to TP" : "to SL"}`;
+    }
+  }
+}
+
+function connectAppWebSocket() {
+  const token = getAuthToken();
+  if (!token) return;
+  if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+
+  state.wsManualClose = false;
+  if (state.wsReconnectTimer) {
+    clearTimeout(state.wsReconnectTimer);
+    state.wsReconnectTimer = null;
+  }
+
+  const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const wsUrl = `${wsProto}//${window.location.host}/ws/events?token=${encodeURIComponent(token)}`;
+  updateWsStatusPill("reconnecting", "Menghubungkan WebSocket...");
+
+  let socket;
+  try {
+    socket = new WebSocket(wsUrl);
+  } catch (err) {
+    updateWsStatusPill("offline", err.message);
+    return;
+  }
+  state.ws = socket;
+
+  socket.onopen = () => {
+    if (state.ws !== socket) return;
+    state.wsConnected = true;
+    state.wsReconnectDelayMs = 1500;
+    state.wsSubscribedChartKey = null;
+    updateWsStatusPill("connected");
+    syncChartWsSubscription();
+
+    if (state.wsPingTimer) clearInterval(state.wsPingTimer);
+    state.wsPingTimer = setInterval(() => {
+      sendWsJson({ action: "ping" });
+    }, 25000);
+  };
+
+  socket.onmessage = (event) => {
+    try {
+      const parsed = JSON.parse(event.data);
+      handleAppWsEvent(parsed);
+    } catch (_err) {
+      // ignore non-JSON frames
+    }
+  };
+
+  socket.onclose = (event) => {
+    if (state.ws !== socket) return;
+    state.ws = null;
+    state.wsConnected = false;
+    state.mexcWsConnected = false;
+    state.wsSubscribedChartKey = null;
+    if (state.wsPingTimer) {
+      clearInterval(state.wsPingTimer);
+      state.wsPingTimer = null;
+    }
+
+    if (state.wsManualClose || !getAuthToken() || event.code === 4401) {
+      updateWsStatusPill("offline");
+      return;
+    }
+
+    updateWsStatusPill("reconnecting", `Koneksi terputus (code ${event.code}), menyambung ulang...`);
+    if (isLiveChartWsMode()) {
+      startWsChartFallbackTimer();
+    }
+
+    const delay = state.wsReconnectDelayMs;
+    state.wsReconnectDelayMs = Math.min(15000, Math.round(state.wsReconnectDelayMs * 1.6));
+    state.wsReconnectTimer = setTimeout(() => {
+      state.wsReconnectTimer = null;
+      connectAppWebSocket();
+    }, delay);
+  };
+
+  socket.onerror = () => {
+    // onclose will handle reconnect
+  };
+}
+
+function disconnectAppWebSocket() {
+  state.wsManualClose = true;
+  state.wsConnected = false;
+  state.mexcWsConnected = false;
+  state.wsSubscribedChartKey = null;
+  stopWsChartFallbackTimer();
+  if (state.wsReconnectTimer) {
+    clearTimeout(state.wsReconnectTimer);
+    state.wsReconnectTimer = null;
+  }
+  if (state.wsPingTimer) {
+    clearInterval(state.wsPingTimer);
+    state.wsPingTimer = null;
+  }
+  if (state.ws) {
+    try {
+      state.ws.close(1000, "Logout");
+    } catch (_err) {
+      // ignore
+    }
+    state.ws = null;
+  }
+  updateWsStatusPill("offline");
 }
 
 const MAIN_VIEWS = ["scanner", "dashboard", "runs", "settings"];
@@ -6489,6 +7474,7 @@ function wireAuthUI() {
     loadSetups(),
     loadBtcMarketMover(),
   ]);
+          connectAppWebSocket();
           restartLiveChartTimer();
         }
       } catch (err) {
@@ -6510,6 +7496,7 @@ function wireAuthUI() {
       } catch (_err) {
         // ignore network errors during logout
       }
+      disconnectAppWebSocket();
       clearAuthSession();
       if (state.liveChartTimer) {
         clearInterval(state.liveChartTimer);
@@ -6795,6 +7782,7 @@ async function loadMexcAccountStatus() {
     state.mexcAccount = null;
     if (pill) pill.classList.add("hidden");
   }
+  syncSystemStatusSummary();
 }
 
 function mexcOrderBadge(order) {
@@ -6804,8 +7792,16 @@ function mexcOrderBadge(order) {
     return `<div style="margin-top:4px;"><span class="badge badge-mexc-pending" title="Order ID: ${escapeHtml(order.mexc_order_id || "-")}">MEXC: LIMIT PENDING</span></div>`;
   }
   if (st === "FILLED" || st === "PARTIAL") {
-    const lbl = order.order_type === "MARKET" ? "MEXC: MARKET FILLED" : "MEXC: FILLED";
-    return `<div style="margin-top:4px;"><span class="badge badge-mexc-filled" title="Fill: ${fmtPrice(order.avg_fill_price || order.entry_price)} | ID: ${escapeHtml(order.mexc_order_id || "-")}">${lbl}</span></div>`;
+    const origVol = Number(order.vol || 0);
+    const remVol = order.remaining_vol !== null && order.remaining_vol !== undefined ? Number(order.remaining_vol) : origVol;
+    const remPct = order.remaining_pct !== null && order.remaining_pct !== undefined
+      ? Number(order.remaining_pct)
+      : (origVol > 0 ? Math.round((remVol / origVol) * 1000) / 10 : 100);
+    const isPartial = st === "PARTIAL" || (origVol > 0 && remVol < origVol - 1e-9);
+    const lbl = isPartial
+      ? `MEXC: PARTIAL (${remVol}/${origVol} • ${remPct}%)`
+      : (order.order_type === "MARKET" ? "MEXC: MARKET FILLED" : "MEXC: FILLED");
+    return `<div style="margin-top:4px;"><span class="badge badge-mexc-filled" title="Fill: ${fmtPrice(order.avg_fill_price || order.entry_price)} | Sisa MEXC: ${remVol}/${origVol} kontrak (${remPct}%) | ID: ${escapeHtml(order.mexc_order_id || "-")}">${escapeHtml(lbl)}</span></div>`;
   }
   if (st === "CLOSED") {
     const pnl = order.realized_pnl_usdt !== null && order.realized_pnl_usdt !== undefined
@@ -6827,6 +7823,10 @@ function buildMexcRowActionBtn(setup) {
     if (!acc.trading_enabled) return "";
     return `<button type="button" class="btn btn-danger btn-sm" data-mexc-cancel="${setup.id}" title="Batalkan Limit Order pending di MEXC">Cancel MEXC</button>`;
   }
+  if (ord && ["FILLED", "PARTIAL"].includes(ord.status)) {
+    if (!acc.trading_enabled) return "";
+    return `<button type="button" class="btn btn-danger btn-sm" data-mexc-close="${setup.id}" title="Tutup penuh (100% Market Close) sisa posisi aktif di MEXC">Close MEXC</button>`;
+  }
   const hasActiveOrder = ord && ["LIMIT_PENDING", "FILLED", "PARTIAL"].includes(ord.status);
   if (hasActiveOrder) return "";
   if (!["OPEN", "ENTRY_HIT", "EXTENDED"].includes(setup.status)) return "";
@@ -6843,7 +7843,7 @@ function renderSetupMexcOrderBox(setup) {
   if (!box) return;
   const acc = state.mexcAccount;
   const ord = setup ? setup.latest_order : null;
-  const canShowAction = acc && acc.configured && ["OPEN", "ENTRY_HIT", "EXTENDED"].includes(setup.status);
+  const canShowAction = acc && acc.configured && ["OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN"].includes(setup.status);
 
   if (!ord && !canShowAction) {
     box.classList.add("hidden");
@@ -6854,9 +7854,16 @@ function renderSetupMexcOrderBox(setup) {
   let actionsHtml = "";
   if (ord && ord.status === "LIMIT_PENDING" && acc?.trading_enabled) {
     actionsHtml = `<button type="button" id="btn-detail-mexc-cancel" class="btn btn-danger btn-sm">Cancel Order MEXC</button>`;
+  } else if (ord && ["FILLED", "PARTIAL"].includes(ord.status) && acc?.trading_enabled) {
+    actionsHtml = `<button type="button" id="btn-detail-mexc-close" class="btn btn-danger btn-sm">Close Position MEXC</button>`;
   } else if (canShowAction && (!ord || !["LIMIT_PENDING", "FILLED", "PARTIAL"].includes(ord.status))) {
-    const lbl = setup.status === "ENTRY_HIT" ? "Market Order MEXC" : setup.status === "OPEN" ? "Limit Order MEXC" : "Order MEXC";
-    actionsHtml = `<button type="button" id="btn-detail-mexc-order" class="btn btn-primary btn-sm">${lbl}</button>`;
+    const syncBtn = `<button type="button" id="btn-detail-mexc-sync" class="btn btn-secondary btn-sm" title="Tautkan posisi aktif atau Limit Order yang sudah Anda buka langsung di aplikasi/web MEXC">Tautkan dari MEXC</button>`;
+    if (["OPEN", "ENTRY_HIT", "EXTENDED"].includes(setup.status)) {
+      const lbl = setup.status === "ENTRY_HIT" ? "Market Order MEXC" : setup.status === "OPEN" ? "Limit Order MEXC" : "Order MEXC";
+      actionsHtml = `${syncBtn}<button type="button" id="btn-detail-mexc-order" class="btn btn-primary btn-sm">${lbl}</button>`;
+    } else {
+      actionsHtml = syncBtn;
+    }
   }
 
   let bodyHtml = "";
@@ -6879,12 +7886,21 @@ function renderSetupMexcOrderBox(setup) {
               ? `<span class="badge badge-tp50-done">AUTO TP50+BEP DONE</span>`
               : `<span class="badge badge-bep" title="${ord.tp50_order_id ? `Limit TP50 ID: ${escapeHtml(ord.tp50_order_id)}` : "Menunggu posisi terisi / target TP50"}">AUTO TP50+BEP${ord.tp50_target_price ? ` @ ${fmtPrice(ord.tp50_target_price)}` : ""}</span>`)
           : "";
+    const origVol = Number(ord.vol || 0);
+    const remVol = ord.remaining_vol !== null && ord.remaining_vol !== undefined ? Number(ord.remaining_vol) : origVol;
+    const remPct = ord.remaining_pct !== null && ord.remaining_pct !== undefined
+      ? Number(ord.remaining_pct)
+      : (origVol > 0 ? Math.round((remVol / origVol) * 1000) / 10 : 100);
+    const posRemLine = ["FILLED", "PARTIAL"].includes(String(ord.status || "").toUpperCase())
+      ? `<div class="subtitle-sm">Sisa Posisi MEXC: <strong>${remVol} / ${origVol}</strong> kontrak (${remPct}%)</div>`
+      : "";
     bodyHtml = `
       <div class="mexc-order-compare-grid">
         <div class="mexc-compare-item">
           <span class="label">Order MEXC</span>
           <strong>${escapeHtml(ord.order_type)} ${escapeHtml(ord.open_type)} ${ord.leverage}x</strong>
-          <div class="subtitle-sm">Vol: ${Number(ord.vol)} &bull; ID: ${escapeHtml(ord.mexc_order_id || "-")}</div>
+          <div class="subtitle-sm">Vol Awal: ${origVol} &bull; ID: ${escapeHtml(ord.mexc_order_id || "-")}</div>
+          ${posRemLine}
           ${autoTp50Badge ? `<div style="margin-top:4px;">${autoTp50Badge}</div>` : ""}
         </div>
         <div class="mexc-compare-item">
@@ -6923,6 +7939,33 @@ function renderSetupMexcOrderBox(setup) {
 
   document.getElementById("btn-detail-mexc-order")?.addEventListener("click", () => openMexcOrderModal(setup));
   document.getElementById("btn-detail-mexc-cancel")?.addEventListener("click", () => cancelMexcOrder(setup));
+  document.getElementById("btn-detail-mexc-close")?.addEventListener("click", () => closeMexcPosition(setup));
+  document.getElementById("btn-detail-mexc-sync")?.addEventListener("click", () => syncMexcOrderForSetup(setup));
+}
+
+async function syncMexcOrderForSetup(setup) {
+  if (!setup) return;
+  const btn = document.getElementById("btn-detail-mexc-sync");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Menautkan...";
+  }
+  try {
+    const res = await apiRequest(`/api/setups/${setup.id}/order/sync`, { method: "POST" });
+    const info = res.status === "FILLED"
+      ? `Posisi aktif ${setup.symbol} (${Number(res.vol)} kontrak @ ${fmtPrice(res.avg_fill_price || res.entry_price)}) berhasil ditautkan!`
+      : `LIMIT Order ${setup.symbol} (${Number(res.vol)} kontrak @ ${fmtPrice(res.entry_price)}) berhasil ditautkan!`;
+    showToast(info);
+    await Promise.all([loadMexcAccountStatus(), loadSetups()]);
+    const refreshed = state.setups.find((x) => x.id === setup.id);
+    if (refreshed) selectSetup(refreshed);
+  } catch (err) {
+    showToast(err.message || "Gagal menautkan dari MEXC", true);
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Tautkan dari MEXC";
+    }
+  }
 }
 
 function openMexcOrderModal(setup) {
@@ -7271,10 +8314,12 @@ async function submitMexcOrder() {
 }
 
 let _mexcCancelTargetSetup = null;
+let _mexcConfirmAction = "cancel"; // "cancel" | "close"
 
 function cancelMexcOrder(setup) {
   if (!setup) return;
   _mexcCancelTargetSetup = setup;
+  _mexcConfirmAction = "cancel";
   const modal = document.getElementById("confirm-cancel-mexc-modal");
   const msgEl = document.getElementById("confirm-cancel-mexc-msg");
   const detailEl = document.getElementById("confirm-cancel-mexc-detail");
@@ -7296,32 +8341,70 @@ function cancelMexcOrder(setup) {
   if (modal) modal.classList.remove("hidden");
 }
 
+function closeMexcPosition(setup) {
+  if (!setup) return;
+  _mexcCancelTargetSetup = setup;
+  _mexcConfirmAction = "close";
+  const modal = document.getElementById("confirm-cancel-mexc-modal");
+  const msgEl = document.getElementById("confirm-cancel-mexc-msg");
+  const detailEl = document.getElementById("confirm-cancel-mexc-detail");
+  const okBtn = document.getElementById("btn-confirm-cancel-mexc-ok");
+  const ord = setup.latest_order;
+  const origVol = ord ? Number(ord.vol || 0) : 0;
+  const remVol = ord && ord.remaining_vol !== null && ord.remaining_vol !== undefined ? Number(ord.remaining_vol) : origVol;
+  const remPct = ord && ord.remaining_pct !== null && ord.remaining_pct !== undefined ? Number(ord.remaining_pct) : 100;
+
+  if (msgEl) {
+    msgEl.innerHTML = `Tutup penuh (<strong>100% Market Close</strong>) posisi MEXC untuk <strong>${escapeHtml(setup.symbol)} (${escapeHtml(setup.decision)})</strong>?`;
+  }
+  if (detailEl) {
+    detailEl.textContent = ord
+      ? `Sisa Posisi MEXC: ${remVol} / ${origVol} kontrak (${remPct}%) • Entry: ${fmtPrice(ord.avg_fill_price || ord.entry_price)} • ${ord.open_type} ${ord.leverage}x — Status akan otomatis menjadi BEP / Manual TP / Manual CL.`
+      : `Setup #${setup.id}`;
+  }
+  if (okBtn) {
+    okBtn.disabled = false;
+    okBtn.textContent = "Ya, Close Position";
+  }
+  if (modal) modal.classList.remove("hidden");
+}
+
 function closeConfirmCancelMexcModal() {
   const modal = document.getElementById("confirm-cancel-mexc-modal");
   if (modal) modal.classList.add("hidden");
   _mexcCancelTargetSetup = null;
+  _mexcConfirmAction = "cancel";
 }
 
 async function executeCancelMexcOrder() {
   const setup = _mexcCancelTargetSetup;
   if (!setup) return;
+  const isClose = _mexcConfirmAction === "close";
   const okBtn = document.getElementById("btn-confirm-cancel-mexc-ok");
   if (okBtn) {
     okBtn.disabled = true;
-    okBtn.textContent = "Membatalkan...";
+    okBtn.textContent = isClose ? "Menutup Posisi..." : "Membatalkan...";
   }
   try {
-    await apiRequest(`/api/setups/${setup.id}/order/cancel`, { method: "POST" });
-    showToast(`Order MEXC ${setup.symbol} berhasil dibatalkan.`);
+    if (isClose) {
+      const closed = await apiRequest(`/api/setups/${setup.id}/order/close`, { method: "POST" });
+      const pnlVal = closed?.realized_pnl_usdt !== null && closed?.realized_pnl_usdt !== undefined
+        ? ` (PnL: ${Number(closed.realized_pnl_usdt) >= 0 ? "+" : ""}$${Number(closed.realized_pnl_usdt).toFixed(4)})`
+        : "";
+      showToast(`Posisi MEXC ${setup.symbol} berhasil ditutup penuh${pnlVal}.`);
+    } else {
+      await apiRequest(`/api/setups/${setup.id}/order/cancel`, { method: "POST" });
+      showToast(`Order MEXC ${setup.symbol} berhasil dibatalkan.`);
+    }
     closeConfirmCancelMexcModal();
-    await Promise.all([loadMexcAccountStatus(), loadSetups()]);
+    await Promise.all([loadMexcAccountStatus(), loadSetups(), loadAnalytics()]);
     const refreshed = state.setups.find((x) => x.id === setup.id);
     if (refreshed) selectSetup(refreshed);
   } catch (err) {
-    showToast(`Gagal membatalkan order MEXC: ${err.message}`, true);
+    showToast(`Gagal ${isClose ? "menutup posisi" : "membatalkan order"} MEXC: ${err.message}`, true);
     if (okBtn) {
       okBtn.disabled = false;
-      okBtn.textContent = "Ya, Batalkan Order";
+      okBtn.textContent = isClose ? "Ya, Close Position" : "Ya, Batalkan Order";
     }
   }
 }
@@ -7425,6 +8508,7 @@ async function bootstrap() {
     loadAnalytics();
     loadSetups();
   }, 30000);
+  connectAppWebSocket();
   restartLiveChartTimer();
 }
 
@@ -7432,3 +8516,143 @@ bootstrap().catch((err) => {
   showErrorBanner("Gagal Memuat Dashboard", err.message);
   showToast(err.message, true);
 });
+
+
+// --- Smart Prune Riwayat Scan Modal ---
+function wirePruneRunsModal() {
+  const openBtn = document.getElementById("btn-open-prune-runs");
+  const modal = document.getElementById("prune-runs-modal");
+  const closeBtn = document.getElementById("btn-close-prune-runs");
+  const cancelBtn = document.getElementById("btn-cancel-prune-runs");
+  const confirmBtn = document.getElementById("btn-confirm-prune-runs");
+  const dateInput = document.getElementById("prune-before-date");
+  const onlyEmptyCb = document.getElementById("prune-only-empty");
+  const previewEl = document.getElementById("prune-preview-info");
+  if (!openBtn || !modal || openBtn.dataset.bound) return;
+  openBtn.dataset.bound = "1";
+
+  const getDefaultBeforeDate = () => {
+    const d = new Date();
+    d.setDate(d.getDate() - 7);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+  };
+
+  let isDeleting = false;
+  let lastPreview = null;
+
+  const setBusy = (busy, labelText = "") => {
+    isDeleting = busy;
+    if (dateInput) dateInput.disabled = busy;
+    if (onlyEmptyCb) onlyEmptyCb.disabled = busy;
+    if (closeBtn) closeBtn.disabled = busy;
+    if (cancelBtn) cancelBtn.disabled = busy;
+    if (confirmBtn) {
+      confirmBtn.disabled = busy || !(lastPreview && lastPreview.runs_matched > 0);
+      if (busy) {
+        confirmBtn.innerHTML = `<span class="table-spinner" style="width:13px;height:13px;border-width:2px;display:inline-block;vertical-align:-2px;margin-right:6px;"></span>Menghapus...`;
+      }
+    }
+    if (busy && previewEl) {
+      previewEl.innerHTML =
+        `<span style="display:inline-flex;align-items:center;gap:8px;">` +
+        `<span class="table-spinner" style="width:14px;height:14px;border-width:2px;display:inline-block;flex-shrink:0;"></span>` +
+        `<span>${escapeHtml(labelText || "Sedang menghapus riwayat scan... Mohon tunggu, jangan tutup modal.")}</span>` +
+        `</span>`;
+    }
+  };
+
+  const refreshPreview = async () => {
+    if (isDeleting) return;
+    const beforeDate = dateInput?.value || "";
+    const onlyEmpty = onlyEmptyCb?.checked ?? true;
+    lastPreview = null;
+    if (!beforeDate) {
+      if (previewEl) previewEl.textContent = "Pilih tanggal batas terlebih dahulu.";
+      if (confirmBtn) confirmBtn.disabled = true;
+      return;
+    }
+    if (previewEl) {
+      previewEl.innerHTML =
+        `<span style="display:inline-flex;align-items:center;gap:8px;">` +
+        `<span class="table-spinner" style="width:14px;height:14px;border-width:2px;display:inline-block;flex-shrink:0;"></span>` +
+        `<span>Menghitung jumlah riwayat scan yang cocok...</span>` +
+        `</span>`;
+    }
+    if (confirmBtn) confirmBtn.disabled = true;
+    try {
+      const res = await apiRequest("/api/scanner/runs/prune", {
+        method: "POST",
+        body: JSON.stringify({
+          before_date: beforeDate,
+          tz_offset: new Date().getTimezoneOffset(),
+          only_empty: onlyEmpty,
+          dry_run: true,
+        }),
+      });
+      lastPreview = res;
+      if (previewEl) previewEl.textContent = res.message || "-";
+      if (confirmBtn) {
+        confirmBtn.disabled = !(res.runs_matched > 0);
+        confirmBtn.textContent = res.runs_matched > 0
+          ? `Hapus ${res.runs_matched} Scan Run`
+          : "Tidak Ada yang Dihapus";
+      }
+    } catch (err) {
+      if (previewEl) previewEl.textContent = `Gagal preview: ${err.message}`;
+      if (confirmBtn) confirmBtn.disabled = true;
+    }
+  };
+
+  const closeModal = () => {
+    if (isDeleting) return;
+    modal.classList.add("hidden");
+  };
+
+  openBtn.addEventListener("click", () => {
+    if (dateInput && !dateInput.value) dateInput.value = getDefaultBeforeDate();
+    if (onlyEmptyCb) onlyEmptyCb.checked = true;
+    modal.classList.remove("hidden");
+    refreshPreview();
+  });
+  closeBtn?.addEventListener("click", closeModal);
+  cancelBtn?.addEventListener("click", closeModal);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closeModal();
+  });
+  dateInput?.addEventListener("change", refreshPreview);
+  onlyEmptyCb?.addEventListener("change", refreshPreview);
+
+  confirmBtn?.addEventListener("click", async () => {
+    if (isDeleting) return;
+    const beforeDate = dateInput?.value || "";
+    const onlyEmpty = onlyEmptyCb?.checked ?? true;
+    if (!beforeDate) return;
+    const targetTxt = lastPreview
+      ? `Sedang menghapus ${lastPreview.runs_matched} Scan Run & ${lastPreview.evaluations_matched} baris evaluasi... Mohon tunggu.`
+      : "Sedang menghapus riwayat scan... Mohon tunggu.";
+    setBusy(true, targetTxt);
+    try {
+      const res = await apiRequest("/api/scanner/runs/prune", {
+        method: "POST",
+        body: JSON.stringify({
+          before_date: beforeDate,
+          tz_offset: new Date().getTimezoneOffset(),
+          only_empty: onlyEmpty,
+          dry_run: false,
+        }),
+      });
+      setBusy(false);
+      showToast(res.message || "Riwayat scan berhasil dibersihkan.");
+      closeModal();
+      state.runsPage = 1;
+      await Promise.all([loadScanRuns(), loadHealthAndStatus()]);
+    } catch (err) {
+      setBusy(false);
+      showToast(`Gagal membersihkan riwayat: ${err.message}`, true);
+      refreshPreview();
+    }
+  });
+}

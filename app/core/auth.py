@@ -142,19 +142,14 @@ def authenticate_user(db: Session, username: str, password: str) -> Optional[Use
     return user
 
 
-def resolve_user_from_bearer(db: Session, auth_header: Optional[str]) -> Optional[User]:
-    """Extract Bearer token from Authorization header and return active User or None."""
-    if not auth_header:
-        return None
-    parts = auth_header.strip().split(" ", 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        return None
-    token = parts[1].strip()
-    if not token:
+def resolve_user_from_token(db: Session, token: Optional[str]) -> Optional[User]:
+    """Validate a raw JWT access token and return the active User or None."""
+    clean_token = (token or "").strip()
+    if not clean_token:
         return None
 
     secret = get_or_create_jwt_secret(db)
-    payload = decode_access_token(token, secret)
+    payload = decode_access_token(clean_token, secret)
     if not payload:
         return None
 
@@ -167,3 +162,13 @@ def resolve_user_from_bearer(db: Session, auth_header: Optional[str]) -> Optiona
         .filter(User.id == int(uid), User.username == str(sub), User.is_active.is_(True))
         .first()
     )
+
+
+def resolve_user_from_bearer(db: Session, auth_header: Optional[str]) -> Optional[User]:
+    """Extract Bearer token from Authorization header and return active User or None."""
+    if not auth_header:
+        return None
+    parts = auth_header.strip().split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    return resolve_user_from_token(db, parts[1])

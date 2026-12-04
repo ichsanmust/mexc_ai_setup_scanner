@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..config import STRATEGY_MIN_RR, settings
 from ..models import AppSetting, Strategy
+from .secrets_crypto import decrypt_secret
 
 RUNTIME_SETTING_KEYS = [
     "llm_timeout_seconds",
@@ -14,11 +15,19 @@ RUNTIME_SETTING_KEYS = [
     "mexc_base_url",
     "mexc_proxy_url",
     "mexc_max_concurrency",
+    "mexc_api_key",
+    "mexc_api_secret",
+    "mexc_private_enabled",
+    "mexc_trading_enabled",
+    "mexc_max_risk_usdt",
+    "mexc_max_margin_usdt",
+    "mexc_max_leverage",
     "auto_scan_enabled",
     "pair_selection_mode",
     "selected_pairs",
     "top_n_pairs",
     "scan_interval_minutes",
+    "tracker_mode",
     "tracker_interval_seconds",
     "invalidation_check_enabled",
     "invalidation_check_interval_seconds",
@@ -35,9 +44,27 @@ RUNTIME_SETTING_KEYS = [
     "ai_critic_enabled",
     "auto_pair_min_volume",
     "auto_use_ai_ranking",
+    "autopilot_pool_size",
+    "autopilot_max_picks",
+    "autopilot_auto_adapt_btc",
+    "autopilot_triage_model_id",
+    "event_radar_poll_seconds",
+    "event_price_burst_pct",
+    "event_oi_spike_pct",
+    "event_btc_shock_pct",
+    "event_cooldown_minutes",
+    "event_max_pairs_per_trigger",
+    "telegram_enabled",
+    "telegram_bot_token",
+    "telegram_chat_id",
+    "telegram_notify_new_setup",
+    "telegram_notify_entry_hit",
+    "telegram_notify_tp50_bep",
+    "telegram_notify_tp_sl",
 ]
 
-PAIR_SELECTION_MODES = {"TOP_N", "CUSTOM", "AUTO"}
+PAIR_SELECTION_MODES = {"TOP_N", "CUSTOM", "AUTO", "AI_AUTOPILOT", "AI_EVENT_DRIVEN"}
+TRACKER_MODES = {"LIVE", "INTERVAL"}
 
 
 def _parse_int(raw: Optional[str], default: int, min_val: int, max_val: int) -> int:
@@ -86,6 +113,14 @@ def _parse_pair_selection_mode(raw: Optional[str], default: str = "TOP_N") -> st
     return d if d in PAIR_SELECTION_MODES else "TOP_N"
 
 
+def _parse_tracker_mode(raw: Optional[str], default: str = "LIVE") -> str:
+    val = str(raw or "").strip().upper()
+    if val in TRACKER_MODES:
+        return val
+    d = str(default or "LIVE").strip().upper()
+    return d if d in TRACKER_MODES else "LIVE"
+
+
 def parse_selected_pairs(raw: Optional[str | list[str]]) -> list[str]:
     """Normalize comma-separated or list pair symbols into deduplicated uppercase list."""
     if raw is None:
@@ -124,6 +159,15 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         if "mexc_proxy_url" in rows
         else settings.mexc_proxy_url.strip()
     )
+    # MEXC Private Trading credentials & Telegram Bot Token are strictly DB-only (NO fallback to .env)
+    mexc_api_key = decrypt_secret(db, rows.get("mexc_api_key"))
+    mexc_api_secret = decrypt_secret(db, rows.get("mexc_api_secret"))
+    telegram_bot_token = decrypt_secret(db, rows.get("telegram_bot_token"))
+    mexc_private_enabled = _parse_bool(rows.get("mexc_private_enabled"), True)
+    mexc_trading_enabled = _parse_bool(rows.get("mexc_trading_enabled"), False) if mexc_private_enabled else False
+    mexc_max_risk_usdt = _parse_float(rows.get("mexc_max_risk_usdt"), 25.0, 1.0, 100000.0)
+    mexc_max_margin_usdt = _parse_float(rows.get("mexc_max_margin_usdt"), 100.0, 1.0, 1000000.0)
+    mexc_max_leverage = _parse_int(rows.get("mexc_max_leverage"), 20, 1, 200)
     return {
         "llm_timeout_seconds": _parse_int(rows.get("llm_timeout_seconds"), settings.llm_timeout_seconds, 5, 300),
         "llm_max_concurrency": _parse_int(rows.get("llm_max_concurrency"), settings.llm_max_concurrency, 1, 20),
@@ -131,6 +175,13 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         "mexc_base_url": mexc_base_url,
         "mexc_proxy_url": mexc_proxy_url,
         "mexc_max_concurrency": _parse_int(rows.get("mexc_max_concurrency"), settings.mexc_max_concurrency, 1, 20),
+        "mexc_api_key": mexc_api_key,
+        "mexc_api_secret": mexc_api_secret,
+        "mexc_private_enabled": mexc_private_enabled,
+        "mexc_trading_enabled": mexc_trading_enabled,
+        "mexc_max_risk_usdt": mexc_max_risk_usdt,
+        "mexc_max_margin_usdt": mexc_max_margin_usdt,
+        "mexc_max_leverage": mexc_max_leverage,
         "auto_scan_enabled": auto_enabled,
         "scan_mode": "AUTO" if auto_enabled else "MANUAL",
         "pair_selection_mode": _parse_pair_selection_mode(
@@ -141,6 +192,7 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         ),
         "top_n_pairs": _parse_int(rows.get("top_n_pairs"), settings.top_n_pairs, 1, 100),
         "scan_interval_minutes": _parse_int(rows.get("scan_interval_minutes"), settings.scan_interval_minutes, 1, 1440),
+        "tracker_mode": _parse_tracker_mode(rows.get("tracker_mode"), "LIVE"),
         "tracker_interval_seconds": _parse_int(
             rows.get("tracker_interval_seconds"), settings.tracker_interval_seconds, 15, 3600
         ),
@@ -167,6 +219,57 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
             rows.get("auto_pair_min_volume"), settings.auto_pair_min_volume, 0.0, 1e13
         ),
         "auto_use_ai_ranking": _parse_bool(rows.get("auto_use_ai_ranking"), settings.auto_use_ai_ranking),
+        "autopilot_pool_size": _parse_int(
+            rows.get("autopilot_pool_size"), settings.autopilot_pool_size, 10, 100
+        ),
+        "autopilot_max_picks": _parse_int(
+            rows.get("autopilot_max_picks"), settings.autopilot_max_picks, 1, 30
+        ),
+        "autopilot_auto_adapt_btc": _parse_bool(
+            rows.get("autopilot_auto_adapt_btc"), settings.autopilot_auto_adapt_btc
+        ),
+        "autopilot_triage_model_id": (
+            rows.get("autopilot_triage_model_id")
+            if "autopilot_triage_model_id" in rows
+            else settings.autopilot_triage_model_id
+        ).strip(),
+        "event_radar_poll_seconds": _parse_int(
+            rows.get("event_radar_poll_seconds"), settings.event_radar_poll_seconds, 10, 120
+        ),
+        "event_price_burst_pct": _parse_float(
+            rows.get("event_price_burst_pct"), settings.event_price_burst_pct, 0.3, 15.0
+        ),
+        "event_oi_spike_pct": _parse_float(
+            rows.get("event_oi_spike_pct"), settings.event_oi_spike_pct, 0.3, 25.0
+        ),
+        "event_btc_shock_pct": _parse_float(
+            rows.get("event_btc_shock_pct"), settings.event_btc_shock_pct, 0.2, 10.0
+        ),
+        "event_cooldown_minutes": _parse_int(
+            rows.get("event_cooldown_minutes"), settings.event_cooldown_minutes, 5, 240
+        ),
+        "event_max_pairs_per_trigger": _parse_int(
+            rows.get("event_max_pairs_per_trigger"), settings.event_max_pairs_per_trigger, 1, 15
+        ),
+        "telegram_enabled": _parse_bool(rows.get("telegram_enabled"), settings.telegram_enabled),
+        "telegram_bot_token": telegram_bot_token,
+        "telegram_chat_id": (
+            rows.get("telegram_chat_id")
+            if "telegram_chat_id" in rows
+            else settings.telegram_chat_id
+        ).strip(),
+        "telegram_notify_new_setup": _parse_bool(
+            rows.get("telegram_notify_new_setup"), settings.telegram_notify_new_setup
+        ),
+        "telegram_notify_entry_hit": _parse_bool(
+            rows.get("telegram_notify_entry_hit"), settings.telegram_notify_entry_hit
+        ),
+        "telegram_notify_tp50_bep": _parse_bool(
+            rows.get("telegram_notify_tp50_bep"), settings.telegram_notify_tp50_bep
+        ),
+        "telegram_notify_tp_sl": _parse_bool(
+            rows.get("telegram_notify_tp_sl"), settings.telegram_notify_tp_sl
+        ),
         "min_atr_pct": _parse_float(rows.get("min_atr_pct"), settings.min_atr_pct, 0.0, 50.0),
         "max_atr_pct": _parse_float(rows.get("max_atr_pct"), settings.max_atr_pct, 0.1, 100.0),
         "min_confidence": _parse_int(rows.get("min_confidence"), settings.min_confidence, 0, 100),

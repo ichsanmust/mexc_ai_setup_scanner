@@ -8,7 +8,7 @@ import logging
 import time
 from typing import Any, Optional
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -31,7 +31,9 @@ from ..core.auth import (
     create_access_token,
     get_or_create_jwt_secret,
     resolve_user_from_bearer,
+    resolve_user_from_token,
 )
+from ..core.event_radar import event_radar
 from ..core.invalidation_checker import check_setups_invalidation, evaluate_setup_invalidation_with_ai
 from ..core.market_mover import load_latest_btc_market_mover, scan_btc_market_mover
 from ..core.order_sizing import (
@@ -42,12 +44,17 @@ from ..core.order_sizing import (
 )
 from ..core.pipeline import scan_pipeline
 from ..core.runtime_settings import parse_selected_pairs, resolve_runtime_settings
-from ..core.tracker import check_open_setups, ensure_created_history
+from ..core.secrets_crypto import encrypt_secret
+from ..core.telegram_notifier import notify_mexc_position_closed, test_telegram_connection
+from ..core.tracker import check_open_setups, ensure_created_history, tracker_sync_lock
 from ..database import Base, SessionLocal, engine, get_db
 from ..models import AIModel, AppSetting, OrderExecution, ScanEvaluation, ScanRun, Strategy, TradeSetup, User, utcnow
 from ..scanner.features import compute_indicators_df
 from ..scanner.mexc_private import MexcPrivateClient, MexcPrivateError, mask_api_key
-from ..scanner.mexc_public import MexcPublicClient
+from ..scanner.mexc_public import INTERVAL_SECONDS_MAP, MexcPublicClient
+from ..scanner.mexc_ws_private import mexc_private_ws_client
+from ..scanner.mexc_ws_public import ALLOWED_KLINE_INTERVALS, mexc_public_ws_relay
+from .ws_manager import ws_manager
 from ..seed import sync_builtin_prompts
 from ..schemas import (
     AIModelCreate,
@@ -75,6 +82,8 @@ from ..schemas import (
     ScanRunEvaluationsResponse,
     ScanRunListResponse,
     ScanRunOut,
+    ScanRunsPruneRequest,
+    ScanRunsPruneResponse,
     ScanTriggerRequest,
     RecentStatusChangeItem,
     SetupListResponse,
@@ -84,6 +93,8 @@ from ..schemas import (
     StrategyCreate,
     StrategyOut,
     StrategyUpdate,
+    TelegramTestRequest,
+    TelegramTestResponse,
 )
 from ..seed import seed_all
 
@@ -276,8 +287,11 @@ async def _scheduler_scan_loop() -> None:
 
             interval_sec = max(60, scanner_cfg["scan_interval_minutes"] * 60)
             now_mono = time.monotonic()
-            if scanner_cfg["auto_scan_enabled"] and (
-                last_auto_scan_at == 0.0 or (now_mono - last_auto_scan_at) >= interval_sec
+            # Opsi B: when AI_EVENT_DRIVEN radar mode is active, interval auto-scan is paused
+            if (
+                scanner_cfg.get("pair_selection_mode") != "AI_EVENT_DRIVEN"
+                and scanner_cfg["auto_scan_enabled"]
+                and (last_auto_scan_at == 0.0 or (now_mono - last_auto_scan_at) >= interval_sec)
             ):
                 await scan_pipeline.run_once()
                 last_auto_scan_at = time.monotonic()
@@ -288,11 +302,249 @@ async def _scheduler_scan_loop() -> None:
         await asyncio.sleep(10)
 
 
+async def _event_radar_loop() -> None:
+    """Real-time anomaly radar loop with Candle-Close Confirmation Queue (0 LLM tokens while idle)."""
+    cached_contracts: list[dict[str, Any]] = []
+    contracts_fetched_at = 0.0
+    await asyncio.sleep(6)
+    while True:
+        poll_sec = 20
+        try:
+            db = SessionLocal()
+            try:
+                rt_cfg = resolve_runtime_settings(db)
+                active_strats = [s.strip().upper() for s in (rt_cfg.get("active_strategies") or [])]
+                strat_rows = (
+                    db.query(Strategy).filter(Strategy.name.in_(active_strats)).all()
+                    if active_strats
+                    else []
+                )
+            finally:
+                db.close()
+
+            poll_sec = max(10, min(120, int(rt_cfg.get("event_radar_poll_seconds", 20))))
+            if rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN":
+                # Pick smallest active LTF interval (capped at Min15=900s) for candle-close confirmation
+                ltf_candidates = [
+                    (r.suggested_ltf, INTERVAL_SECONDS_MAP.get(r.suggested_ltf or "", 900))
+                    for r in strat_rows
+                    if r.suggested_ltf and r.suggested_ltf in INTERVAL_SECONDS_MAP
+                ]
+                if ltf_candidates:
+                    iv_label, step_sec = min(ltf_candidates, key=lambda x: x[1])
+                    if step_sec > 900:
+                        iv_label, step_sec = "Min15", 900
+                else:
+                    iv_label, step_sec = "Min15", 900
+
+                async with MexcPublicClient(
+                    base_url=rt_cfg["mexc_base_url"],
+                    proxy_url=rt_cfg["mexc_proxy_url"],
+                    max_concurrency=rt_cfg["mexc_max_concurrency"],
+                ) as mexc:
+                    now_mono = time.monotonic()
+                    if not cached_contracts or (now_mono - contracts_fetched_at) >= 600.0:
+                        cached_contracts = await mexc.get_active_usdt_contracts()
+                        contracts_fetched_at = now_mono
+                    tickers = await mexc.get_all_tickers()
+
+                eval_res = event_radar.evaluate_tickers(cached_contracts, tickers, rt_cfg)
+                triggered = eval_res.get("triggered") or []
+                if triggered:
+                    queued_n = event_radar.enqueue_pending(
+                        triggered,
+                        step_seconds=step_sec,
+                        interval_label=iv_label,
+                        btc_shock=eval_res.get("btc_shock"),
+                        total_contracts=eval_res.get("total_contracts", len(cached_contracts)),
+                    )
+                    log.info(
+                        "Event Radar queued %s anomaly pair(s) awaiting %s candle close (total pending: %s): %s",
+                        len(triggered),
+                        iv_label,
+                        queued_n,
+                        [(t["symbol"], t["triggers"]) for t in triggered],
+                    )
+
+                if not scan_pipeline.is_running:
+                    max_pairs = int(rt_cfg.get("event_max_pairs_per_trigger", 5))
+                    ready_pairs, meta = event_radar.pop_ready_for_close(
+                        max_pairs=max_pairs,
+                        latest_tickers=tickers,
+                    )
+                    if ready_pairs:
+                        cd_min = int(rt_cfg.get("event_cooldown_minutes", 30))
+                        event_radar.record_triggered(ready_pairs, cooldown_minutes=cd_min)
+                        log.info(
+                            "Event Radar (%s close confirmed) triggering AI scan for %s pair(s): %s",
+                            meta.get("candle_interval", iv_label),
+                            len(ready_pairs),
+                            [(t["symbol"], t["triggers"]) for t in ready_pairs],
+                        )
+                        await scan_pipeline.run_once(
+                            event_pairs=ready_pairs,
+                            event_meta=meta,
+                        )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            event_radar.set_error(str(exc))
+            log.warning("Event radar loop error: %s", exc)
+        await asyncio.sleep(poll_sec)
+
+
 _last_tracker_error: Optional[str] = None
+_active_setup_targets: dict[str, list[dict[str, Any]]] = {}
+_last_live_price_emit_mono: dict[str, float] = {}
+_realtime_tracker_debounce_task: Optional[asyncio.Task] = None
+
+
+def _build_mexc_private_client(rt_cfg: dict[str, Any]) -> MexcPrivateClient:
+    """Create MexcPrivateClient strictly from DB runtime settings (disabled when mexc_private_enabled is False)."""
+    if not bool(rt_cfg.get("mexc_private_enabled", True)):
+        return MexcPrivateClient(
+            api_key="",
+            api_secret="",
+            base_url=str(rt_cfg.get("mexc_base_url") or ""),
+            proxy_url=str(rt_cfg.get("mexc_proxy_url") or ""),
+        )
+    return MexcPrivateClient(
+        api_key=str(rt_cfg.get("mexc_api_key") or ""),
+        api_secret=str(rt_cfg.get("mexc_api_secret") or ""),
+        base_url=str(rt_cfg.get("mexc_base_url") or ""),
+        proxy_url=str(rt_cfg.get("mexc_proxy_url") or ""),
+    )
+
+
+def _build_scanner_settings_out(db: Session) -> ScannerSettingsOut:
+    """Build ScannerSettingsOut with masked MEXC & Telegram secret status (never returning plaintext secrets)."""
+    rt = resolve_runtime_settings(db)
+    api_key = str(rt.pop("mexc_api_key", "") or "")
+    api_secret = str(rt.pop("mexc_api_secret", "") or "")
+    tg_token = str(rt.pop("telegram_bot_token", "") or "")
+    return ScannerSettingsOut(
+        **rt,
+        mexc_api_key_masked=mask_api_key(api_key),
+        has_mexc_api_key=bool(api_key),
+        has_mexc_api_secret=bool(api_secret),
+        telegram_bot_token_masked=_mask_api_key(tg_token),
+        has_telegram_bot_token=bool(tg_token),
+    )
+
+
+def _refresh_active_setup_targets_cache(db: Session) -> set[str]:
+    """Load active setups into lightweight memory cache for realtime ticker trigger evaluation."""
+    global _active_setup_targets
+    rows = (
+        db.query(TradeSetup)
+        .filter(TradeSetup.status.in_(("OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN")))
+        .all()
+    )
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for s in rows:
+        sym = str(s.symbol or "").strip().upper()
+        if not sym:
+            continue
+        grouped.setdefault(sym, []).append(
+            {
+                "id": s.id,
+                "decision": str(s.decision or "LONG").upper(),
+                "status": str(s.status or "OPEN").upper(),
+                "entry_price": float(s.manual_entry_price if s.manual_entry_price is not None else s.entry_price),
+                "stop_loss": float(s.stop_loss),
+                "take_profit": float(s.take_profit),
+            }
+        )
+    _active_setup_targets = grouped
+    return set(grouped.keys())
+
+
+def _is_setup_threshold_crossed(target: dict[str, Any], price: float) -> bool:
+    """Return True if live ticker price has reached Entry (OPEN) or TP/SL (active position)."""
+    decision = target["decision"]
+    st = target["status"]
+    entry = target["entry_price"]
+    sl = target["stop_loss"]
+    tp = target["take_profit"]
+    if st == "OPEN":
+        return (price <= entry) if decision == "LONG" else (price >= entry)
+    if st in ("ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN"):
+        if decision == "LONG":
+            return price >= tp or price <= sl
+        return price <= tp or price >= sl
+    return False
+
+
+async def _sync_active_setup_tickers() -> None:
+    """Synchronize MEXC Public WS ticker subscriptions with active setups (only when tracker_mode=LIVE)."""
+    db = SessionLocal()
+    try:
+        rt_cfg = resolve_runtime_settings(db)
+        symbols = _refresh_active_setup_targets_cache(db)
+        tracker_mode = str(rt_cfg.get("tracker_mode") or "LIVE").upper()
+    finally:
+        db.close()
+
+    if tracker_mode == "LIVE" and settings.auto_start_scheduler:
+        await mexc_public_ws_relay.sync_tickers(symbols)
+    else:
+        await mexc_public_ws_relay.sync_tickers(set())
+
+
+async def _reconcile_realtime_trackers() -> None:
+    """Apply current DB tracker_mode and MEXC API credentials to Private WS and Public Ticker WS."""
+    if not settings.auto_start_scheduler:
+        return
+    await mexc_private_ws_client.reconcile_with_settings()
+    await _sync_active_setup_tickers()
+
+
+async def _run_locked_tracker_check() -> dict[str, Any]:
+    """Run check_open_setups under the shared async lock so REST loop and WS triggers never race."""
+    global _last_tracker_error
+    async with tracker_sync_lock:
+        db = SessionLocal()
+        try:
+            rt_cfg = resolve_runtime_settings(db)
+            mexc_url = rt_cfg["mexc_base_url"]
+            async with MexcPublicClient(
+                base_url=mexc_url,
+                proxy_url=rt_cfg["mexc_proxy_url"],
+                max_concurrency=rt_cfg["mexc_max_concurrency"],
+            ) as mexc:
+                stats = await check_open_setups(db, mexc)
+            _last_tracker_error = None
+            return stats
+        finally:
+            db.close()
+
+
+def _schedule_realtime_tracker_sync(source: str, delay_sec: float = 0.6) -> None:
+    """Coalesce rapid WS ticker/order triggers into a single locked tracker check."""
+    global _realtime_tracker_debounce_task
+    if _realtime_tracker_debounce_task is not None and not _realtime_tracker_debounce_task.done():
+        return
+
+    async def _runner() -> None:
+        global _realtime_tracker_debounce_task
+        try:
+            await asyncio.sleep(delay_sec)
+            await _run_locked_tracker_check()
+            await _sync_active_setup_tickers()
+            if source == "private_ws":
+                await ws_manager.broadcast("mexc_account_updated", {"source": "private_ws"})
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("Realtime tracker sync (%s) failed: %s", source, exc)
+        finally:
+            _realtime_tracker_debounce_task = None
+
+    _realtime_tracker_debounce_task = asyncio.create_task(_runner(), name=f"rt-tracker-{source}")
 
 
 async def _scheduler_tracker_loop() -> None:
-    """Periodic background outcome tracker loop honoring dynamic MySQL settings."""
+    """Periodic background outcome tracker loop (safety-net in LIVE mode, primary in INTERVAL mode)."""
     global _last_tracker_error
     await asyncio.sleep(10)
     while True:
@@ -304,15 +556,10 @@ async def _scheduler_tracker_loop() -> None:
                 rt_cfg = resolve_runtime_settings(db)
                 interval_sec = max(15, rt_cfg["tracker_interval_seconds"])
                 mexc_url = rt_cfg["mexc_base_url"]
-                async with MexcPublicClient(
-                    base_url=rt_cfg["mexc_base_url"],
-                    proxy_url=rt_cfg["mexc_proxy_url"],
-                    max_concurrency=rt_cfg["mexc_max_concurrency"],
-                ) as mexc:
-                    await check_open_setups(db, mexc)
-                _last_tracker_error = None
             finally:
                 db.close()
+            await _run_locked_tracker_check()
+            await _sync_active_setup_tickers()
         except asyncio.CancelledError:
             raise
         except httpx.ConnectError as exc:
@@ -462,14 +709,85 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
+    def _resolve_mexc_ws_settings() -> dict[str, Any]:
+        s_db = SessionLocal()
+        try:
+            return resolve_runtime_settings(s_db)
+        finally:
+            s_db.close()
+
+    async def _on_mexc_ws_kline(symbol: str, interval: str, candle: dict[str, Any]) -> None:
+        await ws_manager.broadcast_chart_kline(symbol, interval, candle)
+
+    async def _on_mexc_ws_ticker(symbol: str, last_price: float, _raw: dict[str, Any]) -> None:
+        now_mono = time.monotonic()
+        last_emit = _last_live_price_emit_mono.get(symbol, 0.0)
+        if (now_mono - last_emit) >= 0.4:
+            _last_live_price_emit_mono[symbol] = now_mono
+            await ws_manager.broadcast("live_price", {"symbol": symbol, "price": last_price})
+
+        targets = _active_setup_targets.get(symbol)
+        if targets and any(_is_setup_threshold_crossed(t, last_price) for t in targets):
+            _schedule_realtime_tracker_sync("ticker_hit", delay_sec=0.8)
+
+    async def _on_mexc_ws_status(connected: bool, error: Optional[str]) -> None:
+        await ws_manager.broadcast(
+            "mexc_ws_status",
+            {"connected": connected, "error": error},
+        )
+
+    async def _on_mexc_private_ws_event(kind: str, data: dict[str, Any]) -> None:
+        if kind == "asset":
+            await ws_manager.broadcast(
+                "mexc_account_updated",
+                {"source": "private_ws_asset", "asset": data},
+            )
+            return
+        if kind == "order_or_position":
+            _schedule_realtime_tracker_sync("private_ws", delay_sec=0.5)
+
+    async def _on_mexc_private_ws_status(connected: bool, error: Optional[str]) -> None:
+        await ws_manager.broadcast(
+            "mexc_private_ws_status",
+            {"connected": connected, "error": error},
+        )
+
+    ws_manager.bind_loop()
+    mexc_public_ws_relay.configure(
+        on_kline=_on_mexc_ws_kline,
+        on_ticker=_on_mexc_ws_ticker,
+        on_status=_on_mexc_ws_status,
+        settings_resolver=_resolve_mexc_ws_settings,
+    )
+    mexc_private_ws_client.configure(
+        on_event=_on_mexc_private_ws_event,
+        on_status=_on_mexc_private_ws_status,
+        settings_resolver=_resolve_mexc_ws_settings,
+    )
+    ws_manager.set_stream_hooks(
+        on_open=mexc_public_ws_relay.subscribe,
+        on_close=mexc_public_ws_relay.unsubscribe,
+    )
+
     tasks: list[asyncio.Task] = []
     if settings.auto_start_scheduler:
-        log.info("Starting background scan, tracker & invalidation schedulers...")
+        log.info("Starting background scan, event radar, tracker & invalidation schedulers...")
         tasks.append(asyncio.create_task(_scheduler_scan_loop()))
+        tasks.append(asyncio.create_task(_event_radar_loop()))
         tasks.append(asyncio.create_task(_scheduler_tracker_loop()))
         tasks.append(asyncio.create_task(_scheduler_invalidation_loop()))
+        await _reconcile_realtime_trackers()
 
     yield
+
+    if _realtime_tracker_debounce_task is not None and not _realtime_tracker_debounce_task.done():
+        _realtime_tracker_debounce_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await _realtime_tracker_debounce_task
+
+    await mexc_private_ws_client.stop()
+    await mexc_public_ws_relay.stop()
+    await ws_manager.close_all()
 
     for task in tasks:
         task.cancel()
@@ -596,7 +914,91 @@ def health(db: Session = Depends(get_db)):
         "active_model_id": llm_cfg["model_id"],
         "has_api_key": bool(llm_cfg["api_key"]),
         "scanner_running": scan_pipeline.is_running,
+        "ws_clients": ws_manager.active_connections_count,
+        "mexc_ws_connected": mexc_public_ws_relay.is_connected,
+        "mexc_private_ws_connected": mexc_private_ws_client.is_connected,
     }
+
+
+@app.websocket("/ws/events")
+async def websocket_events(websocket: WebSocket, token: Optional[str] = Query(default=None)):
+    """Authenticated realtime WebSocket endpoint for app status events and live MEXC chart klines."""
+    raw_token = token
+    if not raw_token:
+        auth_header = websocket.headers.get("authorization") or ""
+        parts = auth_header.strip().split(" ", 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            raw_token = parts[1].strip()
+
+    db = SessionLocal()
+    try:
+        user = resolve_user_from_token(db, raw_token)
+    finally:
+        db.close()
+
+    if not user:
+        await websocket.close(code=4401, reason="Unauthorized")
+        return
+
+    await ws_manager.connect(websocket)
+    try:
+        await ws_manager.send_personal(
+            websocket,
+            "connected",
+            {
+                "username": user.username,
+                "scanner_running": scan_pipeline.is_running,
+                "current_run_id": scan_pipeline.current_run_id,
+                "progress": scan_pipeline.current_progress,
+                "mexc_ws_connected": mexc_public_ws_relay.is_connected,
+                "mexc_ws_error": mexc_public_ws_relay.last_error,
+                "mexc_private_ws_connected": mexc_private_ws_client.is_connected,
+                "mexc_private_ws_error": mexc_private_ws_client.last_error,
+            },
+        )
+
+        while True:
+            msg = await websocket.receive_json()
+            if not isinstance(msg, dict):
+                continue
+            action = str(msg.get("action") or "").strip().lower()
+            if action == "ping":
+                await ws_manager.send_personal(websocket, "pong", {"ok": True})
+            elif action == "subscribe_chart":
+                sym = str(msg.get("symbol") or "").strip().upper()
+                iv = str(msg.get("interval") or "Min15").strip()
+                replace = bool(msg.get("replace", True))
+                if not sym or iv not in ALLOWED_KLINE_INTERVALS:
+                    await ws_manager.send_personal(
+                        websocket,
+                        "error",
+                        {"message": f"Invalid chart stream request: symbol={sym!r}, interval={iv!r}"},
+                    )
+                    continue
+                await ws_manager.subscribe_chart(websocket, sym, iv, replace=replace)
+                await ws_manager.send_personal(
+                    websocket,
+                    "chart_subscribed",
+                    {
+                        "symbol": sym,
+                        "interval": iv,
+                        "mexc_ws_connected": mexc_public_ws_relay.is_connected,
+                    },
+                )
+            elif action == "unsubscribe_chart":
+                sym = msg.get("symbol")
+                iv = msg.get("interval")
+                await ws_manager.unsubscribe_chart(
+                    websocket,
+                    symbol=str(sym).strip().upper() if sym else None,
+                    interval=str(iv).strip() if iv else None,
+                )
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        log.debug("WebSocket client loop closed: %s", exc)
+    finally:
+        await ws_manager.disconnect(websocket)
 
 
 @app.get("/api/scanner/status")
@@ -611,10 +1013,14 @@ def get_scanner_status(db: Session = Depends(get_db)):
         "progress": scan_pipeline.current_progress,
         "auto_start_scheduler": settings.auto_start_scheduler,
         "auto_scan_enabled": rt_cfg["auto_scan_enabled"],
-        "scan_mode": rt_cfg["scan_mode"],
+        "scan_mode": "EVENT_RADAR" if rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN" else rt_cfg["scan_mode"],
+        "pair_selection_mode": rt_cfg.get("pair_selection_mode", "TOP_N"),
+        "event_radar": event_radar.get_status(active=rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN"),
         "scan_interval_minutes": rt_cfg["scan_interval_minutes"],
         "top_n_pairs": rt_cfg["top_n_pairs"],
+        "tracker_mode": rt_cfg["tracker_mode"],
         "tracker_interval_seconds": rt_cfg["tracker_interval_seconds"],
+        "mexc_private_ws_connected": mexc_private_ws_client.is_connected,
         "invalidation_check_enabled": rt_cfg["invalidation_check_enabled"],
         "invalidation_check_interval_seconds": rt_cfg["invalidation_check_interval_seconds"],
         "bep_suggest_tp_pct": rt_cfg["bep_suggest_tp_pct"],
@@ -659,14 +1065,109 @@ def list_scan_runs(
     )
 
 
+@app.post("/api/scanner/runs/prune", response_model=ScanRunsPruneResponse)
+def prune_scan_runs(body: ScanRunsPruneRequest, db: Session = Depends(get_db)):
+    """Smart prune old ScanRun & ScanEvaluation rows up to `before_date` (inclusive).
+
+    Never deletes TradeSetup or OrderExecution records, and never touches RUNNING scans.
+    When `only_empty=True` (default), deletes only runs with `setups_created_count == 0`
+    AND no linked `TradeSetup` rows.
+    """
+    query = db.query(ScanRun).filter(ScanRun.status != "RUNNING")
+    query = _apply_created_date_filter(
+        query,
+        start_date=None,
+        end_date=body.before_date,
+        tz_offset_minutes=body.tz_offset,
+        column=ScanRun.started_at,
+    )
+    if body.only_empty:
+        has_linked_setup = (
+            db.query(TradeSetup.id)
+            .filter(TradeSetup.scan_run_id == ScanRun.id)
+            .exists()
+        )
+        query = query.filter(ScanRun.setups_created_count == 0, ~has_linked_setup)
+
+    run_ids = [int(r[0]) for r in query.with_entities(ScanRun.id).all()]
+    runs_matched = len(run_ids)
+    evaluations_matched = (
+        int(
+            db.query(func.count(ScanEvaluation.id))
+            .filter(ScanEvaluation.scan_run_id.in_(run_ids))
+            .scalar()
+            or 0
+        )
+        if run_ids
+        else 0
+    )
+
+    if body.dry_run or not run_ids:
+        scope_txt = "scan kosong (0 setup)" if body.only_empty else "semua scan (trade setup tetap aman)"
+        msg = (
+            f"Ditemukan {runs_matched} {scope_txt} & {evaluations_matched} baris evaluasi "
+            f"dari tanggal {body.before_date} ke belakang."
+            if runs_matched > 0
+            else f"Tidak ada {scope_txt} yang ditemukan dari tanggal {body.before_date} ke belakang."
+        )
+        return ScanRunsPruneResponse(
+            dry_run=body.dry_run,
+            before_date=body.before_date,
+            only_empty=body.only_empty,
+            runs_matched=runs_matched,
+            evaluations_matched=evaluations_matched,
+            runs_deleted=0,
+            evaluations_deleted=0,
+            message=msg,
+        )
+
+    # Batch in chunks of 500 IDs so pruning thousands of runs stays fast and avoids MySQL packet/IN limits
+    chunk_size = 500
+    evals_deleted = 0
+    runs_deleted = 0
+    for i in range(0, len(run_ids), chunk_size):
+        chunk = run_ids[i : i + chunk_size]
+        if not body.only_empty:
+            db.query(TradeSetup).filter(TradeSetup.scan_run_id.in_(chunk)).update(
+                {TradeSetup.scan_run_id: None}, synchronize_session=False
+            )
+        evals_deleted += int(
+            db.query(ScanEvaluation)
+            .filter(ScanEvaluation.scan_run_id.in_(chunk))
+            .delete(synchronize_session=False)
+            or 0
+        )
+        runs_deleted += int(
+            db.query(ScanRun)
+            .filter(ScanRun.id.in_(chunk))
+            .delete(synchronize_session=False)
+            or 0
+        )
+    db.commit()
+
+    return ScanRunsPruneResponse(
+        dry_run=False,
+        before_date=body.before_date,
+        only_empty=body.only_empty,
+        runs_matched=runs_matched,
+        evaluations_matched=evaluations_matched,
+        runs_deleted=int(runs_deleted or 0),
+        evaluations_deleted=int(evals_deleted or 0),
+        message=(
+            f"Berhasil menghapus {runs_deleted} riwayat scan & {evals_deleted} baris evaluasi "
+            f"(tanggal ≤ {body.before_date}). Seluruh Trade Setup tetap aman."
+        ),
+    )
+
+
 @app.get("/api/scanner/settings", response_model=ScannerSettingsOut)
 def get_scanner_settings(db: Session = Depends(get_db)):
     """Get all persistent scanner, MEXC API, LLM runtime, and risk-guard settings."""
-    return ScannerSettingsOut(**resolve_runtime_settings(db))
+    return _build_scanner_settings_out(db)
 
 
 @app.post("/api/scanner/settings", response_model=ScannerSettingsOut)
-def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Depends(get_db)):
+async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Depends(get_db)):
     """Persist scanner, MEXC API, LLM runtime, and risk-guard settings in MySQL."""
     if body.llm_timeout_seconds is not None:
         _upsert_setting(db, "llm_timeout_seconds", str(body.llm_timeout_seconds))
@@ -680,6 +1181,47 @@ def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Depends(g
         _upsert_setting(db, "mexc_proxy_url", body.mexc_proxy_url.strip())
     if body.mexc_max_concurrency is not None:
         _upsert_setting(db, "mexc_max_concurrency", str(body.mexc_max_concurrency))
+    if body.clear_mexc_api_key:
+        _upsert_setting(db, "mexc_api_key", "")
+    elif body.mexc_api_key is not None and body.mexc_api_key.strip():
+        _upsert_setting(
+            db,
+            "mexc_api_key",
+            encrypt_secret(db, body.mexc_api_key.strip()),
+            "Encrypted MEXC Futures API Key",
+        )
+    if body.clear_mexc_api_secret:
+        _upsert_setting(db, "mexc_api_secret", "")
+    elif body.mexc_api_secret is not None and body.mexc_api_secret.strip():
+        _upsert_setting(
+            db,
+            "mexc_api_secret",
+            encrypt_secret(db, body.mexc_api_secret.strip()),
+            "Encrypted MEXC Futures API Secret",
+        )
+    if body.mexc_private_enabled is not None:
+        _upsert_setting(db, "mexc_private_enabled", "true" if body.mexc_private_enabled else "false")
+        if not body.mexc_private_enabled:
+            _upsert_setting(db, "mexc_trading_enabled", "false")
+    if body.mexc_trading_enabled is not None:
+        eff_private = (
+            bool(body.mexc_private_enabled)
+            if body.mexc_private_enabled is not None
+            else bool(resolve_runtime_settings(db).get("mexc_private_enabled", True))
+        )
+        _upsert_setting(
+            db,
+            "mexc_trading_enabled",
+            "true" if (body.mexc_trading_enabled and eff_private) else "false",
+        )
+    if body.mexc_max_risk_usdt is not None:
+        _upsert_setting(db, "mexc_max_risk_usdt", str(body.mexc_max_risk_usdt))
+    if body.mexc_max_margin_usdt is not None:
+        _upsert_setting(db, "mexc_max_margin_usdt", str(body.mexc_max_margin_usdt))
+    if body.mexc_max_leverage is not None:
+        _upsert_setting(db, "mexc_max_leverage", str(body.mexc_max_leverage))
+    if body.tracker_mode is not None:
+        _upsert_setting(db, "tracker_mode", body.tracker_mode.strip().upper())
     if body.auto_scan_enabled is not None:
         _upsert_setting(db, "auto_scan_enabled", "true" if body.auto_scan_enabled else "false")
     if body.pair_selection_mode is not None or body.selected_pairs is not None:
@@ -712,6 +1254,59 @@ def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Depends(g
         _upsert_setting(db, "auto_use_ai_ranking", "true" if body.auto_use_ai_ranking else "false")
     if body.auto_pair_min_volume is not None:
         _upsert_setting(db, "auto_pair_min_volume", str(body.auto_pair_min_volume))
+    if body.autopilot_pool_size is not None:
+        _upsert_setting(db, "autopilot_pool_size", str(body.autopilot_pool_size))
+    if body.autopilot_max_picks is not None:
+        _upsert_setting(db, "autopilot_max_picks", str(body.autopilot_max_picks))
+    if body.autopilot_auto_adapt_btc is not None:
+        _upsert_setting(
+            db,
+            "autopilot_auto_adapt_btc",
+            "true" if body.autopilot_auto_adapt_btc else "false",
+        )
+    if body.autopilot_triage_model_id is not None:
+        _upsert_setting(db, "autopilot_triage_model_id", body.autopilot_triage_model_id.strip())
+    if body.event_radar_poll_seconds is not None:
+        _upsert_setting(db, "event_radar_poll_seconds", str(body.event_radar_poll_seconds))
+    if body.event_price_burst_pct is not None:
+        _upsert_setting(db, "event_price_burst_pct", str(body.event_price_burst_pct))
+    if body.event_oi_spike_pct is not None:
+        _upsert_setting(db, "event_oi_spike_pct", str(body.event_oi_spike_pct))
+    if body.event_btc_shock_pct is not None:
+        _upsert_setting(db, "event_btc_shock_pct", str(body.event_btc_shock_pct))
+    if body.event_cooldown_minutes is not None:
+        _upsert_setting(db, "event_cooldown_minutes", str(body.event_cooldown_minutes))
+    if body.event_max_pairs_per_trigger is not None:
+        _upsert_setting(db, "event_max_pairs_per_trigger", str(body.event_max_pairs_per_trigger))
+    if body.telegram_enabled is not None:
+        _upsert_setting(db, "telegram_enabled", "true" if body.telegram_enabled else "false")
+    if body.clear_telegram_bot_token:
+        _upsert_setting(db, "telegram_bot_token", "")
+    elif body.telegram_bot_token is not None and body.telegram_bot_token.strip():
+        _upsert_setting(
+            db,
+            "telegram_bot_token",
+            encrypt_secret(db, body.telegram_bot_token.strip()),
+            "Encrypted Telegram Bot Token",
+        )
+    if body.telegram_chat_id is not None:
+        _upsert_setting(db, "telegram_chat_id", body.telegram_chat_id.strip())
+    if body.telegram_notify_new_setup is not None:
+        _upsert_setting(
+            db, "telegram_notify_new_setup", "true" if body.telegram_notify_new_setup else "false"
+        )
+    if body.telegram_notify_entry_hit is not None:
+        _upsert_setting(
+            db, "telegram_notify_entry_hit", "true" if body.telegram_notify_entry_hit else "false"
+        )
+    if body.telegram_notify_tp50_bep is not None:
+        _upsert_setting(
+            db, "telegram_notify_tp50_bep", "true" if body.telegram_notify_tp50_bep else "false"
+        )
+    if body.telegram_notify_tp_sl is not None:
+        _upsert_setting(
+            db, "telegram_notify_tp_sl", "true" if body.telegram_notify_tp_sl else "false"
+        )
     if body.top_n_pairs is not None:
         _upsert_setting(db, "top_n_pairs", str(body.top_n_pairs))
     if body.scan_interval_minutes is not None:
@@ -789,7 +1384,23 @@ def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Depends(g
         _upsert_setting(db, "ai_critic_enabled", "true" if body.ai_critic_enabled else "false")
 
     db.commit()
-    return ScannerSettingsOut(**resolve_runtime_settings(db))
+    await _reconcile_realtime_trackers()
+    return _build_scanner_settings_out(db)
+
+
+@app.post("/api/telegram/test", response_model=TelegramTestResponse)
+async def test_telegram_notification(body: TelegramTestRequest, db: Session = Depends(get_db)):
+    """Send a test Telegram message using provided credentials or saved DB credentials."""
+    rt_cfg = resolve_runtime_settings(db)
+    token = (body.bot_token or "").strip() or str(rt_cfg.get("telegram_bot_token") or "").strip()
+    chat_id = (body.chat_id or "").strip() or str(rt_cfg.get("telegram_chat_id") or "").strip()
+    if not token or not chat_id:
+        return TelegramTestResponse(
+            success=False,
+            message="Isi Telegram Bot Token dan Chat ID terlebih dahulu.",
+        )
+    res = await test_telegram_connection(token, chat_id)
+    return TelegramTestResponse(success=bool(res["success"]), message=str(res["message"]))
 
 
 @app.get("/api/mexc/pairs")
@@ -843,22 +1454,28 @@ async def get_mexc_account_status(db: Session = Depends(get_db)):
     """Check MEXC Futures private API connectivity, USDT balance, and active safety caps."""
     rt_cfg = resolve_runtime_settings(db)
     base_url = str(rt_cfg["mexc_base_url"])
-    proxy_url = str(rt_cfg["mexc_proxy_url"] or "")
-    client = MexcPrivateClient(base_url=base_url, proxy_url=proxy_url)
+    client = _build_mexc_private_client(rt_cfg)
 
     base_resp = MexcAccountOut(
         configured=client.is_configured,
         connected=False,
-        trading_enabled=bool(settings.mexc_trading_enabled),
+        trading_enabled=bool(rt_cfg["mexc_trading_enabled"]),
         api_key_masked=mask_api_key(client.api_key),
         base_url=base_url,
-        max_risk_usdt=float(settings.mexc_max_risk_usdt),
-        max_margin_usdt=float(settings.mexc_max_margin_usdt),
-        max_leverage=int(settings.mexc_max_leverage),
+        max_risk_usdt=float(rt_cfg["mexc_max_risk_usdt"]),
+        max_margin_usdt=float(rt_cfg["mexc_max_margin_usdt"]),
+        max_leverage=int(rt_cfg["mexc_max_leverage"]),
     )
 
+    if not bool(rt_cfg.get("mexc_private_enabled", True)):
+        base_resp.configured = False
+        base_resp.connected = False
+        base_resp.trading_enabled = False
+        base_resp.error = "Koneksi Private API MEXC sedang dinonaktifkan di Settings."
+        return base_resp
+
     if not client.is_configured:
-        base_resp.error = "MEXC_API_KEY dan MEXC_API_SECRET belum diatur di .env."
+        base_resp.error = "MEXC API Key & Secret belum diatur di Settings (MEXC Futures Trading)."
         return base_resp
 
     try:
@@ -909,10 +1526,7 @@ async def preview_setup_order(
         )
 
     rt_cfg = resolve_runtime_settings(db)
-    client = MexcPrivateClient(
-        base_url=str(rt_cfg["mexc_base_url"]),
-        proxy_url=str(rt_cfg["mexc_proxy_url"] or ""),
-    )
+    client = _build_mexc_private_client(rt_cfg)
 
     available_balance: float | None = None
     existing_positions: list[dict[str, Any]] = []
@@ -950,7 +1564,7 @@ async def preview_setup_order(
                     client.get_contract_detail(setup.symbol),
                     client.get_ticker(setup.symbol),
                 )
-                private_warning = "MEXC_API_KEY belum diatur di .env (preview berjalan tanpa cek saldo & posisi)."
+                private_warning = "MEXC API Key belum diatur di Settings (preview berjalan tanpa cek saldo & posisi)."
     except MexcPrivateError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     except Exception as exc:
@@ -994,9 +1608,9 @@ async def preview_setup_order(
         atr14_ltf=atr14_ltf,
         available_balance_usdt=available_balance,
         existing_positions=existing_positions,
-        max_risk_usdt=float(settings.mexc_max_risk_usdt),
-        max_margin_usdt=float(settings.mexc_max_margin_usdt),
-        max_leverage_cap=int(settings.mexc_max_leverage),
+        max_risk_usdt=float(rt_cfg["mexc_max_risk_usdt"]),
+        max_margin_usdt=float(rt_cfg["mexc_max_margin_usdt"]),
+        max_leverage_cap=int(rt_cfg["mexc_max_leverage"]),
         max_slippage_pct=payload.max_slippage_pct,
     )
     if private_warning:
@@ -1005,7 +1619,7 @@ async def preview_setup_order(
     return OrderPreviewOut(
         setup_id=setup.id,
         setup_status=setup.status,
-        trading_enabled=bool(settings.mexc_trading_enabled),
+        trading_enabled=bool(rt_cfg["mexc_trading_enabled"]),
         **preview.__dict__,
     )
 
@@ -1020,10 +1634,11 @@ async def execute_setup_order(
     db: Session = Depends(get_db),
 ):
     """Execute a live LIMIT or MARKET order on MEXC Futures with safety caps & anti-double-order."""
-    if not settings.mexc_trading_enabled:
+    rt_cfg = resolve_runtime_settings(db)
+    if not bool(rt_cfg["mexc_trading_enabled"]):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Live trading MEXC sedang nonaktif (MEXC_TRADING_ENABLED=false di .env).",
+            detail="Live trading MEXC sedang nonaktif (aktifkan Live Trading di menu Settings).",
         )
     if not payload.confirm_execute:
         raise HTTPException(
@@ -1059,14 +1674,11 @@ async def execute_setup_order(
         )
 
     rt_cfg = resolve_runtime_settings(db)
-    client = MexcPrivateClient(
-        base_url=str(rt_cfg["mexc_base_url"]),
-        proxy_url=str(rt_cfg["mexc_proxy_url"] or ""),
-    )
+    client = _build_mexc_private_client(rt_cfg)
     if not client.is_configured:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="MEXC_API_KEY dan MEXC_API_SECRET belum dikonfigurasi di .env.",
+            detail="MEXC API Key dan Secret belum dikonfigurasi di Settings (MEXC Futures Trading).",
         )
 
     try:
@@ -1114,9 +1726,9 @@ async def execute_setup_order(
                 atr14_ltf=atr14_ltf,
                 available_balance_usdt=available_balance,
                 existing_positions=positions,
-                max_risk_usdt=float(settings.mexc_max_risk_usdt),
-                max_margin_usdt=float(settings.mexc_max_margin_usdt),
-                max_leverage_cap=int(settings.mexc_max_leverage),
+                max_risk_usdt=float(rt_cfg["mexc_max_risk_usdt"]),
+                max_margin_usdt=float(rt_cfg["mexc_max_margin_usdt"]),
+                max_leverage_cap=int(rt_cfg["mexc_max_leverage"]),
                 max_slippage_pct=payload.max_slippage_pct,
             )
             if not preview.can_execute:
@@ -1361,10 +1973,11 @@ async def cancel_setup_order(
     db: Session = Depends(get_db),
 ):
     """Cancel an active LIMIT_PENDING MEXC Futures order linked to a TradeSetup."""
-    if not settings.mexc_trading_enabled:
+    rt_cfg = resolve_runtime_settings(db)
+    if not bool(rt_cfg["mexc_trading_enabled"]):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Live trading MEXC sedang nonaktif (MEXC_TRADING_ENABLED=false di .env).",
+            detail="Live trading MEXC sedang nonaktif (aktifkan Live Trading di menu Settings).",
         )
 
     setup = db.get(TradeSetup, setup_id)
@@ -1387,10 +2000,7 @@ async def cancel_setup_order(
         )
 
     rt_cfg = resolve_runtime_settings(db)
-    client = MexcPrivateClient(
-        base_url=str(rt_cfg["mexc_base_url"]),
-        proxy_url=str(rt_cfg["mexc_proxy_url"] or ""),
-    )
+    client = _build_mexc_private_client(rt_cfg)
     try:
         async with client:
             cancel_resp = await client.cancel_order(order_row.mexc_order_id)
@@ -1423,6 +2033,466 @@ async def cancel_setup_order(
     db.commit()
     db.refresh(order_row)
     return OrderExecutionOut.model_validate(order_row)
+
+
+@app.post("/api/setups/{setup_id}/order/close", response_model=OrderExecutionOut)
+async def close_setup_position(
+    setup_id: int,
+    db: Session = Depends(get_db),
+):
+    """Market-close 100% of the remaining open MEXC Futures position linked to a TradeSetup."""
+    rt_cfg = resolve_runtime_settings(db)
+    if not bool(rt_cfg["mexc_trading_enabled"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Live trading MEXC sedang nonaktif (aktifkan Live Trading di menu Settings).",
+        )
+
+    setup = db.get(TradeSetup, setup_id)
+    if not setup:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Setup tidak ditemukan.")
+
+    order_row = (
+        db.query(OrderExecution)
+        .filter(
+            OrderExecution.setup_id == setup.id,
+            OrderExecution.status.in_(("FILLED", "PARTIAL")),
+        )
+        .order_by(desc(OrderExecution.created_at))
+        .first()
+    )
+    if not order_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tidak ada posisi MEXC aktif (FILLED/PARTIAL) untuk setup ini.",
+        )
+
+    client = _build_mexc_private_client(rt_cfg)
+    if not client.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="MEXC API Key & Secret belum dikonfigurasi di Settings.",
+        )
+
+    expected_pos_type = 1 if order_row.side == "OPEN_LONG" else 2
+    close_side_int = 4 if order_row.side == "OPEN_LONG" else 2  # 4=close long, 2=close short
+    open_type_int = 1 if str(order_row.open_type or "ISOLATED").upper() == "ISOLATED" else 2
+
+    async with tracker_sync_lock:
+        close_resp: Any = None
+        closed_vol = 0.0
+        last_price = 0.0
+        hist_pos: dict[str, Any] | None = None
+        try:
+            async with client:
+                open_positions = await client.get_open_positions(order_row.symbol)
+                active_pos = None
+                for pos in open_positions:
+                    if not isinstance(pos, dict):
+                        continue
+                    sym_p = str(pos.get("symbol") or "").upper()
+                    pt = int(pos.get("positionType") or 0)
+                    hv = float(pos.get("holdVol") or 0.0)
+                    if sym_p == order_row.symbol.upper() and pt == expected_pos_type and hv > 0:
+                        active_pos = pos
+                        break
+
+                try:
+                    ticker = await client.get_ticker(order_row.symbol)
+                    last_price = float(ticker.get("lastPrice") or 0.0)
+                except Exception:
+                    last_price = float(order_row.avg_fill_price or order_row.entry_price)
+
+                if active_pos is not None:
+                    closed_vol = float(active_pos.get("holdVol") or 0.0)
+                    # Best-effort cancel remaining TP50 limit order if any
+                    if order_row.tp50_order_id and order_row.auto_tp50_executed_at is None:
+                        try:
+                            await client.cancel_order(order_row.tp50_order_id)
+                        except Exception as cancel_exc:
+                            log.debug("Could not cancel TP50 order %s before manual close: %s", order_row.tp50_order_id, cancel_exc)
+
+                    close_resp = await client.submit_order(
+                        symbol=order_row.symbol,
+                        price=last_price if last_price > 0 else float(order_row.entry_price),
+                        vol=closed_vol,
+                        side=close_side_int,
+                        order_type=5,  # MARKET close all remaining contracts
+                        open_type=open_type_int,
+                        leverage=int(order_row.leverage),
+                        external_oid=f"close_{setup.id}_{int(time.time() * 1000)}",
+                    )
+                    # Brief pause so MEXC settles closed position history
+                    await asyncio.sleep(0.6)
+
+                try:
+                    hist_list = await client.get_history_positions(order_row.symbol, page_size=5)
+                    for item in hist_list:
+                        if isinstance(item, dict) and int(item.get("positionType") or 0) == expected_pos_type:
+                            hist_pos = item
+                            break
+                except Exception as hist_exc:
+                    log.debug("Could not fetch MEXC history position after manual close for %s: %s", order_row.symbol, hist_exc)
+        except MexcPrivateError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Gagal menutup posisi di MEXC: {exc}",
+            ) from exc
+
+        now = utcnow()
+        eff_entry = float(order_row.avg_fill_price or setup.manual_entry_price or setup.entry_price)
+        close_px = float(
+            (hist_pos.get("closeAvgPrice") if hist_pos else None)
+            or last_price
+            or eff_entry
+        )
+        has_hist_pnl = bool(
+            hist_pos and (hist_pos.get("realised") is not None or hist_pos.get("closeProfitLoss") is not None)
+        )
+        realized_pnl = float(
+            (hist_pos.get("realised") if hist_pos and hist_pos.get("realised") is not None else None)
+            or (hist_pos.get("closeProfitLoss") if hist_pos else 0.0)
+            or 0.0
+        )
+        fee_usdt = abs(float((hist_pos.get("totalFee") if hist_pos else 0.0) or 0.0))
+
+        # Classify setup final status cleanly: BEP / CLOSED_MANUAL_TP / CLOSED_MANUAL_CL
+        is_long = setup.decision != "SHORT"
+        price_diff_pct = ((close_px - eff_entry) / eff_entry) if eff_entry > 0 else 0.0
+        favorable = price_diff_pct if is_long else -price_diff_pct
+        if has_hist_pnl:
+            bep_tol = max(0.05, fee_usdt * 1.5)
+            if abs(realized_pnl) <= bep_tol:
+                new_status = "BEP"
+            elif realized_pnl > 0:
+                new_status = "CLOSED_MANUAL_TP"
+            else:
+                new_status = "CLOSED_MANUAL_CL"
+        else:
+            if abs(favorable) <= 0.0015:
+                new_status = "BEP"
+            elif favorable > 0:
+                new_status = "CLOSED_MANUAL_TP"
+            else:
+                new_status = "CLOSED_MANUAL_CL"
+
+        order_row.status = "CLOSED"
+        order_row.avg_close_price = Decimal(f"{close_px:.8f}")
+        order_row.realized_pnl_usdt = Decimal(f"{realized_pnl:.8f}")
+        order_row.fee_usdt = Decimal(f"{fee_usdt:.8f}")
+        order_row.close_reason = "MANUAL_CLOSE"
+        order_row.closed_at = now
+        order_row.updated_at = now
+        raw = dict(order_row.raw_response or {})
+        raw["manual_close"] = close_resp
+        raw["closed_position"] = hist_pos
+        raw["synced_hold_vol"] = 0.0
+        order_row.raw_response = raw
+
+        setup.status = new_status
+        setup.resolved_price = Decimal(f"{close_px:.8f}")
+        setup.resolved_at = now
+        setup.unrealized_pnl_pct = None
+        setup.updated_at = now
+
+        vol_txt = f"{closed_vol:g} kontrak" if closed_vol > 0 else "posisi sudah tertutup di MEXC"
+        hist = ensure_created_history(setup)
+        hist.append(
+            {
+                "at": now.isoformat(),
+                "event": "MEXC_MANUAL_CLOSE",
+                "status": new_status,
+                "price": close_px,
+                "note": (
+                    f"Close Position penuh ke MEXC ({vol_txt}) @ {close_px:g} | "
+                    f"Status: {new_status} | Realized PnL: {realized_pnl:+.4f} USDT | Fee: {fee_usdt:.4f} USDT"
+                ),
+            }
+        )
+        setup.status_history = hist
+        db.commit()
+        db.refresh(order_row)
+
+        await notify_mexc_position_closed(
+            rt_cfg,
+            symbol=setup.symbol,
+            decision=setup.decision,
+            new_status=new_status,
+            close_reason="MANUAL_CLOSE",
+            close_price=close_px,
+            realized_pnl=realized_pnl,
+            fee_usdt=fee_usdt,
+        )
+        await ws_manager.broadcast(
+            "setup_updated",
+            {"setup_id": setup.id, "symbol": setup.symbol, "status": new_status},
+        )
+        return OrderExecutionOut.model_validate(order_row)
+
+
+@app.post("/api/setups/{setup_id}/order/sync", response_model=OrderExecutionOut)
+async def sync_setup_order_from_mexc(
+    setup_id: int,
+    db: Session = Depends(get_db),
+):
+    """Link an existing open position or pending LIMIT order on MEXC (same symbol + direction) to this TradeSetup."""
+    setup = db.get(TradeSetup, setup_id)
+    if not setup:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Setup tidak ditemukan.")
+
+    if setup.status not in ("OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Setup berstatus {setup.status} tidak dapat ditautkan ke posisi/order MEXC.",
+        )
+
+    existing_own = (
+        db.query(OrderExecution)
+        .filter(
+            OrderExecution.setup_id == setup.id,
+            OrderExecution.status.in_(("LIMIT_PENDING", "FILLED", "PARTIAL")),
+        )
+        .first()
+    )
+    if existing_own:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Setup ini sudah tertaut ke order/posisi MEXC (status: {existing_own.status}).",
+        )
+
+    rt_cfg = resolve_runtime_settings(db)
+    client = _build_mexc_private_client(rt_cfg)
+    if not client.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="MEXC API Key & Secret belum dikonfigurasi di Settings.",
+        )
+
+    is_long = str(setup.decision or "LONG").upper() != "SHORT"
+    expected_side_str = "OPEN_LONG" if is_long else "OPEN_SHORT"
+    expected_pos_type = 1 if is_long else 2
+    expected_order_side_int = 1 if is_long else 3
+
+    async with tracker_sync_lock:
+        try:
+            async with client:
+                open_positions = await client.get_open_positions(setup.symbol)
+                active_pos = None
+                for pos in open_positions:
+                    if not isinstance(pos, dict):
+                        continue
+                    sym_p = str(pos.get("symbol") or "").upper()
+                    pt = int(pos.get("positionType") or 0)
+                    hv = float(pos.get("holdVol") or 0.0)
+                    if sym_p == setup.symbol.upper() and pt == expected_pos_type and hv > 0:
+                        active_pos = pos
+                        break
+
+                stop_orders: list[dict[str, Any]] = []
+                pending_orders: list[dict[str, Any]] = []
+                if active_pos is not None:
+                    try:
+                        stop_orders = await client.get_stop_orders(setup.symbol, is_finished=0)
+                    except Exception as exc:
+                        log.debug("Sync could not fetch stop orders for %s: %s", setup.symbol, exc)
+                else:
+                    try:
+                        pending_orders = await client.get_open_orders(setup.symbol, page_size=20)
+                    except Exception as exc:
+                        log.debug("Sync could not fetch open orders for %s: %s", setup.symbol, exc)
+        except MexcPrivateError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Gagal membaca posisi/order dari MEXC: {exc}",
+            ) from exc
+
+        now = utcnow()
+
+        # Priority 1: Link active open position on MEXC
+        if active_pos is not None:
+            dup_pos = (
+                db.query(OrderExecution)
+                .filter(
+                    OrderExecution.symbol == setup.symbol,
+                    OrderExecution.side == expected_side_str,
+                    OrderExecution.status.in_(("FILLED", "PARTIAL")),
+                )
+                .first()
+            )
+            if dup_pos:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Posisi {setup.symbol} ({setup.decision}) di MEXC sudah tertaut ke Setup #{dup_pos.setup_id}.",
+                )
+
+            hold_vol = float(active_pos.get("holdVol") or 0.0)
+            entry_px = float(
+                active_pos.get("openAvgPrice")
+                or active_pos.get("holdAvgPrice")
+                or setup.manual_entry_price
+                or setup.entry_price
+            )
+            leverage = max(1, int(active_pos.get("leverage") or 1))
+            open_type_str = "CROSS" if int(active_pos.get("openType") or 1) == 2 else "ISOLATED"
+            margin_usdt = float(active_pos.get("im") or active_pos.get("oim") or 0.0)
+            pos_id = str(active_pos.get("positionId") or "")
+
+            sl_px = float(setup.stop_loss)
+            tp_px = float(setup.take_profit)
+            stop_oid: Optional[str] = None
+            for so in stop_orders:
+                if not isinstance(so, dict):
+                    continue
+                so_pt = int(so.get("positionType") or 0)
+                if so_pt in (0, expected_pos_type):
+                    if float(so.get("stopLossPrice") or 0.0) > 0:
+                        sl_px = float(so["stopLossPrice"])
+                    if float(so.get("takeProfitPrice") or 0.0) > 0:
+                        tp_px = float(so["takeProfitPrice"])
+                    stop_oid = str(so.get("id") or so.get("orderId") or "") or None
+                    break
+
+            order_row = OrderExecution(
+                setup_id=setup.id,
+                external_oid=f"sync_pos_{setup.id}_{int(time.time() * 1000)}",
+                symbol=setup.symbol,
+                side=expected_side_str,
+                order_type="MARKET",
+                open_type=open_type_str,
+                leverage=leverage,
+                vol=Decimal(f"{hold_vol:.8f}"),
+                margin_usdt=Decimal(f"{margin_usdt:.8f}"),
+                risk_usdt=Decimal("0"),
+                entry_price=Decimal(f"{entry_px:.8f}"),
+                avg_fill_price=Decimal(f"{entry_px:.8f}"),
+                stop_loss=Decimal(f"{sl_px:.8f}"),
+                take_profit=Decimal(f"{tp_px:.8f}"),
+                mexc_order_id=(f"pos:{pos_id}" if pos_id else None),
+                mexc_stop_order_id=stop_oid,
+                status="FILLED",
+                filled_at=now,
+                raw_response={
+                    "synced_from_mexc": True,
+                    "synced_hold_vol": hold_vol,
+                    "open_position": active_pos,
+                },
+            )
+            db.add(order_row)
+
+            setup.manual_entry_price = Decimal(f"{entry_px:.8f}")
+            setup.entry_hit_at = setup.entry_hit_at or now
+            if setup.status == "OPEN":
+                setup.status = "ENTRY_HIT"
+            hist = ensure_created_history(setup)
+            hist.append(
+                {
+                    "at": now.isoformat(),
+                    "event": "MEXC_SYNCED_POSITION",
+                    "status": setup.status,
+                    "price": entry_px,
+                    "note": (
+                        f"Posisi aktif MEXC ditautkan: {hold_vol:g} kontrak ({open_type_str} {leverage}x) "
+                        f"@ {entry_px:g}"
+                    ),
+                }
+            )
+            setup.status_history = hist
+            setup.updated_at = now
+            db.commit()
+            db.refresh(order_row)
+
+            await ws_manager.broadcast(
+                "setup_updated",
+                {"setup_id": setup.id, "symbol": setup.symbol, "status": setup.status},
+            )
+            return OrderExecutionOut.model_validate(order_row)
+
+        # Priority 2: Link pending LIMIT order on MEXC
+        linked_oids = {
+            str(r[0])
+            for r in db.query(OrderExecution.mexc_order_id)
+            .filter(
+                OrderExecution.symbol == setup.symbol,
+                OrderExecution.status == "LIMIT_PENDING",
+                OrderExecution.mexc_order_id.isnot(None),
+            )
+            .all()
+        }
+        matched_order = None
+        for ord_item in pending_orders:
+            if not isinstance(ord_item, dict):
+                continue
+            if int(ord_item.get("side") or 0) != expected_order_side_int:
+                continue
+            oid = str(ord_item.get("orderId") or ord_item.get("id") or "")
+            if not oid or oid in linked_oids:
+                continue
+            matched_order = ord_item
+            break
+
+        if matched_order is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=(
+                    f"Tidak ditemukan posisi aktif maupun Limit Order pending (yang belum tertaut) di MEXC "
+                    f"untuk {setup.symbol} ({setup.decision})."
+                ),
+            )
+
+        oid = str(matched_order.get("orderId") or matched_order.get("id") or "")
+        vol_ord = float(matched_order.get("vol") or 0.0)
+        entry_px = float(matched_order.get("price") or setup.entry_price)
+        leverage = max(1, int(matched_order.get("leverage") or 1))
+        open_type_str = "CROSS" if int(matched_order.get("openType") or 1) == 2 else "ISOLATED"
+        margin_usdt = float(matched_order.get("orderMargin") or matched_order.get("usedMargin") or 0.0)
+        sl_px = float(matched_order.get("stopLossPrice") or setup.stop_loss)
+        tp_px = float(matched_order.get("takeProfitPrice") or setup.take_profit)
+
+        order_row = OrderExecution(
+            setup_id=setup.id,
+            external_oid=f"sync_ord_{setup.id}_{int(time.time() * 1000)}",
+            symbol=setup.symbol,
+            side=expected_side_str,
+            order_type="LIMIT",
+            open_type=open_type_str,
+            leverage=leverage,
+            vol=Decimal(f"{vol_ord:.8f}"),
+            margin_usdt=Decimal(f"{margin_usdt:.8f}"),
+            risk_usdt=Decimal("0"),
+            entry_price=Decimal(f"{entry_px:.8f}"),
+            stop_loss=Decimal(f"{sl_px:.8f}"),
+            take_profit=Decimal(f"{tp_px:.8f}"),
+            mexc_order_id=oid,
+            status="LIMIT_PENDING",
+            raw_response={
+                "synced_from_mexc": True,
+                "open_order": matched_order,
+            },
+        )
+        db.add(order_row)
+        hist = ensure_created_history(setup)
+        hist.append(
+            {
+                "at": now.isoformat(),
+                "event": "MEXC_SYNCED_ORDER",
+                "status": setup.status,
+                "price": entry_px,
+                "note": (
+                    f"LIMIT Order pending MEXC ditautkan: {vol_ord:g} kontrak ({open_type_str} {leverage}x) "
+                    f"@ {entry_px:g} (id={oid})"
+                ),
+            }
+        )
+        setup.status_history = hist
+        setup.updated_at = now
+        db.commit()
+        db.refresh(order_row)
+
+        await ws_manager.broadcast(
+            "setup_updated",
+            {"setup_id": setup.id, "symbol": setup.symbol, "status": setup.status},
+        )
+        return OrderExecutionOut.model_validate(order_row)
 
 
 @app.post("/api/scanner/run")
@@ -1518,6 +2588,7 @@ async def trigger_btc_market_mover_scan(db: Session = Depends(get_db)):
     rt_cfg = resolve_runtime_settings(db)
     try:
         report = await scan_btc_market_mover(db, rt_cfg=rt_cfg)
+        await ws_manager.broadcast("btc_market_mover_updated", {"has_data": True})
         return {"has_data": True, "report": report}
     except httpx.ConnectError as exc:
         raise HTTPException(
@@ -1577,13 +2648,15 @@ async def trigger_tracker_now(db: Session = Depends(get_db)):
     global _last_tracker_error
     rt_cfg = resolve_runtime_settings(db)
     try:
-        async with MexcPublicClient(
-            base_url=rt_cfg["mexc_base_url"],
-            proxy_url=rt_cfg["mexc_proxy_url"],
-            max_concurrency=rt_cfg["mexc_max_concurrency"],
-        ) as mexc:
-            stats = await check_open_setups(db, mexc)
+        async with tracker_sync_lock:
+            async with MexcPublicClient(
+                base_url=rt_cfg["mexc_base_url"],
+                proxy_url=rt_cfg["mexc_proxy_url"],
+                max_concurrency=rt_cfg["mexc_max_concurrency"],
+            ) as mexc:
+                stats = await check_open_setups(db, mexc)
         _last_tracker_error = None
+        await _sync_active_setup_tickers()
         return {"status": "COMPLETED", **stats}
     except Exception as exc:
         _last_tracker_error = f"Tracker gagal memeriksa MEXC ({rt_cfg['mexc_base_url']}): {exc}"
@@ -2064,13 +3137,10 @@ async def update_setup_manual_status(
             .order_by(desc(OrderExecution.created_at))
             .first()
         )
+        rt_cfg = resolve_runtime_settings(db)
         mexc_bep_synced = False
-        if active_mexc_order is not None and settings.mexc_trading_enabled:
-            rt_cfg = resolve_runtime_settings(db)
-            mexc_priv = MexcPrivateClient(
-                base_url=str(rt_cfg["mexc_base_url"]),
-                proxy_url=str(rt_cfg["mexc_proxy_url"] or ""),
-            )
+        if active_mexc_order is not None and bool(rt_cfg["mexc_trading_enabled"]):
+            mexc_priv = _build_mexc_private_client(rt_cfg)
             if mexc_priv.is_configured:
                 try:
                     async with mexc_priv:

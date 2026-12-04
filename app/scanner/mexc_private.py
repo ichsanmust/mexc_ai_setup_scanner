@@ -95,8 +95,8 @@ class MexcPrivateClient:
         timeout_seconds: float | None = None,
         recv_window_ms: int | None = None,
     ) -> None:
-        self.api_key = (api_key if api_key is not None else settings.mexc_api_key).strip()
-        self.api_secret = (api_secret if api_secret is not None else settings.mexc_api_secret).strip()
+        self.api_key = (api_key or "").strip()
+        self.api_secret = (api_secret or "").strip()
         self.base_url = (base_url or settings.mexc_base_url).rstrip("/")
         raw_proxy = proxy_url if proxy_url is not None else settings.mexc_proxy_url
         self.proxy_url = raw_proxy.strip() or None
@@ -394,6 +394,16 @@ class MexcPrivateClient:
         """Fetch order detail by MEXC order ID (`GET /api/v1/private/order/get/{order_id}`)."""
         data = await self._request("GET", f"/api/v1/private/order/get/{order_id}")
         return data if isinstance(data, dict) else {}
+
+    async def get_open_orders(self, symbol: str, page_size: int = 20) -> list[dict[str, Any]]:
+        """Fetch active pending open orders for a symbol (`GET /api/v1/private/order/list/open_orders/{symbol}`)."""
+        sym = symbol.strip().upper()
+        data = await self._request(
+            "GET",
+            f"/api/v1/private/order/list/open_orders/{sym}",
+            params={"page_num": 1, "page_size": int(page_size)},
+        )
+        return data if isinstance(data, list) else []
 
     async def get_stop_orders(self, symbol: str, is_finished: int = 0) -> list[dict[str, Any]]:
         """Fetch active TP/SL stop orders for a symbol (`GET /api/v1/private/stoporder/list/orders`)."""

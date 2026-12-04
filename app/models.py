@@ -274,3 +274,31 @@ class OrderExecution(Base):
     __table_args__ = (
         Index("idx_order_executions_setup_status", "setup_id", "status"),
     )
+
+    @property
+    def remaining_vol(self) -> float | None:
+        """Live remaining contract volume on MEXC (synced by tracker in raw_response)."""
+        st = str(self.status or "").upper()
+        if st in ("CLOSED", "CANCELED", "FAILED"):
+            return 0.0
+        if st not in ("FILLED", "PARTIAL"):
+            return None
+        raw = self.raw_response if isinstance(self.raw_response, dict) else {}
+        synced = raw.get("synced_hold_vol")
+        if synced is not None:
+            try:
+                return max(0.0, float(synced))
+            except (TypeError, ValueError):
+                pass
+        return float(self.vol or 0.0)
+
+    @property
+    def remaining_pct(self) -> float | None:
+        """Percentage of initial order contracts still open on MEXC (0..100)."""
+        rem = self.remaining_vol
+        if rem is None:
+            return None
+        orig = float(self.vol or 0.0)
+        if orig <= 0:
+            return None
+        return round(min(100.0, max(0.0, (rem / orig) * 100.0)), 1)

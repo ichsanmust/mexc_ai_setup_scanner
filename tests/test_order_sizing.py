@@ -173,9 +173,15 @@ def test_api_order_preview_endpoint(api_client, db_session, monkeypatch):
     db.commit()
     db.refresh(setup)
 
-    monkeypatch.setattr(settings, "mexc_api_key", "mx0vgl1234567890abcd")
-    monkeypatch.setattr(settings, "mexc_api_secret", "secret_abc")
-    monkeypatch.setattr(settings, "mexc_trading_enabled", False)
+    r_save = api_client.post(
+        "/api/scanner/settings",
+        json={
+            "mexc_api_key": "mx0vgl1234567890abcd",
+            "mexc_api_secret": "secret_abc",
+            "mexc_trading_enabled": False,
+        },
+    )
+    assert r_save.status_code == 200
 
     async def fake_detail(self, symbol, use_cache=True):
         return BTC_CONTRACT

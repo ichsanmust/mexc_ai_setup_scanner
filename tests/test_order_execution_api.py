@@ -8,7 +8,8 @@ from decimal import Decimal
 import pytest
 
 from app.config import settings
-from app.models import OrderExecution, TradeSetup, utcnow
+from app.core.secrets_crypto import encrypt_secret
+from app.models import AppSetting, OrderExecution, TradeSetup, utcnow
 from app.scanner.mexc_private import MexcPrivateClient
 from app.web import dashboard
 
@@ -51,10 +52,30 @@ def _create_setup(db, status: str = "OPEN", entry: str = "60000", sl: str = "590
     return setup
 
 
-def _patch_common_mexc(monkeypatch, *, last_price: float = 60200.0, balance: float = 100.0):
-    monkeypatch.setattr(settings, "mexc_api_key", "mx0vgl1234567890abcd")
-    monkeypatch.setattr(settings, "mexc_api_secret", "secret_abc")
-    monkeypatch.setattr(settings, "mexc_trading_enabled", True)
+def _set_db_mexc_settings(
+    db,
+    *,
+    api_key: str = "mx0vgl1234567890abcd",
+    api_secret: str = "secret_abc",
+    trading_enabled: bool = True,
+):
+    pairs = {
+        "mexc_api_key": encrypt_secret(db, api_key) if api_key else "",
+        "mexc_api_secret": encrypt_secret(db, api_secret) if api_secret else "",
+        "mexc_trading_enabled": "true" if trading_enabled else "false",
+    }
+    for k, v in pairs.items():
+        row = db.query(AppSetting).filter(AppSetting.key == k).first()
+        if row:
+            row.value = v
+        else:
+            db.add(AppSetting(key=k, value=v))
+    db.commit()
+
+
+def _patch_common_mexc(monkeypatch, *, db=None, last_price: float = 60200.0, balance: float = 100.0):
+    if db is not None:
+        _set_db_mexc_settings(db, trading_enabled=True)
 
     async def fake_detail(self, symbol, use_cache=True):
         return BTC_CONTRACT
@@ -81,7 +102,7 @@ def _patch_common_mexc(monkeypatch, *, last_price: float = 60200.0, balance: flo
 def test_order_blocked_when_trading_disabled(api_client, db_session, monkeypatch):
     db, _, _ = db_session
     setup = _create_setup(db)
-    monkeypatch.setattr(settings, "mexc_trading_enabled", False)
+    _set_db_mexc_settings(db, trading_enabled=False)
 
     resp = api_client.post(
         f"/api/setups/{setup.id}/order",
@@ -93,7 +114,7 @@ def test_order_blocked_when_trading_disabled(api_client, db_session, monkeypatch
         },
     )
     assert resp.status_code == 403
-    assert "MEXC_TRADING_ENABLED=false" in resp.json()["detail"]
+    assert "nonaktif" in resp.json()["detail"].lower()
 
     cancel_resp = api_client.post(f"/api/setups/{setup.id}/order/cancel")
     assert cancel_resp.status_code == 403
@@ -102,7 +123,7 @@ def test_order_blocked_when_trading_disabled(api_client, db_session, monkeypatch
 def test_order_requires_explicit_confirmation(api_client, db_session, monkeypatch):
     db, _, _ = db_session
     setup = _create_setup(db)
-    monkeypatch.setattr(settings, "mexc_trading_enabled", True)
+    _set_db_mexc_settings(db, trading_enabled=True)
 
     resp = api_client.post(
         f"/api/setups/{setup.id}/order",
@@ -120,7 +141,7 @@ def test_order_requires_explicit_confirmation(api_client, db_session, monkeypatc
 def test_limit_order_lifecycle_anti_double_order_and_cancel(api_client, db_session, monkeypatch):
     db, _, _ = db_session
     setup = _create_setup(db, status="OPEN")
-    _patch_common_mexc(monkeypatch, last_price=60300.0)
+    _patch_common_mexc(monkeypatch, db=db, last_price=60300.0)
 
     async def fake_submit(self, **kwargs):
         return "882581401781174784"
@@ -179,7 +200,7 @@ def test_limit_order_lifecycle_anti_double_order_and_cancel(api_client, db_sessi
 def test_market_order_filled_syncs_actual_entry_and_sl_bep_syncs_mexc(api_client, db_session, monkeypatch):
     db, _, _ = db_session
     setup = _create_setup(db, status="ENTRY_HIT")
-    _patch_common_mexc(monkeypatch, last_price=60050.0)
+    _patch_common_mexc(monkeypatch, db=db, last_price=60050.0)
 
     async def fake_submit(self, **kwargs):
         return "991122334455"
@@ -241,7 +262,7 @@ def test_market_order_filled_syncs_actual_entry_and_sl_bep_syncs_mexc(api_client
 def test_market_order_with_auto_tp50_bep_places_limit_close_50pct_on_mexc(api_client, db_session, monkeypatch):
     db, _, _ = db_session
     setup = _create_setup(db, status="ENTRY_HIT")
-    _patch_common_mexc(monkeypatch, last_price=60050.0)
+    _patch_common_mexc(monkeypatch, db=db, last_price=60050.0)
 
     submitted_calls: list[dict] = []
 
@@ -282,7 +303,7 @@ def test_market_order_with_auto_tp50_bep_places_limit_close_50pct_on_mexc(api_cl
 def test_market_order_with_sl_bep_only_does_not_place_limit_close_on_mexc(api_client, db_session, monkeypatch):
     db, _, _ = db_session
     setup = _create_setup(db, status="ENTRY_HIT")
-    _patch_common_mexc(monkeypatch, last_price=60050.0)
+    _patch_common_mexc(monkeypatch, db=db, last_price=60050.0)
 
     submitted_calls: list[dict] = []
 

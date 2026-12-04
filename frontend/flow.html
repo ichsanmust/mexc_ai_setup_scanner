@@ -16,7 +16,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261130q" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261204c" />
   <style>
     .flow-container {
       max-width: 1320px;
@@ -304,7 +304,7 @@
       <div class="brand-badge">M</div>
       <div>
         <h1>Alur Scan &amp; Audit Data Sistem</h1>
-        <p class="subtitle">Pair Selector (Top N / Auto AI / Custom) &rarr; BTC Context &rarr; Closed-Candle Features &rarr; Streaming Prescreen &rarr; AI v2 &rarr; Risk Guard &rarr; Tracker &amp; PnL</p>
+        <p class="subtitle">5 Mode Seleksi (Top N / Auto / AI Autopilot / Event Radar / Custom) &rarr; BTC Context &rarr; Closed-Candle Features &rarr; Strategy Router &amp; Prescreen &rarr; AI v5 + Critic &rarr; Risk Guard &rarr; WS Tracker, MEXC &amp; Telegram</p>
       </div>
     </div>
 
@@ -324,6 +324,8 @@
         <span id="live-risk" class="code-pill">Risk Profile: -</span>
         <span id="live-llm" class="code-pill">LLM: -</span>
         <span id="live-btc" class="code-pill">BTC Mover: -</span>
+        <span id="live-mexc-priv" class="code-pill">MEXC Private: -</span>
+        <span id="live-telegram" class="code-pill">Telegram: -</span>
       </div>
       <div class="live-subrow">
         <strong style="font-size: 12px; color: var(--muted);">Strategi Aktif:</strong>
@@ -344,38 +346,38 @@
       <div class="pipeline-wrap" id="stage-buttons">
         <button type="button" class="stage-node active" data-stage="mexc">
           <span class="stage-step">1. Pair Selector</span>
-          <span class="stage-title">MEXC &amp; Pair Mode</span>
-          <span class="stage-sub">TOP_N, AUTO (+AI Rank), CUSTOM</span>
+          <span class="stage-title">MEXC &amp; 5 Mode Scan</span>
+          <span class="stage-sub">TOP_N, AUTO, Autopilot, Event Radar, CUSTOM</span>
         </button>
         <button type="button" class="stage-node" data-stage="btc">
           <span class="stage-step">2. Market Mover</span>
           <span class="stage-title">Konteks BTC_USDT</span>
-          <span class="stage-sub">Regime, Bias &amp; Advisor</span>
+          <span class="stage-sub">Regime, RS vs BTC &amp; Advisor</span>
         </button>
         <button type="button" class="stage-node" data-stage="features">
           <span class="stage-step">3. Feature Engine</span>
-          <span class="stage-title">Closed-Candle &amp; ATR</span>
-          <span class="stage-sub">Indikator, Sweep, Level Candidates</span>
+          <span class="stage-title">Closed-Candle &amp; Macro</span>
+          <span class="stage-sub">ADX/CHOP, VWAP, Sweep, Orderbook</span>
         </button>
         <button type="button" class="stage-node" data-stage="strategy">
-          <span class="stage-step">4. Streaming Queue</span>
-          <span class="stage-title">Multi-Strategi &amp; Prescreen</span>
-          <span class="stage-sub">Fast-Fail &amp; Async Queue</span>
+          <span class="stage-step">4. Router &amp; Queue</span>
+          <span class="stage-title">1 Strategi/Pair &amp; Prescreen</span>
+          <span class="stage-sub">AI Router, Fast-Fail &amp; Async Queue</span>
         </button>
         <button type="button" class="stage-node" data-stage="ai">
-          <span class="stage-step">5. LLM Engine v2</span>
-          <span class="stage-title">Reasoning-First AI</span>
-          <span class="stage-sub">Strict Schema + Checklist</span>
+          <span class="stage-step">5. LLM Engine v5</span>
+          <span class="stage-title">Reasoning-First + Critic</span>
+          <span class="stage-sub">Strict Schema + Critic + Auto-Retry</span>
         </button>
         <button type="button" class="stage-node" data-stage="guard">
           <span class="stage-step">6. Risk Guard</span>
-          <span class="stage-title">Math &amp; Conflict Guard</span>
-          <span class="stage-sub">ATR Bounds, Fee R:R, Anti-Konflik</span>
+          <span class="stage-title">Math, Cooldown &amp; Cap</span>
+          <span class="stage-sub">ATR Bounds, Fee R:R, SL Cooldown</span>
         </button>
         <button type="button" class="stage-node" data-stage="db">
-          <span class="stage-step">7. Tracker &amp; PnL</span>
-          <span class="stage-title">MySQL &amp; Outcome</span>
-          <span class="stage-sub">Adaptive Kline, BEP, Live PnL%</span>
+          <span class="stage-step">7. Tracker &amp; Alert</span>
+          <span class="stage-title">WS, MEXC, Telegram, Prune</span>
+          <span class="stage-sub">Live WS, Close/Sync MEXC, 1-Tap TG</span>
         </button>
       </div>
 
@@ -414,7 +416,7 @@
                 <code>high24Price</code>, <code>lower24Price</code>, <code>bid1</code>, <code>ask1</code>
               </td>
               <td>
-                Dipakai untuk 3 mode seleksi pair: ranking volume <code>TOP_N</code>, skor peluang <code>AUTO</code> (termasuk cek spread <code>bid1/ask1</code> &amp; posisi range 24h), atau validasi <code>CUSTOM</code>. Juga mengisi <code>market_ticker</code>, cek harga live Tracker, dan hitung <code>unrealized_pnl_pct</code>.
+                Dipakai untuk 5 mode seleksi pair: ranking volume <code>TOP_N</code>, skor peluang <code>AUTO</code>, Stage-1 wide-net <code>AI_AUTOPILOT</code>, polling anomali 20 detik <code>AI_EVENT_DRIVEN</code> (Price Burst, OI Spike, Break 24h, BTC Shock), atau validasi <code>CUSTOM</code>. Juga mengisi <code>market_ticker</code>, cek harga live Tracker, dan hitung <code>unrealized_pnl_pct</code>.
               </td>
             </tr>
             <tr>
@@ -432,7 +434,7 @@
 
       <div class="card" style="padding: 18px;">
         <h3 style="margin: 0 0 6px;">Contoh Payload <code>MARKET SNAPSHOT</code> ke AI</h3>
-        <p class="subtitle-sm" style="margin: 0 0 12px;">Bentuk exact JSON yang diterima LLM (<code>ANALYZER_PROMPT_VERSION = v2</code>) untuk setiap pasangan <code>(pair, strategi)</code>.</p>
+        <p class="subtitle-sm" style="margin: 0 0 12px;">Bentuk exact JSON yang diterima LLM (<code>ANALYZER_PROMPT_VERSION = v5</code>) untuk setiap pasangan <code>(pair, strategi)</code>.</p>
         <pre class="json-pre">{
   "symbol": "ETH_USDT",
   "market_ticker": {
@@ -517,67 +519,67 @@
           <h3 style="margin:0;">Audit Arsitektur &amp; Sinkronisasi Fitur Terkini</h3>
           <p class="subtitle-sm" style="margin:3px 0 0;">Ringkasan pembaruan terbaru pada pipeline scan, AI engine, validasi risiko, dan outcome tracker.</p>
         </div>
-        <span class="badge badge-hit-tp">Tersinkronisasi (v2)</span>
+        <span class="badge badge-hit-tp">Tersinkronisasi (v5)</span>
       </div>
 
       <div class="audit-grid">
         <div class="audit-item ok">
           <div class="audit-title">
-            <span class="code-pill ok">CLOSED-CANDLE + SCALED ATR</span>
-            <span>Integritas Data Candle &amp; Pre-Filter Multi-Timeframe</span>
+            <span class="code-pill ok">AI EVENT RADAR + AUTOPILOT</span>
+            <span>Hemat Token: Candle-Close Queue &amp; 1 Strategi/Pair</span>
           </div>
           <div style="font-size:13px; color:var(--text);">
-            <code>filter_closed_candles</code> memastikan indikator &amp; <code>recent_candles</code> bebas repainting (candle berjalan dipisah ke <code>forming_candle</code>). Rentang <code>min_atr_pct</code>–<code>max_atr_pct</code> (baseline <code>Min15</code>) otomatis diskalakan ke LTF tiap strategi via <code>&radic;(ltf_sec / 900)</code>.
+            <strong>AI Event Radar</strong> (<code>AI_EVENT_DRIVEN</code>) memantau 200+ pair likuid tiap 20 detik (<strong>0 token AI</strong> saat sepi), menampung anomali (<em>Price Burst / OI Spike / Break 24h / BTC Shock</em>) di antrean konfirmasi, lalu memicu AI tepat +5 detik setelah candle LTF (<code>Min5</code>/<code>Min15</code>) <strong>CLOSE</strong>. Bersama <strong>AI Autopilot</strong> (<code>AI_AUTOPILOT</code>), setiap pair dipetakan ke <strong>1 strategi terbaik</strong> (bukan <code>N&times;M</code>).
           </div>
         </div>
 
         <div class="audit-item ok">
           <div class="audit-title">
-            <span class="code-pill ok">STREAMING + PRESCREEN</span>
-            <span>Producer-Consumer Queue, Fast-Fail &amp; Stop Scan</span>
+            <span class="code-pill ok">TELEGRAM 1-TAP COPY + SMART PRUNE</span>
+            <span>Notifikasi Granular Anti-Spam &amp; Perawatan DB Aman</span>
           </div>
           <div style="font-size:13px; color:var(--text);">
-            Pair yang lolos pre-filter &amp; <code>prescreen_for_strategy</code> langsung masuk <code>asyncio.Queue</code> ke worker AI paralel (dengan shared <code>httpx.AsyncClient</code> &amp; batch DB commit). Scan yang sedang berjalan dapat dihentikan aman via <code>POST /api/scanner/stop</code> (status <code>CANCELLED</code>).
+            Telegram mengirim <strong>Setup Baru</strong> (semua mode scan) dengan format <code>&lt;code&gt;</code> 1-tap copy (tanpa koma ribuan), sedangkan <strong>Entry Hit / TP50 / TP-SL</strong> khusus untuk setup yang sudah punya order MEXC. Fitur <strong>Smart Prune</strong> (<code>POST /api/scanner/runs/prune</code>) membersihkan <code>scan_runs</code> kosong &amp; <code>scan_evaluations</code> lama sambil menjaga <code>trade_setups</code> 100% utuh.
           </div>
         </div>
 
         <div class="audit-item info">
           <div class="audit-title">
-            <span class="code-pill info">AUTO PAIR AI + BTC MOVER</span>
-            <span>Seleksi Pair Berbasis Peluang &amp; Konteks BTC_USDT</span>
+            <span class="code-pill info">MEXC PRIVATE TOGGLE + CLOSE/SYNC</span>
+            <span>Master Kill-Switch, Full Close 100% &amp; Tautkan Posisi</span>
           </div>
           <div style="font-size:13px; color:var(--text);">
-            Mode <code>AUTO</code> menilai seluruh kontrak USDT dengan skor 0–100 (likuiditas, range, momentum, posisi range, funding, penalti spread) lalu opsional diperingkat ulang oleh <code>rank_pairs_with_ai</code> memakai konteks <code>BTC_USDT</code> Market Mover (<code>app/core/market_mover.py</code>).
+            Toggle <code>mexc_private_enabled</code> mematikan total seluruh koneksi Private API &amp; Private WS (0 request akun, Live Trading otomatis OFF) sementara Live Chart &amp; Public Tracker tetap jalan 100%. Saat aktif, mendukung <strong>Close Position 100%</strong>, <strong>Tautkan dari MEXC</strong> (anti-dobel <code>409</code>), dan info sisa kontrak <code>PARTIAL (X/Y &bull; Z%)</code>.
           </div>
         </div>
 
         <div class="audit-item info">
           <div class="audit-title">
-            <span class="code-pill info">AI SCHEMA v2 + LEVEL CANDIDATES</span>
-            <span>Reasoning-First Checklist &amp; Anti-Wick Scalp Buffer</span>
+            <span class="code-pill info">AI SCHEMA v5 + CRITIC + MULTI-FORMAT</span>
+            <span>Reasoning-First, ADX/CHOP, Orderbook &amp; Auto-Retry</span>
           </div>
           <div style="font-size:13px; color:var(--text);">
-            AI wajib mengisi <code>htf_analysis</code>, <code>ltf_trigger_analysis</code>, dan 6-item <code>checklist</code> sebelum memutuskan arah. Kandidat SL/TP &amp; R:R sudah dihitung deterministik di <code>level_candidates</code> (buffer SL scalp LTF &le; <code>Min5</code>: <code>0.8–1.2&times; ATR</code> agar tidak mudah kena wick).
+            Snapshot mencakup <code>adx14</code>, <code>chop14</code>, <code>daily_vwap</code>, <code>pdh/pdl</code>, S/R cluster (<code>touches</code>), <code>oi_delta_pct</code>, <code>orderbook</code>, <code>macro_tf</code> (4H/1D), dan <code>relative_strength_vs_btc</code>. Mendukung adapter <strong>Anthropic Messages / OpenAI Chat / Responses</strong>, auto-retry saat JSON terpotong/kosong, serta <strong>AI Critic (Tahap 2)</strong> opsional.
           </div>
         </div>
 
         <div class="audit-item ok">
           <div class="audit-title">
-            <span class="code-pill ok">RISK &amp; CONFLICT GUARD</span>
-            <span>Validasi ATR, Fee-Adjusted R:R &amp; Anti-Konflik Arah</span>
+            <span class="code-pill ok">RISK, COOLDOWN &amp; EXPOSURE GUARD</span>
+            <span>ATR Bounds, Fee R:R, SL Cooldown &amp; Hard Filters</span>
           </div>
           <div style="font-size:13px; color:var(--text);">
-            <code>validator.py</code> mengecek konsistensi checklist, batas jarak entry vs harga live, lebar SL (<code>0.35&times;</code>–<code>5.0&times; ATR14</code>), R:R bersih setelah fee round-trip <code>0.04%</code> (disesuaikan <code>risk_profile</code>), serta menolak duplikat maupun setup berlawanan arah (<code>LONG</code> vs <code>SHORT</code>) di pair yang sama.
+            <code>validator.py</code> menegakkan konsistensi checklist, hard-filter F1–F4, jarak SL (<code>0.35&times;</code>–<code>5.0&times; ATR14</code>), R:R bersih pasca fee <code>0.04%</code>, anti-konflik arah, <strong>SL Cooldown</strong> per simbol (<code>sl_cooldown_minutes</code>), serta <strong>Directional Exposure Cap</strong> (<code>max_active_same_direction</code>).
           </div>
         </div>
 
         <div class="audit-item ok">
           <div class="audit-title">
-            <span class="code-pill ok">TRACKER + BEP + PNL%</span>
-            <span>Outcome Kronologis, SL-BEP, Live PnL &amp; Audio Notif</span>
+            <span class="code-pill ok">HYBRID WS/REST TRACKER + BEP</span>
+            <span>Realtime Ticker/Kline WS, Auto SL&rarr;BEP &amp; Live PnL%</span>
           </div>
           <div style="font-size:13px; color:var(--text);">
-            Tracker memilih kline adaptif (<code>Min1</code>/<code>Min5</code>/<code>Min15</code>), mencatat <code>TP_BEFORE_ENTRY</code>, <code>SL_BEFORE_ENTRY</code>, <code>BEP</code> (<code>MOVE_SL_BEP</code>), <code>EXTENDED</code>, dan menghitung <code>unrealized_pnl_pct</code> (<code>+100%</code> = TP, <code>-100%</code> = SL). Analitik mendukung toggle hitung Win Rate dengan/tanpa BEP, ditambah notifikasi suara di Dashboard.
+            Tracker mode <code>LIVE</code> memantau harga via <strong>MEXC Public WS</strong> (<code>certifi</code> TLS) + rekonsiliasi REST adaptif (<code>Min1</code>/<code>Min5</code>/<code>Min15</code>). Mendukung 11 status setup, saran &amp; aksi <strong>SL&rarr;BEP</strong>, deteksi <strong>Auto TP50+BEP</strong>, dan tombol <strong>Cek Validitas (AI)</strong> on-demand.
           </div>
         </div>
       </div>
@@ -587,22 +589,22 @@
   <script>
     const STAGES = {
       mexc: {
-        title: "1. Pemilihan Pair & MEXC Public Futures API",
-        badge: "app/scanner/mexc_public.py + rank_pairs_with_ai",
-        summary: "Mengambil daftar kontrak aktif USDT dan ticker 24 jam, lalu memilih pair sesuai Pair Selection Mode (TOP_N, AUTO Opportunity + AI Ranker, atau CUSTOM) dengan rate-limit pacing & retry MEXC code 510.",
-        leftTitle: "3 Mode Pemilihan Pair & Proteksi API",
+        title: "1. Pemilihan Pair (5 Mode) & MEXC Public Futures API",
+        badge: "mexc_public.py + event_radar.py + triage_and_route_pairs_with_ai",
+        summary: "Mengambil daftar kontrak kripto aktif USDT (TradFi otomatis disaring) dan ticker 24 jam, lalu memilih pair sesuai 5 mode: TOP_N, AUTO, AI_AUTOPILOT (3-Stage Funnel), AI_EVENT_DRIVEN (Radar + Candle-Close Queue), atau CUSTOM.",
+        leftTitle: "5 Mode Pemilihan Pair & Proteksi API",
         leftItems: [
-          "<strong>TOP_N:</strong> Filter kontrak USDT aktif (<code>state == 0</code>), sortir <code>amount24</code> dalam rentang <code>[min_24h_quote_volume, max_24h_quote_volume]</code>.",
-          "<strong>AUTO (Auto Opportunity):</strong> Skor 0–100 (likuiditas 25, range24 30, momentum 20, posisi range 15, funding 10; filter range &ge; 1.5%, spread &le; 0.3%). Bila <code>auto_use_ai_ranking</code> aktif, pool <code>3&times; top_n</code> diranking ulang oleh AI dengan konteks BTC.",
-          "<strong>CUSTOM:</strong> Memakai daftar <code>selected_pairs</code> manual; simbol tidak valid/delisted otomatis dilewati dan dicatat sebagai warning.",
-          "<strong>Rate-Limit Guard:</strong> Semaphore <code>mexc_max_concurrency</code>, pacing kline 80ms (<code>_pace_kline_request</code>), dan retry exponential backoff untuk HTTP 429/5xx serta MEXC code <code>510</code>."
+          "<strong>TOP_N / CUSTOM:</strong> <code>TOP_N</code> sortir volume 24h dalam <code>[min, max]</code>; <code>CUSTOM</code> scan pair manual pilihan Anda.",
+          "<strong>AUTO (Auto Opportunity):</strong> Skor peluang 0–100 dari ticker 24h (likuiditas, range, momentum, funding, penalti spread) + opsional <code>rank_pairs_with_ai</code>.",
+          "<strong>AI_AUTOPILOT (AI Hunter + Autopilot):</strong> Sapu luas Stage-1 (default <code>40</code> pair di <code>Min15</code>, 0 token AI) &rarr; Stage-2 AI Triage memetakan maks <code>8</code> pair ke <strong>1 strategi terbaik/pair</strong> (opsional model triage lebih ringan).",
+          "<strong>AI_EVENT_DRIVEN (AI Event Radar):</strong> Pantau 200+ pair likuid tiap 20 detik (<strong>0 token AI saat sepi</strong>). Pair anomali (<em>Price Burst / OI Spike / Break 24h / BTC Shock</em>) masuk <strong>Candle-Close Confirmation Queue</strong> dan dipicu serentak +5 detik setelah candle LTF close (dibatasi maks 15 pair, cooldown 30m/pair)."
         ],
-        rightTitle: "Field Kontrak & Ticker yang Diambil",
+        rightTitle: "Kontrak, Ticker & Trigger Radar",
         rightPills: [
-          "symbol", "quoteCoin", "state", "contractSize",
-          "lastPrice", "fairPrice", "indexPrice", "riseFallRate",
-          "amount24", "fundingRate", "holdVol",
-          "high24Price", "lower24Price", "bid1", "ask1"
+          "crypto_only filter", "amount24 / spread <= 0.35%",
+          "price_burst_pct", "oi_spike_pct", "btc_shock_pct",
+          "Candle-Close Queue (+5s)", "cooldown_minutes",
+          "autopilot_pool_size / max_picks"
         ]
       },
       btc: {
@@ -666,23 +668,23 @@
         ]
       },
       ai: {
-        title: "5. Analisa AI Reasoning-First (Schema v2)",
-        badge: "app/ai/analyzer.py (ANALYZER_PROMPT_VERSION = v2)",
-        summary: "Mengirim prompt strategi + MARKET SNAPSHOT + instruksi risk_profile ke LLM aktif (CommandCode / OpenRouter / Custom) dengan strict JSON Schema reasoning-first dan mekanisme retry multi-lapis.",
-        leftTitle: "Konteks Prompt, Fallback & Retry",
+        title: "5. Analisa AI Reasoning-First (Schema v5) + AI Critic",
+        badge: "app/ai/analyzer.py (ANALYZER_PROMPT_VERSION = v5)",
+        summary: "Mengirim prompt strategi + MARKET SNAPSHOT + instruksi risk_profile ke LLM aktif (CommandCode Multi-Format / OpenRouter / Custom) dengan strict JSON Schema, auto-retry truncation/empty, dan opsional AI Critic Tahap 2.",
+        leftTitle: "Konteks Prompt, Multi-Format & Resilience",
         leftItems: [
-          "<strong>Risk Profile Injection:</strong> Instruksi confidence &amp; fleksibilitas konfluensi menyesuaikan <code>CONSERVATIVE</code>, <code>MODERATE</code>, atau <code>AGGRESSIVE</code>.",
-          "<strong>Reasoning-First Strict Schema:</strong> LLM wajib mengisi <code>htf_analysis</code>, <code>ltf_trigger_analysis</code>, dan 6-item <code>checklist</code> sebelum <code>decision</code> &amp; level harga. Fallback otomatis: <code>json_schema</code> &rarr; <code>json_object</code> &rarr; plain chat.",
-          "<strong>Thinking-Model &amp; Rate-Limit Resilience:</strong> Exponential backoff + jitter untuk HTTP 429/502/503/504; fallback baca JSON dari field <code>reasoning</code>; auto-retry 1&times; dengan <code>max_tokens</code> diperbesar bila content kosong; auto-retry perbaikan schema 1&times; bila Pydantic gagal."
+          "<strong>CommandCode Multi-Format:</strong> Deteksi otomatis <code>Anthropic Messages</code> (Claude), <code>OpenAI Chat</code>, dan <code>OpenAI Responses</code> + proteksi parameter <code>temperature</code> pada Claude seri 5.",
+          "<strong>Reasoning-First Strict Schema:</strong> LLM wajib mengisi <code>htf_analysis</code>, <code>ltf_trigger_analysis</code>, dan 6-item <code>checklist</code> sebelum <code>decision</code>. Saat BTC sideways/tenang, altcoin dengan struktur &amp; RS kuat tetap layak entry independen.",
+          "<strong>Auto-Retry &amp; Critic:</strong> Backoff HTTP 429/5xx, auto-retry 1&times; dengan <code>max_tokens</code> diperbesar bila content kosong atau JSON terpotong, plus opsional <strong>AI Critic</strong> (<em>Devil's Advocate</em>) untuk menyaring cacat fatal sebelum simpan."
         ],
-        rightTitle: "Skema Output AISetupDecision v2",
+        rightTitle: "Skema Output AISetupDecision v5",
         rightPills: [
           "symbol", "strategy_used", "htf_analysis", "ltf_trigger_analysis",
           "checklist (6 booleans)", "market_regime",
           "decision (LONG/SHORT/NO_TRADE)", "entry_type (MARKET/LIMIT/NONE)",
           "entry_price / stop_loss / take_profit",
           "risk_reward_ratio", "confidence (0-100)",
-          "invalidation_reason", "rationale"
+          "invalidation_reason / invalidation_price", "ai_critic (opsional)"
         ]
       },
       guard: {
@@ -706,21 +708,22 @@
         ]
       },
       db: {
-        title: "7. MySQL Persistence, Outcome Tracker & Live PnL",
-        badge: "app/core/tracker.py + trade_setups",
-        summary: "Setup valid disimpan dengan status OPEN, status_history, dan expires_at per strategi. Tracker berjalan periodik memakai ticker live + kline adaptif untuk memperbarui status dan unrealized_pnl_pct.",
-        leftTitle: "Mekanisme Tracking & Analitik",
+        title: "7. Hybrid WS/REST Tracker, MEXC Sync/Close, Telegram & Smart Prune",
+        badge: "tracker.py + telegram_notifier.py + dashboard.py",
+        summary: "Setup valid disimpan di MySQL, langsung dikirim ke Telegram (1-tap copy), lalu dipantau secara realtime via Public/Private WebSocket + REST safety-net lengkap dengan kontrol MEXC dan Smart Prune.",
+        leftTitle: "Tracking, Eksekusi MEXC, Notifikasi & Perawatan DB",
         leftItems: [
-          "<strong>Adaptive Kline Resolution:</strong> Memilih candle terhalus sesuai umur setup aktif — <code>Min1</code> (&le; 8 jam), <code>Min5</code> (&le; 40 jam), <code>Min15</code> (&gt; 40 jam).",
-          "<strong>Kronologis &amp; Re-Arm:</strong> Mendeteksi <code>ENTRY_HIT</code>, <code>TP_BEFORE_ENTRY</code> (<code>missed_tp_at</code>), <code>SL_BEFORE_ENTRY</code>, <code>HIT_TP</code>, <code>HIT_SL</code>, <code>BEP</code> (saat <code>MOVE_SL_BEP</code> aktif), dan <code>EXPIRED</code>. Aksi <code>EXTENDED</code>/<code>RESET_OPEN</code> memulai ulang pelacakan dari timestamp reset.",
-          "<strong>Unrealized PnL%:</strong> Untuk posisi berjalan (<code>ENTRY_HIT</code>, <code>EXTENDED</code>, <code>MANUAL_TAKEN</code>), dihitung progres dari Entry/Manual Entry menuju TP (<code>+100%</code>) atau SL (<code>-100%</code>).",
-          "<strong>Analitik &amp; Notifikasi:</strong> Win Rate mendukung toggle sertakan/kecualikan <code>BEP</code>; perubahan status &amp; hasil scan memicu notifikasi audio di Dashboard."
+          "<strong>Hybrid Live WS + REST:</strong> Memantau harga live via <code>mexc_public_ws_relay</code> (<code>sub.ticker</code>/<code>sub.kline</code>) + kline adaptif (<code>Min1</code>/<code>Min5</code>/<code>Min15</code>) untuk 11 status setup, <code>SL-BEP</code>, <code>TP50</code>, dan <code>unrealized_pnl_pct</code>.",
+          "<strong>Kontrol MEXC &amp; Master Toggle:</strong> Toggle <code>mexc_private_enabled</code> bisa memutus total semua koneksi Private API/WS. Saat ON, mendukung <strong>Close Position 100%</strong>, <strong>Tautkan dari MEXC</strong>, Auto TP50+BEP, dan info sisa kontrak <code>PARTIAL (X/Y)</code>.",
+          "<strong>Notifikasi Telegram 1-Tap Copy:</strong> Setup baru dikirim untuk semua mode scan; Entry Hit, TP50/BEP, &amp; TP/SL hanya dikirim untuk setup yang memiliki order MEXC.",
+          "<strong>Smart Prune Riwayat Scan:</strong> Tombol <em>Bersihkan Riwayat</em> menghapus <code>scan_runs</code> kosong &amp; <code>scan_evaluations</code> lama per batch 500 ID tanpa pernah menghapus <code>trade_setups</code>."
         ],
-        rightTitle: "Daftar Status Setup (11 Status)",
+        rightTitle: "Status Setup & Integrasi",
         rightPills: [
-          "OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN",
-          "HIT_TP", "HIT_SL", "BEP", "EXPIRED",
-          "MANUAL_SKIPPED", "CLOSED_MANUAL_TP", "CLOSED_MANUAL_CL"
+          "11 Status Setup", "Public WS + Private WS",
+          "Telegram 1-Tap Copy", "mexc_private_enabled",
+          "Close Position 100%", "Tautkan dari MEXC",
+          "PARTIAL (remaining_vol)", "Smart Prune (/runs/prune)"
         ]
       }
     };
@@ -779,13 +782,19 @@
 
         if (setRes.ok) {
           const cfg = await setRes.json();
-          document.getElementById("live-mode").textContent =
-            `Scan: ${cfg.scan_mode} (${cfg.scan_interval_minutes}m) | Tracker: ${cfg.tracker_interval_seconds}s`;
-
           const pMode = cfg.pair_selection_mode || "TOP_N";
+          document.getElementById("live-mode").textContent =
+            pMode === "AI_EVENT_DRIVEN"
+              ? `Scan: EVENT RADAR (Poll ${cfg.event_radar_poll_seconds ?? 20}s) | Tracker: ${cfg.tracker_mode || "LIVE"} (${cfg.tracker_interval_seconds}s)`
+              : `Scan: ${cfg.scan_mode} (${cfg.scan_interval_minutes}m) | Tracker: ${cfg.tracker_mode || "LIVE"} (${cfg.tracker_interval_seconds}s)`;
+
           let pairLabel = `Pair: ${pMode} (Top ${cfg.top_n_pairs})`;
           if (pMode === "AUTO") {
             pairLabel = `Pair: AUTO (Top ${cfg.top_n_pairs}${cfg.auto_use_ai_ranking ? " + AI Rank" : ""})`;
+          } else if (pMode === "AI_AUTOPILOT") {
+            pairLabel = `Pair: AI AUTOPILOT (Pool ${cfg.autopilot_pool_size ?? 40} → Maks ${cfg.autopilot_max_picks ?? 8})`;
+          } else if (pMode === "AI_EVENT_DRIVEN") {
+            pairLabel = `Pair: EVENT RADAR (Maks ${cfg.event_max_pairs_per_trigger ?? 5}/trigger · Burst ≥${cfg.event_price_burst_pct ?? 1.2}%)`;
           } else if (pMode === "CUSTOM") {
             const cnt = Array.isArray(cfg.selected_pairs) ? cfg.selected_pairs.length : 0;
             pairLabel = `Pair: CUSTOM (${cnt} pair)`;
@@ -794,6 +803,23 @@
 
           document.getElementById("live-risk").textContent =
             `Risk: ${cfg.risk_profile || "CONSERVATIVE"} | Min Conf: ${cfg.min_confidence}% | ATR: ${cfg.min_atr_pct}%–${cfg.max_atr_pct}% | Workers: ${cfg.llm_max_concurrency}`;
+
+          const mexcPrivEl = document.getElementById("live-mexc-priv");
+          if (mexcPrivEl) {
+            const privOn = cfg.mexc_private_enabled !== false;
+            mexcPrivEl.textContent = !privOn
+              ? "MEXC Private: OFF (Public Only)"
+              : cfg.mexc_trading_enabled
+                ? "MEXC Private: ON (LIVE)"
+                : "MEXC Private: ON (Dry-Run)";
+            mexcPrivEl.classList.add(privOn ? (cfg.mexc_trading_enabled ? "ok" : "info") : "warn");
+          }
+
+          const tgEl = document.getElementById("live-telegram");
+          if (tgEl) {
+            tgEl.textContent = cfg.telegram_enabled ? "Telegram: ON" : "Telegram: OFF";
+            tgEl.classList.add(cfg.telegram_enabled ? "ok" : "warn");
+          }
         }
 
         if (statusRes.ok) {
@@ -801,6 +827,15 @@
           const runBadge = st.is_running ? ` [RUNNING #${st.current_run_id}]` : "";
           document.getElementById("live-llm").textContent =
             `LLM: ${st.active_provider || "-"} / ${st.active_model_id || "-"}${runBadge}`;
+          const radar = st.event_radar || {};
+          if (radar.active) {
+            const qTxt = Number(radar.pending_count || 0) > 0
+              ? ` · Antre close ${radar.candle_interval || "Min15"}: ${radar.pending_count}`
+              : " · Standby";
+            document.getElementById("live-pairs").textContent =
+              `Event Radar: ${radar.tracked_symbols || 0} pair dipantau${qTxt}`;
+            document.getElementById("live-pairs").classList.add(Number(radar.pending_count || 0) > 0 ? "warn" : "ok");
+          }
         }
 
         if (btcRes.ok) {
