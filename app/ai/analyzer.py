@@ -1397,14 +1397,14 @@ async def triage_and_route_pairs_with_ai(
         f"Mode Risiko: {(risk_profile or 'CONSERVATIVE').strip().upper()}.\n"
         f"{btc_section}"
         f"STRATEGI TERSEDIA:\n{json.dumps(strat_catalog, ensure_ascii=False)}\n\n"
-        f"Kembalikan HANYA JSON kompak:\n"
-        f'{{"routes":[{{"symbol":"<SYMBOL>","strategy":"<STRATEGY_NAME>","bias":"LONG|SHORT","reason":"<alasan singkat maks 90 karakter>"}}]}}\n\n'
+        f"Kembalikan HANYA JSON kompak (berpikir singkat saja, jangan bertele-tele):\n"
+        f'{{"routes":[{{"symbol":"<SYMBOL>","strategy":"<STRATEGY_NAME>","bias":"LONG|SHORT","reason":"<alasan maks 50 karakter>"}}]}}\n\n'
         f"KANDIDAT STAGE-1 ({len(candidates)} pair):\n"
         f"{json.dumps(candidates, ensure_ascii=False)}"
     )
 
     configured_max = int(max_tokens if max_tokens is not None else settings.llm_max_tokens)
-    needed_max = max(1500, pick_limit * 140 + 800)
+    needed_max = max(3072, pick_limit * 180 + 1600)
     effective_max_tokens = min(8192, max(configured_max, needed_max))
     triage_messages = [
         {"role": "system", "content": AI_AUTOPILOT_TRIAGE_SYSTEM_PROMPT},
@@ -1519,16 +1519,61 @@ async def triage_and_route_pairs_with_ai(
         try:
             parsed = json.loads(_extract_json_content(text))
         except ValueError as exc:
-            recovered = _recover_routes_from_truncated_json(text)
-            if recovered:
-                log.warning(
-                    "AI Autopilot triage JSON truncated (%s); recovered %s complete routes.",
-                    exc,
-                    len(recovered),
-                )
-                parsed = {"routes": recovered}
-            else:
-                raise RuntimeError(f"Triage AI Autopilot bukan JSON valid: {exc}") from exc
+            recovered_first = _recover_routes_from_truncated_json(text)
+            # Retry once with higher max_tokens when JSON was truncated so we don't lose remaining candidates
+            retry_max = min(8192, max(effective_max_tokens * 2, 6144))
+            log.warning(
+                "AI Autopilot triage JSON truncated (%s, finish_reason=%s, recovered=%s); "
+                "retrying once with max_tokens=%s",
+                exc,
+                finish_reason or "unknown",
+                len(recovered_first),
+                retry_max,
+            )
+            trunc_retry_messages = [
+                triage_messages[0],
+                {
+                    "role": "user",
+                    "content": (
+                        f"{triage_messages[1]['content']}\n\n"
+                        "PENTING: Output sebelumnya terpotong. Berpikir sangat singkat dan langsung tulis "
+                        'JSON LENGKAP `{"routes":[...]}` dengan reason maksimal 40 karakter per item.'
+                    ),
+                },
+            ]
+            parsed = None
+            try:
+                raw_retry = await _call_triage(trunc_retry_messages, retry_max, force_plain=True)
+                c2, r2, _ = _extract_choice_fields(raw_retry)
+                text2 = c2 or r2
+                if text2:
+                    try:
+                        parsed = json.loads(_extract_json_content(text2))
+                        raw = raw_retry
+                    except ValueError:
+                        recovered_retry = _recover_routes_from_truncated_json(text2)
+                        best_recovered = (
+                            recovered_retry if len(recovered_retry) >= len(recovered_first) else recovered_first
+                        )
+                        if best_recovered:
+                            log.warning(
+                                "AI Autopilot triage retry also truncated; recovered %s complete routes.",
+                                len(best_recovered),
+                            )
+                            parsed = {"routes": best_recovered}
+            except Exception as retry_exc:
+                log.warning("AI Autopilot triage truncation retry failed: %s", retry_exc)
+
+            if parsed is None:
+                if recovered_first:
+                    log.warning(
+                        "AI Autopilot triage JSON truncated (%s); recovered %s complete routes.",
+                        exc,
+                        len(recovered_first),
+                    )
+                    parsed = {"routes": recovered_first}
+                else:
+                    raise RuntimeError(f"Triage AI Autopilot bukan JSON valid: {exc}") from exc
     finally:
         if own_client:
             await client.aclose()
