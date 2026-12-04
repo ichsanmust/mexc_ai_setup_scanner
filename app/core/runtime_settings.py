@@ -17,6 +17,7 @@ RUNTIME_SETTING_KEYS = [
     "mexc_max_concurrency",
     "mexc_api_key",
     "mexc_api_secret",
+    "mexc_private_enabled",
     "mexc_trading_enabled",
     "mexc_max_risk_usdt",
     "mexc_max_margin_usdt",
@@ -162,7 +163,8 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
     mexc_api_key = decrypt_secret(db, rows.get("mexc_api_key"))
     mexc_api_secret = decrypt_secret(db, rows.get("mexc_api_secret"))
     telegram_bot_token = decrypt_secret(db, rows.get("telegram_bot_token"))
-    mexc_trading_enabled = _parse_bool(rows.get("mexc_trading_enabled"), False)
+    mexc_private_enabled = _parse_bool(rows.get("mexc_private_enabled"), True)
+    mexc_trading_enabled = _parse_bool(rows.get("mexc_trading_enabled"), False) if mexc_private_enabled else False
     mexc_max_risk_usdt = _parse_float(rows.get("mexc_max_risk_usdt"), 25.0, 1.0, 100000.0)
     mexc_max_margin_usdt = _parse_float(rows.get("mexc_max_margin_usdt"), 100.0, 1.0, 1000000.0)
     mexc_max_leverage = _parse_int(rows.get("mexc_max_leverage"), 20, 1, 200)
@@ -175,6 +177,7 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         "mexc_max_concurrency": _parse_int(rows.get("mexc_max_concurrency"), settings.mexc_max_concurrency, 1, 20),
         "mexc_api_key": mexc_api_key,
         "mexc_api_secret": mexc_api_secret,
+        "mexc_private_enabled": mexc_private_enabled,
         "mexc_trading_enabled": mexc_trading_enabled,
         "mexc_max_risk_usdt": mexc_max_risk_usdt,
         "mexc_max_margin_usdt": mexc_max_margin_usdt,

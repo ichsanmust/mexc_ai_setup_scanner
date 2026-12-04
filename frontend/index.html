@@ -16,7 +16,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261204a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261204c" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -1140,10 +1140,17 @@
                 MEXC Futures Trading &amp; Private API (DB Terenkripsi)
                 <button type="button" class="info-btn" data-info-title="MEXC Futures Trading & Private API" data-info="Disimpan 100% di database (tanpa fallback .env). API Key & API Secret dienkripsi dengan Fernet sebelum disimpan ke MySQL dan tidak pernah dikirim ulang dalam bentuk plaintext ke browser.">i</button>
               </h4>
-              <label class="checkbox-inline">
+              <label class="checkbox-inline" style="margin-bottom: 6px;">
+                <input id="cfg-mexc-private-enabled" type="checkbox" checked />
+                <span>
+                  <strong>Aktifkan Koneksi Private API MEXC</strong>
+                  <small class="subtitle-sm">(mati = 0 koneksi ke akun/Private WS MEXC, termasuk baca saldo/posisi)</small>
+                </span>
+              </label>
+              <label id="wrap-cfg-mexc-trading-enabled" class="checkbox-inline">
                 <input id="cfg-mexc-trading-enabled" type="checkbox" />
                 <span>
-                  <strong>Aktifkan Live Trading MEXC</strong> <small class="subtitle-sm">(mati = Dry-Run / Preview)</small>
+                  <strong>Aktifkan Live Trading MEXC</strong> <small class="subtitle-sm">(mati = Dry-Run / Preview; otomatis OFF jika Private API mati)</small>
                 </span>
               </label>
               <div class="field-grid-2">
@@ -1941,6 +1948,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261204b"></script>
+  <script src="/static/app.js?v=20261204c"></script>
 </body>
 </html>

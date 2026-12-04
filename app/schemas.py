@@ -437,6 +437,7 @@ class ScannerSettingsOut(BaseModel):
     mexc_api_key_masked: str = ""
     has_mexc_api_key: bool = False
     has_mexc_api_secret: bool = False
+    mexc_private_enabled: bool = True
     mexc_trading_enabled: bool = False
     mexc_max_risk_usdt: float = 25.0
     mexc_max_margin_usdt: float = 100.0
@@ -497,6 +498,7 @@ class ScannerSettingsUpdate(BaseModel):
     mexc_api_secret: Optional[str] = Field(default=None, max_length=256)
     clear_mexc_api_key: Optional[bool] = None
     clear_mexc_api_secret: Optional[bool] = None
+    mexc_private_enabled: Optional[bool] = None
     mexc_trading_enabled: Optional[bool] = None
     mexc_max_risk_usdt: Optional[float] = Field(default=None, ge=1.0, le=100000.0)
     mexc_max_margin_usdt: Optional[float] = Field(default=None, ge=1.0, le=1000000.0)

@@ -134,11 +134,12 @@ class MexcPrivateWsClient:
         try:
             cfg = self._settings_resolver() or {}
             tracker_mode = str(cfg.get("tracker_mode") or "LIVE").upper()
+            private_enabled = bool(cfg.get("mexc_private_enabled", True))
             api_key = str(cfg.get("mexc_api_key") or "").strip()
             api_secret = str(cfg.get("mexc_api_secret") or "").strip()
             ws_url = derive_mexc_ws_url(cfg.get("mexc_ws_url") or cfg.get("mexc_base_url"))
             proxy_url = (cfg.get("mexc_proxy_url") or "").strip() or None
-            should_run = tracker_mode == "LIVE" and bool(api_key and api_secret)
+            should_run = private_enabled and tracker_mode == "LIVE" and bool(api_key and api_secret)
             return should_run, api_key, api_secret, ws_url, proxy_url
         except Exception as exc:
             log.warning("Failed to resolve MEXC Private WS settings: %s", exc)

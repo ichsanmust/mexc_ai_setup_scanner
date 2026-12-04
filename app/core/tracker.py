@@ -464,6 +464,9 @@ async def _sync_mexc_orders_for_setups(
         if o.setup_id not in latest_order_by_setup:
             latest_order_by_setup[o.setup_id] = o
 
+    mexc_private_enabled = bool(rt_cfg.get("mexc_private_enabled", True))
+    if not mexc_private_enabled:
+        return set()
     mexc_trading_enabled = bool(rt_cfg.get("mexc_trading_enabled", False))
     client = private_client or MexcPrivateClient(
         api_key=str(rt_cfg.get("mexc_api_key") or ""),

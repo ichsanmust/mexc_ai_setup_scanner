@@ -4983,13 +4983,29 @@ function bindPairPickerEvents() {
   });
 }
 
+function syncMexcPrivateToggleUI() {
+  const privEl = document.getElementById("cfg-mexc-private-enabled");
+  const tradeEl = document.getElementById("cfg-mexc-trading-enabled");
+  const tradeWrap = document.getElementById("wrap-cfg-mexc-trading-enabled");
+  const privOn = privEl ? privEl.checked : true;
+  if (tradeEl) {
+    if (!privOn) tradeEl.checked = false;
+    tradeEl.disabled = !privOn;
+  }
+  if (tradeWrap) tradeWrap.classList.toggle("is-field-disabled", !privOn);
+}
+
 function syncMexcCredentialFieldsUI(scannerCfg) {
   if (!scannerCfg) return;
   const hasKey = Boolean(scannerCfg.has_mexc_api_key);
   const hasSecret = Boolean(scannerCfg.has_mexc_api_secret);
 
+  const mexcPrivEl = document.getElementById("cfg-mexc-private-enabled");
+  if (mexcPrivEl) mexcPrivEl.checked = scannerCfg.mexc_private_enabled !== false;
+
   const mexcTradeEl = document.getElementById("cfg-mexc-trading-enabled");
   if (mexcTradeEl) mexcTradeEl.checked = Boolean(scannerCfg.mexc_trading_enabled);
+  syncMexcPrivateToggleUI();
 
   const mexcKeyEl = document.getElementById("cfg-mexc-api-key");
   if (mexcKeyEl) {
@@ -5095,7 +5111,10 @@ async function saveScannerSettings() {
     mexc_base_url: document.getElementById("cfg-mexc-base-url").value.trim(),
     mexc_proxy_url: document.getElementById("cfg-mexc-proxy-url").value.trim(),
     mexc_max_concurrency: parseNumField("cfg-mexc-concurrency"),
-    mexc_trading_enabled: document.getElementById("cfg-mexc-trading-enabled")?.checked ?? false,
+    mexc_private_enabled: document.getElementById("cfg-mexc-private-enabled")?.checked ?? true,
+    mexc_trading_enabled: (document.getElementById("cfg-mexc-private-enabled")?.checked ?? true)
+      ? (document.getElementById("cfg-mexc-trading-enabled")?.checked ?? false)
+      : false,
     mexc_max_risk_usdt: parseNumField("cfg-mexc-max-risk"),
     mexc_max_margin_usdt: parseNumField("cfg-mexc-max-margin"),
     mexc_max_leverage: parseNumField("cfg-mexc-max-leverage"),
@@ -6310,6 +6329,7 @@ function wireEvents() {
     });
   });
   document.getElementById("btn-save-scanner-settings").addEventListener("click", saveScannerSettings);
+  document.getElementById("cfg-mexc-private-enabled")?.addEventListener("change", syncMexcPrivateToggleUI);
   wireSystemStatusDropdown();
   document.getElementById("cfg-telegram-enabled")?.addEventListener("change", syncTelegramDetailsVisibility);
   document.getElementById("btn-test-telegram")?.addEventListener("click", async () => {

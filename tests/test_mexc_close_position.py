@@ -295,3 +295,39 @@ def test_sync_from_mexc_links_pending_limit_order_and_404_when_none(api_client, 
     monkeypatch.setattr(dash_mod, "_build_mexc_private_client", lambda rt_cfg: fake_empty)
     res_404 = api_client.post(f"/api/setups/{setup_b.id}/order/sync")
     assert res_404.status_code == 404
+
+
+def test_mexc_private_enabled_master_toggle_blocks_all_private_calls_and_forces_trading_off(api_client):
+    # Save MEXC API key + secret, but turn mexc_private_enabled OFF (even while passing mexc_trading_enabled=True)
+    r_off = api_client.post(
+        "/api/scanner/settings",
+        json={
+            "mexc_api_key": "mx0testkey123456",
+            "mexc_api_secret": "mx0testsecret123456",
+            "mexc_private_enabled": False,
+            "mexc_trading_enabled": True,
+        },
+    )
+    assert r_off.status_code == 200
+    body = r_off.json()
+    assert body["has_mexc_api_key"] is True
+    assert body["mexc_private_enabled"] is False
+    assert body["mexc_trading_enabled"] is False
+
+    # GET /api/mexc/account must NOT connect to MEXC and must report configured=False & trading_enabled=False
+    acc = api_client.get("/api/mexc/account")
+    assert acc.status_code == 200
+    ab = acc.json()
+    assert ab["configured"] is False
+    assert ab["connected"] is False
+    assert ab["trading_enabled"] is False
+    assert "dinonaktifkan" in (ab.get("error") or "").lower()
+
+    # Turning mexc_private_enabled ON while keeping mexc_trading_enabled OFF (read-only Dry-Run)
+    r_on = api_client.post(
+        "/api/scanner/settings",
+        json={"mexc_private_enabled": True, "mexc_trading_enabled": False},
+    )
+    assert r_on.status_code == 200
+    assert r_on.json()["mexc_private_enabled"] is True
+    assert r_on.json()["mexc_trading_enabled"] is False

@@ -400,7 +400,14 @@ _realtime_tracker_debounce_task: Optional[asyncio.Task] = None
 
 
 def _build_mexc_private_client(rt_cfg: dict[str, Any]) -> MexcPrivateClient:
-    """Create MexcPrivateClient strictly from DB runtime settings (no .env fallback)."""
+    """Create MexcPrivateClient strictly from DB runtime settings (disabled when mexc_private_enabled is False)."""
+    if not bool(rt_cfg.get("mexc_private_enabled", True)):
+        return MexcPrivateClient(
+            api_key="",
+            api_secret="",
+            base_url=str(rt_cfg.get("mexc_base_url") or ""),
+            proxy_url=str(rt_cfg.get("mexc_proxy_url") or ""),
+        )
     return MexcPrivateClient(
         api_key=str(rt_cfg.get("mexc_api_key") or ""),
         api_secret=str(rt_cfg.get("mexc_api_secret") or ""),
@@ -1192,8 +1199,21 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
             encrypt_secret(db, body.mexc_api_secret.strip()),
             "Encrypted MEXC Futures API Secret",
         )
+    if body.mexc_private_enabled is not None:
+        _upsert_setting(db, "mexc_private_enabled", "true" if body.mexc_private_enabled else "false")
+        if not body.mexc_private_enabled:
+            _upsert_setting(db, "mexc_trading_enabled", "false")
     if body.mexc_trading_enabled is not None:
-        _upsert_setting(db, "mexc_trading_enabled", "true" if body.mexc_trading_enabled else "false")
+        eff_private = (
+            bool(body.mexc_private_enabled)
+            if body.mexc_private_enabled is not None
+            else bool(resolve_runtime_settings(db).get("mexc_private_enabled", True))
+        )
+        _upsert_setting(
+            db,
+            "mexc_trading_enabled",
+            "true" if (body.mexc_trading_enabled and eff_private) else "false",
+        )
     if body.mexc_max_risk_usdt is not None:
         _upsert_setting(db, "mexc_max_risk_usdt", str(body.mexc_max_risk_usdt))
     if body.mexc_max_margin_usdt is not None:
@@ -1446,6 +1466,13 @@ async def get_mexc_account_status(db: Session = Depends(get_db)):
         max_margin_usdt=float(rt_cfg["mexc_max_margin_usdt"]),
         max_leverage=int(rt_cfg["mexc_max_leverage"]),
     )
+
+    if not bool(rt_cfg.get("mexc_private_enabled", True)):
+        base_resp.configured = False
+        base_resp.connected = False
+        base_resp.trading_enabled = False
+        base_resp.error = "Koneksi Private API MEXC sedang dinonaktifkan di Settings."
+        return base_resp
 
     if not client.is_configured:
         base_resp.error = "MEXC API Key & Secret belum diatur di Settings (MEXC Futures Trading)."

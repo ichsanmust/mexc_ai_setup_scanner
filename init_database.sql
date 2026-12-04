@@ -249,6 +249,7 @@ INSERT IGNORE INTO `app_settings` (`key`, `value`, `description`) VALUES
 ('mexc_max_concurrency', '5', 'Maksimum request paralel ke MEXC'),
 ('mexc_api_key', '', 'API Key MEXC Futures (dienkripsi Fernet di database, tanpa fallback .env)'),
 ('mexc_api_secret', '', 'API Secret MEXC Futures (dienkripsi Fernet di database, tanpa fallback .env)'),
+('mexc_private_enabled', 'true', 'Master toggle koneksi Private API & Private WS MEXC (false = mati total termasuk baca saldo/posisi)'),
 ('mexc_trading_enabled', 'false', 'Aktifkan eksekusi order live MEXC (false=Dry-Run/Preview, true=Live)'),
 ('mexc_max_risk_usdt', '25', 'Batas maksimal risiko per transaksi dalam USDT'),
 ('mexc_max_margin_usdt', '100', 'Batas maksimal margin per transaksi dalam USDT'),
