@@ -13,6 +13,7 @@ TELEGRAM_API_BASE = "https://api.telegram.org"
 
 
 def _fmt_price(val: float | None) -> str:
+    """Format price as clean copy-pasteable decimal (no thousands comma for exchange inputs)."""
     if val is None:
         return "-"
     try:
@@ -22,7 +23,7 @@ def _fmt_price(val: float | None) -> str:
     if f == 0:
         return "0"
     if abs(f) >= 1000:
-        return f"{f:,.2f}"
+        return f"{f:.2f}".rstrip("0").rstrip(".")
     if abs(f) >= 1:
         return f"{f:.4f}".rstrip("0").rstrip(".")
     return f"{f:.8f}".rstrip("0").rstrip(".")
@@ -123,10 +124,10 @@ async def notify_new_setup(
     rationale = html_escape(str(setup_info.get("rationale") or "").strip()[:260])
 
     lines = [
-        f"{icon} <b>SETUP BARU: {sym} ({decision})</b>",
+        f"{icon} <b>SETUP BARU: <code>{sym}</code> ({decision})</b>",
         f"Strategi: <code>{strat}</code> | Mode: <code>{mode}</code>",
-        f"Entry ({entry_type}): <b>{_fmt_price(setup_info.get('entry_price'))}</b>",
-        f"SL: <b>{_fmt_price(setup_info.get('stop_loss'))}</b> | TP: <b>{_fmt_price(setup_info.get('take_profit'))}</b>",
+        f"Entry ({entry_type}): <code>{_fmt_price(setup_info.get('entry_price'))}</code>",
+        f"SL: <code>{_fmt_price(setup_info.get('stop_loss'))}</code> | TP: <code>{_fmt_price(setup_info.get('take_profit'))}</code>",
         f"R:R: <b>{float(rr):.2f}</b> | Confidence: <b>{conf}%</b>" if rr is not None else f"Confidence: <b>{conf}%</b>",
     ]
     if triggers:
@@ -158,10 +159,10 @@ async def notify_mexc_entry_hit(
     dec = str(decision or "LONG").upper()
     icon = "✅"
     lines = [
-        f"{icon} <b>ENTRY HIT (MEXC): {html_escape(symbol)} ({dec})</b>",
+        f"{icon} <b>ENTRY HIT (MEXC): <code>{html_escape(symbol)}</code> ({dec})</b>",
         f"Strategi: <code>{html_escape(strategy)}</code>",
-        f"Fill Price: <b>{_fmt_price(fill_price)}</b>",
-        f"SL: <b>{_fmt_price(stop_loss)}</b> | TP: <b>{_fmt_price(take_profit)}</b>",
+        f"Fill Price: <code>{_fmt_price(fill_price)}</code>",
+        f"SL: <code>{_fmt_price(stop_loss)}</code> | TP: <code>{_fmt_price(take_profit)}</code>",
     ]
     if order_id:
         lines.append(f"Order ID: <code>{html_escape(str(order_id))}</code>")
@@ -188,11 +189,11 @@ async def notify_mexc_tp50_bep(
 
     dec = str(decision or "LONG").upper()
     lines = [
-        f"🛡️ <b>{html_escape(event_label)} (MEXC): {html_escape(symbol)} ({dec})</b>",
-        f"Harga: <b>{_fmt_price(price)}</b> (Target ≥{int(pct)}% TP)",
+        f"🛡️ <b>{html_escape(event_label)} (MEXC): <code>{html_escape(symbol)}</code> ({dec})</b>",
+        f"Harga: <code>{_fmt_price(price)}</code> (Target ≥{int(pct)}% TP)",
     ]
     if bep_price is not None and bep_price > 0:
-        lines.append(f"SL BEP Baru: <b>{_fmt_price(bep_price)}</b>")
+        lines.append(f"SL BEP Baru: <code>{_fmt_price(bep_price)}</code>")
 
     ok, _ = await send_telegram_message(token, chat_id, "\n".join(lines), client=client)
     return ok
@@ -227,8 +228,8 @@ async def notify_mexc_position_closed(
 
     dec = str(decision or "LONG").upper()
     lines = [
-        f"{icon} <b>{title} (MEXC): {html_escape(symbol)} ({dec})</b>",
-        f"Close Price: <b>{_fmt_price(close_price)}</b> ({html_escape(close_reason)})",
+        f"{icon} <b>{title} (MEXC): <code>{html_escape(symbol)}</code> ({dec})</b>",
+        f"Close Price: <code>{_fmt_price(close_price)}</code> ({html_escape(close_reason)})",
         f"Realized PnL: <b>{realized_pnl:+.4f} USDT</b> | Fee: {fee_usdt:.4f} USDT",
     ]
     ok, _ = await send_telegram_message(token, chat_id, "\n".join(lines), client=client)

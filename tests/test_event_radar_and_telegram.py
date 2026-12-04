@@ -186,7 +186,10 @@ async def test_telegram_notifications_respect_master_and_granular_flags():
         )
         is True
     )
-    assert "SETUP BARU: SOL_USDT (LONG)" in client.sent[-1]["json"]["text"]
+    assert "SETUP BARU: <code>SOL_USDT</code> (LONG)" in client.sent[-1]["json"]["text"]
+    assert "<code>100</code>" in client.sent[-1]["json"]["text"]
+    assert "<code>98</code>" in client.sent[-1]["json"]["text"]
+    assert "<code>105</code>" in client.sent[-1]["json"]["text"]
     assert "price_burst:+1.8%" in client.sent[-1]["json"]["text"]
 
     assert (
@@ -218,7 +221,7 @@ async def test_telegram_notifications_respect_master_and_granular_flags():
         )
         is True
     )
-    assert "HIT TP (MEXC): SOL_USDT" in client.sent[-1]["json"]["text"]
+    assert "HIT TP (MEXC): <code>SOL_USDT</code>" in client.sent[-1]["json"]["text"]
 
 
 def test_scanner_settings_api_persists_event_radar_and_telegram(api_client, monkeypatch):
