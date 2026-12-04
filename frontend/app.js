@@ -719,20 +719,71 @@ async function loadScanRuns() {
 }
 
 function renderScanRuns(scannerStatus) {
+  state.lastScannerStatus = scannerStatus;
   const meta = document.getElementById("scan-runs-meta");
   const isEventRadar =
     String(scannerStatus.pair_selection_mode || "").toUpperCase() === "AI_EVENT_DRIVEN" ||
     String(scannerStatus.scan_mode || "").toUpperCase() === "EVENT_RADAR";
   const radarInfo = scannerStatus.event_radar || {};
-  const pendingTxt = Number(radarInfo.pending_count || 0) > 0
-    ? ` • Antre close ${radarInfo.candle_interval || "Min15"}: ${radarInfo.pending_count} pair`
-    : "";
-  const modeText = isEventRadar
-    ? `EVENT RADAR (${radarInfo.tracked_symbols || 0} pair dipantau${pendingTxt})`
-    : scannerStatus.auto_scan_enabled
-      ? `AUTO (${scannerStatus.scan_interval_minutes}m)`
-      : "MANUAL";
-  meta.textContent = `Mode: ${modeText} • MEXC: ${scannerStatus.mexc_base_url || "-"}`;
+  const pendingCount = Number(radarInfo.pending_count || 0);
+  const trackedCount = Number(radarInfo.tracked_symbols || 0);
+  const candleIv = radarInfo.candle_interval || "Min15";
+  const pendingSyms = Array.isArray(radarInfo.pending_symbols) ? radarInfo.pending_symbols : [];
+  const nextCloseTxt = radarInfo.next_close_at ? formatJakartaTimeOnly(radarInfo.next_close_at) : "";
+
+  if (meta) {
+    if (isEventRadar) {
+      const watchBadge = `<span class="badge badge-open" style="margin-right:4px;">📡 EVENT RADAR &bull; ${trackedCount} pair dipantau</span>`;
+      const queueBadge = pendingCount > 0
+        ? `<span class="badge badge-bep" style="margin-right:4px;" title="Pair menunggu candle ${escapeHtml(candleIv)} close: ${escapeHtml(pendingSyms.join(", "))}">⏳ Antre close ${escapeHtml(candleIv)}: ${pendingCount} pair${nextCloseTxt ? ` (${escapeHtml(nextCloseTxt)} WIB)` : ""}</span>`
+        : `<span class="badge badge-neutral" style="margin-right:4px;">Standby (0 antrean)</span>`;
+      meta.innerHTML = `${watchBadge}${queueBadge}<span class="subtitle-sm">MEXC: ${escapeHtml(scannerStatus.mexc_base_url || "-")}</span>`;
+    } else {
+      const modeText = scannerStatus.auto_scan_enabled
+        ? `AUTO (${scannerStatus.scan_interval_minutes}m)`
+        : "MANUAL";
+      meta.textContent = `Mode: ${modeText} • MEXC: ${scannerStatus.mexc_base_url || "-"}`;
+    }
+  }
+
+  // Update AI Event Radar row inside topbar Status dropdown
+  const radarPill = document.getElementById("event-radar-status-pill");
+  const radarLabel = document.getElementById("event-radar-status-label");
+  if (radarPill && radarLabel) {
+    if (isEventRadar) {
+      radarPill.classList.remove("hidden", "warn");
+      if (pendingCount > 0) radarPill.classList.add("warn");
+      const symPreview = pendingSyms.length
+        ? ` (${pendingSyms.slice(0, 5).join(", ")}${pendingSyms.length > 5 ? ` +${pendingSyms.length - 5}` : ""})`
+        : "";
+      radarLabel.textContent = pendingCount > 0
+        ? `Memantau ${trackedCount} pair • Antre close ${candleIv}: ${pendingCount} pair${nextCloseTxt ? ` @ ${nextCloseTxt} WIB` : ""}${symPreview}`
+        : `Memantau ${trackedCount} pair • Standby (0 token AI)`;
+      radarPill.title = pendingSyms.length
+        ? `Antre close ${candleIv}: ${pendingSyms.join(", ")}`
+        : `Memantau ${trackedCount} pair likuid untuk anomali harga/OI/BTC`;
+    } else {
+      radarPill.classList.add("hidden");
+    }
+  }
+  syncSystemStatusSummary();
+}
+
+function formatJakartaTimeOnly(isoStr) {
+  if (!isoStr) return "";
+  try {
+    const dt = new Date(isoStr);
+    if (Number.isNaN(dt.getTime())) return "";
+    return dt.toLocaleTimeString("id-ID", {
+      timeZone: "Asia/Jakarta",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+  } catch (_) {
+    return "";
+  }
 }
 
 function formatStrategyProfilesSummary(cfg, fallbackStrategy = "") {
@@ -6451,12 +6502,17 @@ function syncSystemStatusSummary() {
   if (acc && acc.configured && acc.connected) {
     parts.push(`$${Number(acc.usdt_available ?? 0).toFixed(2)}`);
   }
+  const st = state.lastScannerStatus || {};
+  const radar = st.event_radar || {};
+  if (radar.active) {
+    parts.push(Number(radar.pending_count || 0) > 0 ? `Radar: ${radar.pending_count}` : `Radar`);
+  }
   if (wsPill && !wsPill.classList.contains("hidden")) {
     if (wsPill.classList.contains("is-connected")) parts.push("Live");
     else if (wsPill.classList.contains("is-reconnecting")) parts.push("Reconnecting");
     else parts.push("Offline");
   }
-  summaryEl.textContent = parts.length ? `Status • ${parts.join(" • ")}` : "Status Sistem";
+  summaryEl.textContent = parts.length ? parts.join(" • ") : "Status Sistem";
 
   trigger.classList.remove("is-warn", "is-error");
   if (
