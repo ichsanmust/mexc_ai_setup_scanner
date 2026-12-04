@@ -4,6 +4,35 @@ Dokumen ini dirancang agar mudah diikuti **oleh manusia maupun AI coding/DevOps 
 
 ---
 
+## Instruksi Wajib untuk AI Agent (BACA & TANYAKAN DULU SEBELUM EKSEKUSI!)
+
+> **PERINGATAN UNTUK AI AGENT:** **JANGAN** langsung menjalankan instalasi, membuat user database, atau mengarang password/domain sendiri sebelum menanyakan daftar di bawah ini kepada user dan mendapat konfirmasi!
+
+Sebelum menjalankan perintah apa pun di VPS, **tanyakan terlebih dahulu** kepada user:
+
+1. **Repository & Direktori:**
+   - URL repository Git (dan nama branch jika bukan `main`) — atau apakah kode sudah ada di VPS?
+   - Direktori instalasi yang diinginkan (default: `/opt/mexc-ai-setup-scanner`) & user Linux (default: `scanner` atau user SSH saat ini).
+2. **Domain & Reverse Proxy:**
+   - Domain/subdomain yang akan dipakai (mis. `scanner.domainanda.com`) — atau sementara akses via IP saja?
+   - Pilihan Reverse Proxy: **Caddy** *(disarankan: SSL & WebSocket otomatis)* atau **Nginx + Certbot**?
+   - Jika pakai Nginx + Certbot: alamat email untuk registrasi SSL Let's Encrypt.
+3. **Kredensial Database MySQL (WAJIB tanya user):**
+   - Apakah MySQL sudah terinstall di VPS atau perlu diinstall baru?
+   - Nama database (default: `mexc_scanner`) & username MySQL (default: `mexc_user`).
+   - **Password user MySQL** — minta user menentukan sendiri (atau minta izin apakah boleh di-generate acak oleh AI lalu ditampilkan ke user; **hindari karakter `@ # / ? %`** agar `DATABASE_URL` aman).
+   - Sumber data awal: **Fresh install** dari `init_database.sql` atau **migrasi dari file backup `.sql` lokal**?
+4. **Kredensial Akun Login Dashboard (WAJIB tanya user):**
+   - Username login dashboard (default: `admin`).
+   - **Password login dashboard** — minta user menentukan sendiri (jangan pakai password lemah/default).
+5. **Backup & Opsi Tambahan:**
+   - Apakah ingin sekalian memasang **Cron Backup MySQL harian** (jam 03:00, retensi 14 hari)?
+   - Konfirmasi apakah `ufw` firewall aman diaktifkan (pastikan port SSH yang sedang dipakai — default `22` — diizinkan dulu sebelum `ufw enable` agar tidak terkunci dari VPS!).
+
+*(Catatan: Untuk **LLM API Key**, **Telegram Bot Token/Chat ID**, dan **MEXC Private API Key/Secret** TIDAK perlu diminta di terminal — semua kredensial itu diisi oleh user sendiri melalui UI **Settings** setelah dashboard menyala, dan disimpan terenkripsi di MySQL.)*
+
+---
+
 ## Ringkasan Aturan Arsitektur (WAJIB Dibaca AI Agent)
 
 1. **Wajib `--workers 1` pada Uvicorn:**
@@ -267,16 +296,17 @@ Buka `https://scanner.domainanda.com` dan login dengan akun admin:
    - Masuk ke **Settings → AI Models & Provider**, isi API Key (Command Code AI / OpenRouter / Custom), klik **Test Koneksi**, dan aktifkan model.
 2. **Mode Scan (`AI_EVENT_DRIVEN` / `AI_AUTOPILOT`):**
    - Masuk ke **Settings → Scanner, MEXC & Risk Guard**.
-   - Pilih mode **AI Event Radar** (otomatis 24/7 tanpa interval) atau **AI Hunter + Autopilot**, atur *Batas Minimal Likuiditas 24h* dan threshold yang diinginkan.
+   - Pilih mode **AI Event Radar** (otomatis 24/7 tanpa interval, dilengkapi *Candle-Close Confirmation Queue* +5 detik setelah candle `Min5`/`Min15` close) atau **AI Hunter + Autopilot**, atur *Batas Minimal Likuiditas 24h* dan threshold yang diinginkan.
 3. **Notifikasi Telegram:**
-   - Aktifkan **Notifikasi Telegram**, isi **Bot Token** (dari `@BotFather`, tanpa awalan `bot`) dan **Chat ID** (ID pribadi dari `@userinfobot` atau ID grup `-100...`, *bukan* ID bot), klik **Test Telegram**.
-   - Centang event yang diinginkan (**Setup Baru** untuk semua mode scan; **Entry Hit / TP50 / TP-SL** khusus order MEXC).
-4. **MEXC Private API (Opsional, untuk Order Execution):**
-   - Di akun MEXC Anda, buat/edit API Key:
-     - **Aktifkan** hanya izin *Contract/Futures Read & Trade*.
-     - **MATIKAN** izin *Withdraw*.
-     - **Daftarkan IP Publik VPS** ke **IP Whitelist** (`curl -s ifconfig.me` di VPS untuk cek IP publik).
-   - Masukkan API Key & Secret di Settings Dashboard, uji dulu dalam mode **Dry-Run** (`mexc_trading_enabled = false`) sebelum menyalakan Live Trading.
+   - Aktifkan **Notifikasi Telegram**, isi **Bot Token** (identitas bot pengirim dari `@BotFather`, tanpa awalan `bot`) dan **Chat ID** (tujuan penerima: ID pribadi dari `@userinfobot` atau ID grup `-100...`, *bukan* ID bot), klik **Test Telegram**.
+   - Centang event yang diinginkan (**Setup Baru** berlaku untuk semua mode scan dengan format 1-tap copy; **Entry Hit / TP50 / TP-SL** khusus order MEXC).
+4. **MEXC Private API & Master Toggle (Opsional, untuk Order Execution):**
+   - Tersedia **Master Toggle `Aktifkan Koneksi Private API MEXC` (`mexc_private_enabled`)**:
+     - Jika ingin **100% Dry-Run / Scanner Publik saja**, matikan toggle ini (`OFF`) → **0 koneksi ke Private API & Private WS MEXC** (Live Trading otomatis `OFF`), sementara Live Chart, Live Tracker, AI Event Radar, dan Telegram tetap berjalan penuh.
+     - Jika ingin mengaktifkan baca saldo/posisi atau Live Trading: buat/edit API Key di akun MEXC (**aktifkan** hanya izin *Contract/Futures Read & Trade*, **MATIKAN** izin *Withdraw*, dan **daftarkan IP Publik VPS** ke **IP Whitelist** via `curl -s ifconfig.me`).
+     - Masukkan API Key & Secret di Settings Dashboard, nyalakan **Koneksi Private API MEXC**, uji dulu dengan **Live Trading = OFF** (Dry-Run) sebelum menyalakan Live Trading.
+5. **Perawatan Database Berkala (Smart Prune):**
+   - Dari tab **Riwayat Scan → Bersihkan Riwayat**, Anda dapat menghapus `scan_runs` kosong (`setups_created_count = 0`) & `scan_evaluations` lama secara berkala tanpa menyentuh `trade_setups` maupun `order_executions`.
 
 ---
 

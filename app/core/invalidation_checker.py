@@ -362,28 +362,36 @@ async def evaluate_setup_invalidation_with_ai(
         "- VALID: kondisi invalidasi belum terpicu dan struktur masih mendukung setup.\n"
         "- WARNING: struktur mulai melemah / harga mendekati area invalidasi / momentum berbalik sebagian.\n"
         "- INVALIDATED: kondisi `invalidation_reason` sudah terpenuhi atau struktur utama sudah patah.\n"
-        "Jawab ringkas dalam Bahasa Indonesia.\n\n"
+        "Jawab ringkas dalam Bahasa Indonesia (maks 2 kalimat untuk summary).\n"
+        'Kembalikan HANYA JSON valid tanpa teks tambahan:\n'
+        '{"status":"VALID|WARNING|INVALIDATED","summary":"<penjelasan singkat>","suggested_action":"HOLD|TUNGGU_ENTRY|PERTIMBANGKAN_EXIT|BATALKAN_SETUP"}\n\n'
         f"DATA:\n{json.dumps(context_payload, ensure_ascii=False)}"
     )
 
+    eff_max_tokens = min(8192, max(1500, int(rt_cfg.get("llm_max_tokens") or 1500)))
     inv_messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]
-    endpoint_url, headers, payload_plain, eff_fmt = _build_llm_request(
-        provider=provider,
-        base_url=base_url,
-        api_key=api_key,
-        model_id=model_id,
-        messages=inv_messages,
-        max_tokens=500,
-        temperature=0.1,
-        api_format=api_format,
-        response_format=None,
-    )
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(rt_cfg["llm_timeout_seconds"])) as client:
-        if eff_fmt == "anthropic_messages":
+    async def _call_inv_llm(
+        client: httpx.AsyncClient,
+        msgs: list[dict[str, str]],
+        req_max_tokens: int,
+        force_plain: bool = False,
+    ) -> dict[str, Any]:
+        endpoint_url, headers, payload_plain, eff_fmt = _build_llm_request(
+            provider=provider,
+            base_url=base_url,
+            api_key=api_key,
+            model_id=model_id,
+            messages=msgs,
+            max_tokens=req_max_tokens,
+            temperature=0.1,
+            api_format=api_format,
+            response_format=None,
+        )
+        if force_plain or eff_fmt == "anthropic_messages":
             resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
         else:
             _, _, payload_schema, _ = _build_llm_request(
@@ -391,8 +399,8 @@ async def evaluate_setup_invalidation_with_ai(
                 base_url=base_url,
                 api_key=api_key,
                 model_id=model_id,
-                messages=inv_messages,
-                max_tokens=500,
+                messages=msgs,
+                max_tokens=req_max_tokens,
                 temperature=0.1,
                 api_format=api_format,
                 response_format=_build_ai_invalidation_schema(),
@@ -404,8 +412,8 @@ async def evaluate_setup_invalidation_with_ai(
                     base_url=base_url,
                     api_key=api_key,
                     model_id=model_id,
-                    messages=inv_messages,
-                    max_tokens=500,
+                    messages=msgs,
+                    max_tokens=req_max_tokens,
                     temperature=0.1,
                     api_format=api_format,
                     response_format={"type": "json_object"},
@@ -414,11 +422,63 @@ async def evaluate_setup_invalidation_with_ai(
                 if resp.status_code in (400, 422):
                     resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
         resp.raise_for_status()
-        raw_resp = resp.json()
+        return resp.json()
 
-    content, _reasoning, _finish = _extract_choice_fields(raw_resp)
-    cleaned = _extract_json_content(content)
-    parsed = json.loads(cleaned)
+    def _try_parse_inv_json(raw_text: str) -> dict[str, Any] | None:
+        cleaned = _extract_json_content(raw_text or "")
+        if not cleaned:
+            return None
+        try:
+            obj = json.loads(cleaned)
+            return obj if isinstance(obj, dict) else None
+        except ValueError:
+            # Fallback: extract first JSON object if wrapped in prose
+            start = cleaned.find("{")
+            end = cleaned.rfind("}")
+            if start != -1 and end > start:
+                try:
+                    obj = json.loads(cleaned[start : end + 1])
+                    return obj if isinstance(obj, dict) else None
+                except ValueError:
+                    return None
+            return None
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(rt_cfg["llm_timeout_seconds"])) as client:
+        raw_resp = await _call_inv_llm(client, inv_messages, eff_max_tokens)
+        content, reasoning, finish_reason = _extract_choice_fields(raw_resp)
+        parsed = _try_parse_inv_json(content) or _try_parse_inv_json(reasoning)
+
+        if parsed is None:
+            retry_max = min(8192, max(eff_max_tokens * 2, 4096))
+            log.warning(
+                "AI invalidation check for %s (%s) returned empty/invalid JSON (finish_reason=%s); "
+                "retrying once with max_tokens=%s",
+                setup.symbol,
+                model_id,
+                finish_reason or "unknown",
+                retry_max,
+            )
+            retry_messages = [
+                inv_messages[0],
+                {
+                    "role": "user",
+                    "content": (
+                        f"{inv_messages[1]['content']}\n\n"
+                        'PENTING: Berpikir singkat saja dan langsung tulis JSON valid '
+                        '{"status":"VALID|WARNING|INVALIDATED","summary":"...","suggested_action":"..."} '
+                        "tanpa teks pembuka/penutup."
+                    ),
+                },
+            ]
+            raw_resp = await _call_inv_llm(client, retry_messages, retry_max, force_plain=True)
+            content, reasoning, finish_reason = _extract_choice_fields(raw_resp)
+            parsed = _try_parse_inv_json(content) or _try_parse_inv_json(reasoning)
+
+    if parsed is None:
+        reason_hint = f" (finish_reason={finish_reason})" if finish_reason else ""
+        raise RuntimeError(
+            f"Model '{model_id}' mengembalikan respons kosong/bukan JSON saat cek validitas{reason_hint}."
+        )
 
     status = str(parsed.get("status") or "VALID").strip().upper()
     if status not in {"VALID", "WARNING", "INVALIDATED"}:
