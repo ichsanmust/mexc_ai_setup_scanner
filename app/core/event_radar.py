@@ -22,6 +22,12 @@ class EventRadar:
         self._history: dict[str, deque[tuple[float, float, float, float]]] = {}
         # symbol -> cooldown expiry timestamp (epoch seconds)
         self._cooldowns: dict[str, float] = {}
+        # symbol -> queued anomaly item waiting for LTF candle close confirmation
+        self._pending_queue: dict[str, dict[str, Any]] = {}
+        self._pending_btc_shock: Optional[dict[str, Any]] = None
+        self._pending_total_contracts: int = 0
+        self._active_candle_step_s: int = 900
+        self._active_candle_label: str = "Min15"
         self._last_poll_at: Optional[str] = None
         self._last_trigger_at: Optional[str] = None
         self._last_triggered_pairs: list[dict[str, Any]] = []
@@ -31,9 +37,12 @@ class EventRadar:
         self._last_error: Optional[str] = None
 
     def reset(self) -> None:
-        """Clear in-memory history and cooldowns (useful for tests)."""
+        """Clear in-memory history, pending queue, and cooldowns (useful for tests)."""
         self._history.clear()
         self._cooldowns.clear()
+        self._pending_queue.clear()
+        self._pending_btc_shock = None
+        self._pending_total_contracts = 0
         self._last_poll_at = None
         self._last_trigger_at = None
         self._last_triggered_pairs = []
@@ -74,9 +83,109 @@ class EventRadar:
         ]
         self._total_triggers_fired += 1
 
+    def enqueue_pending(
+        self,
+        triggered_items: list[dict[str, Any]],
+        *,
+        step_seconds: int = 900,
+        interval_label: str = "Min15",
+        btc_shock: Optional[dict[str, Any]] = None,
+        total_contracts: int = 0,
+        now_s: Optional[float] = None,
+    ) -> int:
+        """Queue anomaly-triggered pairs to be scanned right after the current LTF candle closes."""
+        ts = float(now_s if now_s is not None else time.time())
+        step = max(60, int(step_seconds))
+        self._active_candle_step_s = step
+        self._active_candle_label = interval_label or "Min15"
+        if total_contracts > 0:
+            self._pending_total_contracts = int(total_contracts)
+        if btc_shock is not None:
+            self._pending_btc_shock = btc_shock
+
+        # Next candle close timestamp (+5s grace so MEXC kline API finalizes the closed bar)
+        candle_close_ts = ((int(ts) // step) + 1) * step
+        flush_after_ts = float(candle_close_ts + 5)
+
+        for item in triggered_items:
+            sym = str(item.get("symbol") or "").strip().upper()
+            if not sym:
+                continue
+            existing = self._pending_queue.get(sym)
+            if existing is None:
+                queued = dict(item)
+                queued["triggers"] = list(item.get("triggers") or [])
+                queued["queued_at"] = ts
+                queued["flush_after_ts"] = flush_after_ts
+                self._pending_queue[sym] = queued
+            else:
+                # Merge triggers, keep highest anomaly score and latest ticker
+                merged_triggers = list(existing.get("triggers") or [])
+                for trig in item.get("triggers") or []:
+                    if trig not in merged_triggers:
+                        merged_triggers.append(trig)
+                existing["triggers"] = merged_triggers[:6]
+                existing["anomaly_score"] = max(
+                    float(existing.get("anomaly_score") or 0.0),
+                    float(item.get("anomaly_score") or 0.0),
+                )
+                existing["auto_score"] = min(100.0, round(existing["anomaly_score"], 2))
+                if item.get("ticker"):
+                    existing["ticker"] = item["ticker"]
+                if item.get("oi_chg_pct") is not None:
+                    existing["oi_chg_pct"] = item["oi_chg_pct"]
+                if item.get("price_chg_pct") is not None:
+                    existing["price_chg_pct"] = item["price_chg_pct"]
+        return len(self._pending_queue)
+
+    def pop_ready_for_close(
+        self,
+        *,
+        max_pairs: int = 5,
+        latest_tickers: Optional[dict[str, dict[str, Any]]] = None,
+        now_s: Optional[float] = None,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Pop queued pairs whose LTF candle has closed (+5s grace), sorted by anomaly_score."""
+        ts = float(now_s if now_s is not None else time.time())
+        if not self._pending_queue:
+            return [], {}
+
+        ready_syms = [
+            sym
+            for sym, item in self._pending_queue.items()
+            if ts >= float(item.get("flush_after_ts") or 0.0)
+        ]
+        if not ready_syms:
+            return [], {}
+
+        ready_items: list[dict[str, Any]] = []
+        for sym in ready_syms:
+            item = self._pending_queue.pop(sym)
+            if latest_tickers and sym in latest_tickers:
+                item["ticker"] = latest_tickers[sym]
+            ready_items.append(item)
+
+        ready_items.sort(
+            key=lambda x: (float(x.get("anomaly_score") or 0.0), float(x.get("amount24") or 0.0)),
+            reverse=True,
+        )
+        meta = {
+            "total_contracts": self._pending_total_contracts,
+            "btc_shock": self._pending_btc_shock,
+            "candle_interval": self._active_candle_label,
+        }
+        if not self._pending_queue:
+            self._pending_btc_shock = None
+        limit = max(1, min(15, int(max_pairs)))
+        return ready_items[:limit], meta
+
     def get_status(self, active: bool = False) -> dict[str, Any]:
         now_s = time.time()
         self._prune_cooldowns(now_s)
+        next_close_iso: Optional[str] = None
+        if self._pending_queue:
+            earliest = min(float(v.get("flush_after_ts") or now_s) for v in self._pending_queue.values())
+            next_close_iso = datetime.fromtimestamp(earliest, tz=timezone.utc).isoformat()
         return {
             "active": active,
             "last_poll_at": self._last_poll_at,
@@ -86,6 +195,10 @@ class EventRadar:
             "last_btc_shock": self._last_btc_shock,
             "active_cooldowns": len(self._cooldowns),
             "total_triggers_fired": self._total_triggers_fired,
+            "pending_count": len(self._pending_queue),
+            "pending_symbols": list(self._pending_queue.keys())[:10],
+            "candle_interval": self._active_candle_label,
+            "next_close_at": next_close_iso,
             "last_error": self._last_error,
         }
 

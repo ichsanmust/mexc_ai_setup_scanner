@@ -51,7 +51,7 @@ from ..database import Base, SessionLocal, engine, get_db
 from ..models import AIModel, AppSetting, OrderExecution, ScanEvaluation, ScanRun, Strategy, TradeSetup, User, utcnow
 from ..scanner.features import compute_indicators_df
 from ..scanner.mexc_private import MexcPrivateClient, MexcPrivateError, mask_api_key
-from ..scanner.mexc_public import MexcPublicClient
+from ..scanner.mexc_public import INTERVAL_SECONDS_MAP, MexcPublicClient
 from ..scanner.mexc_ws_private import mexc_private_ws_client
 from ..scanner.mexc_ws_public import ALLOWED_KLINE_INTERVALS, mexc_public_ws_relay
 from .ws_manager import ws_manager
@@ -303,7 +303,7 @@ async def _scheduler_scan_loop() -> None:
 
 
 async def _event_radar_loop() -> None:
-    """Real-time anomaly radar loop for AI_EVENT_DRIVEN mode (0 LLM tokens while idle)."""
+    """Real-time anomaly radar loop with Candle-Close Confirmation Queue (0 LLM tokens while idle)."""
     cached_contracts: list[dict[str, Any]] = []
     contracts_fetched_at = 0.0
     await asyncio.sleep(6)
@@ -313,11 +313,30 @@ async def _event_radar_loop() -> None:
             db = SessionLocal()
             try:
                 rt_cfg = resolve_runtime_settings(db)
+                active_strats = [s.strip().upper() for s in (rt_cfg.get("active_strategies") or [])]
+                strat_rows = (
+                    db.query(Strategy).filter(Strategy.name.in_(active_strats)).all()
+                    if active_strats
+                    else []
+                )
             finally:
                 db.close()
 
             poll_sec = max(10, min(120, int(rt_cfg.get("event_radar_poll_seconds", 20))))
             if rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN":
+                # Pick smallest active LTF interval (capped at Min15=900s) for candle-close confirmation
+                ltf_candidates = [
+                    (r.suggested_ltf, INTERVAL_SECONDS_MAP.get(r.suggested_ltf or "", 900))
+                    for r in strat_rows
+                    if r.suggested_ltf and r.suggested_ltf in INTERVAL_SECONDS_MAP
+                ]
+                if ltf_candidates:
+                    iv_label, step_sec = min(ltf_candidates, key=lambda x: x[1])
+                    if step_sec > 900:
+                        iv_label, step_sec = "Min15", 900
+                else:
+                    iv_label, step_sec = "Min15", 900
+
                 async with MexcPublicClient(
                     base_url=rt_cfg["mexc_base_url"],
                     proxy_url=rt_cfg["mexc_proxy_url"],
@@ -331,21 +350,41 @@ async def _event_radar_loop() -> None:
 
                 eval_res = event_radar.evaluate_tickers(cached_contracts, tickers, rt_cfg)
                 triggered = eval_res.get("triggered") or []
-                if triggered and not scan_pipeline.is_running:
-                    cd_min = int(rt_cfg.get("event_cooldown_minutes", 30))
-                    event_radar.record_triggered(triggered, cooldown_minutes=cd_min)
+                if triggered:
+                    queued_n = event_radar.enqueue_pending(
+                        triggered,
+                        step_seconds=step_sec,
+                        interval_label=iv_label,
+                        btc_shock=eval_res.get("btc_shock"),
+                        total_contracts=eval_res.get("total_contracts", len(cached_contracts)),
+                    )
                     log.info(
-                        "Event Radar triggering AI scan for %s pair(s): %s",
+                        "Event Radar queued %s anomaly pair(s) awaiting %s candle close (total pending: %s): %s",
                         len(triggered),
+                        iv_label,
+                        queued_n,
                         [(t["symbol"], t["triggers"]) for t in triggered],
                     )
-                    await scan_pipeline.run_once(
-                        event_pairs=triggered,
-                        event_meta={
-                            "total_contracts": eval_res.get("total_contracts", len(cached_contracts)),
-                            "btc_shock": eval_res.get("btc_shock"),
-                        },
+
+                if not scan_pipeline.is_running:
+                    max_pairs = int(rt_cfg.get("event_max_pairs_per_trigger", 5))
+                    ready_pairs, meta = event_radar.pop_ready_for_close(
+                        max_pairs=max_pairs,
+                        latest_tickers=tickers,
                     )
+                    if ready_pairs:
+                        cd_min = int(rt_cfg.get("event_cooldown_minutes", 30))
+                        event_radar.record_triggered(ready_pairs, cooldown_minutes=cd_min)
+                        log.info(
+                            "Event Radar (%s close confirmed) triggering AI scan for %s pair(s): %s",
+                            meta.get("candle_interval", iv_label),
+                            len(ready_pairs),
+                            [(t["symbol"], t["triggers"]) for t in ready_pairs],
+                        )
+                        await scan_pipeline.run_once(
+                            event_pairs=ready_pairs,
+                            event_meta=meta,
+                        )
         except asyncio.CancelledError:
             raise
         except Exception as exc:

@@ -280,3 +280,56 @@ def test_scanner_settings_api_persists_event_radar_and_telegram(api_client, monk
     c_resp = api_client.post("/api/scanner/settings", json={"clear_telegram_bot_token": True})
     assert c_resp.status_code == 200
     assert c_resp.json()["has_telegram_bot_token"] is False
+
+
+def test_event_radar_candle_close_confirmation_queue_merges_and_flushes_after_close():
+    radar = EventRadar()
+    # Start at minute :02 of a Min15 candle (900s bucket)
+    bucket_start = 1_700_000_100  # divisible by 900? Let's align cleanly
+    bucket_start = (1_700_000_000 // 900) * 900
+    t_mid1 = float(bucket_start + 120)
+    t_mid2 = float(bucket_start + 400)
+    t_before_grace = float(bucket_start + 900 + 3)
+    t_after_close = float(bucket_start + 900 + 6)
+
+    q1 = radar.enqueue_pending(
+        [{"symbol": "SOL_USDT", "anomaly_score": 55.0, "amount24": 50e6, "triggers": ["price_burst:+1.3%"], "ticker": _ticker(price=101.0)}],
+        step_seconds=900,
+        interval_label="Min15",
+        total_contracts=200,
+        now_s=t_mid1,
+    )
+    assert q1 == 1
+
+    # Second anomaly on same symbol + another symbol mid-candle -> merges triggers & keeps highest score
+    q2 = radar.enqueue_pending(
+        [
+            {"symbol": "SOL_USDT", "anomaly_score": 72.0, "amount24": 50e6, "triggers": ["oi_spike:+2.1%"], "ticker": _ticker(price=102.0)},
+            {"symbol": "ARB_USDT", "anomaly_score": 60.0, "amount24": 20e6, "triggers": ["price_burst:+1.4%"], "ticker": _ticker(price=1.05)},
+        ],
+        step_seconds=900,
+        interval_label="Min15",
+        now_s=t_mid2,
+    )
+    assert q2 == 2
+
+    # Before candle close + 5s grace -> nothing flushed yet
+    ready_early, _ = radar.pop_ready_for_close(max_pairs=5, now_s=t_before_grace)
+    assert ready_early == []
+    st = radar.get_status(active=True)
+    assert st["pending_count"] == 2
+    assert set(st["pending_symbols"]) == {"SOL_USDT", "ARB_USDT"}
+
+    # After candle close + 5s grace -> flushes sorted by anomaly_score with merged triggers & refreshed ticker
+    ready, meta = radar.pop_ready_for_close(
+        max_pairs=5,
+        latest_tickers={"SOL_USDT": _ticker(price=103.5)},
+        now_s=t_after_close,
+    )
+    assert [x["symbol"] for x in ready] == ["SOL_USDT", "ARB_USDT"]
+    assert ready[0]["anomaly_score"] == 72.0
+    assert set(ready[0]["triggers"]) == {"price_burst:+1.3%", "oi_spike:+2.1%"}
+    assert ready[0]["ticker"]["lastPrice"] == 103.5
+    assert meta["candle_interval"] == "Min15"
+    assert meta["total_contracts"] == 200
+    assert radar.get_status(active=True)["pending_count"] == 0

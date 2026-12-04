@@ -724,8 +724,11 @@ function renderScanRuns(scannerStatus) {
     String(scannerStatus.pair_selection_mode || "").toUpperCase() === "AI_EVENT_DRIVEN" ||
     String(scannerStatus.scan_mode || "").toUpperCase() === "EVENT_RADAR";
   const radarInfo = scannerStatus.event_radar || {};
+  const pendingTxt = Number(radarInfo.pending_count || 0) > 0
+    ? ` • Antre close ${radarInfo.candle_interval || "Min15"}: ${radarInfo.pending_count} pair`
+    : "";
   const modeText = isEventRadar
-    ? `EVENT RADAR (${radarInfo.tracked_symbols || 0} pair dipantau)`
+    ? `EVENT RADAR (${radarInfo.tracked_symbols || 0} pair dipantau${pendingTxt})`
     : scannerStatus.auto_scan_enabled
       ? `AUTO (${scannerStatus.scan_interval_minutes}m)`
       : "MANUAL";
