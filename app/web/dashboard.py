@@ -8,7 +8,7 @@ import logging
 import time
 from typing import Any, Optional
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -31,6 +31,7 @@ from ..core.auth import (
     create_access_token,
     get_or_create_jwt_secret,
     resolve_user_from_bearer,
+    resolve_user_from_token,
 )
 from ..core.invalidation_checker import check_setups_invalidation, evaluate_setup_invalidation_with_ai
 from ..core.market_mover import load_latest_btc_market_mover, scan_btc_market_mover
@@ -42,12 +43,16 @@ from ..core.order_sizing import (
 )
 from ..core.pipeline import scan_pipeline
 from ..core.runtime_settings import parse_selected_pairs, resolve_runtime_settings
-from ..core.tracker import check_open_setups, ensure_created_history
+from ..core.secrets_crypto import encrypt_secret
+from ..core.tracker import check_open_setups, ensure_created_history, tracker_sync_lock
 from ..database import Base, SessionLocal, engine, get_db
 from ..models import AIModel, AppSetting, OrderExecution, ScanEvaluation, ScanRun, Strategy, TradeSetup, User, utcnow
 from ..scanner.features import compute_indicators_df
 from ..scanner.mexc_private import MexcPrivateClient, MexcPrivateError, mask_api_key
 from ..scanner.mexc_public import MexcPublicClient
+from ..scanner.mexc_ws_private import mexc_private_ws_client
+from ..scanner.mexc_ws_public import ALLOWED_KLINE_INTERVALS, mexc_public_ws_relay
+from .ws_manager import ws_manager
 from ..seed import sync_builtin_prompts
 from ..schemas import (
     AIModelCreate,
@@ -289,10 +294,147 @@ async def _scheduler_scan_loop() -> None:
 
 
 _last_tracker_error: Optional[str] = None
+_active_setup_targets: dict[str, list[dict[str, Any]]] = {}
+_last_live_price_emit_mono: dict[str, float] = {}
+_realtime_tracker_debounce_task: Optional[asyncio.Task] = None
+
+
+def _build_mexc_private_client(rt_cfg: dict[str, Any]) -> MexcPrivateClient:
+    """Create MexcPrivateClient strictly from DB runtime settings (no .env fallback)."""
+    return MexcPrivateClient(
+        api_key=str(rt_cfg.get("mexc_api_key") or ""),
+        api_secret=str(rt_cfg.get("mexc_api_secret") or ""),
+        base_url=str(rt_cfg.get("mexc_base_url") or ""),
+        proxy_url=str(rt_cfg.get("mexc_proxy_url") or ""),
+    )
+
+
+def _build_scanner_settings_out(db: Session) -> ScannerSettingsOut:
+    """Build ScannerSettingsOut with masked MEXC API key/secret status (never returning plaintext secrets)."""
+    rt = resolve_runtime_settings(db)
+    api_key = str(rt.pop("mexc_api_key", "") or "")
+    api_secret = str(rt.pop("mexc_api_secret", "") or "")
+    return ScannerSettingsOut(
+        **rt,
+        mexc_api_key_masked=mask_api_key(api_key),
+        has_mexc_api_key=bool(api_key),
+        has_mexc_api_secret=bool(api_secret),
+    )
+
+
+def _refresh_active_setup_targets_cache(db: Session) -> set[str]:
+    """Load active setups into lightweight memory cache for realtime ticker trigger evaluation."""
+    global _active_setup_targets
+    rows = (
+        db.query(TradeSetup)
+        .filter(TradeSetup.status.in_(("OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN")))
+        .all()
+    )
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for s in rows:
+        sym = str(s.symbol or "").strip().upper()
+        if not sym:
+            continue
+        grouped.setdefault(sym, []).append(
+            {
+                "id": s.id,
+                "decision": str(s.decision or "LONG").upper(),
+                "status": str(s.status or "OPEN").upper(),
+                "entry_price": float(s.manual_entry_price if s.manual_entry_price is not None else s.entry_price),
+                "stop_loss": float(s.stop_loss),
+                "take_profit": float(s.take_profit),
+            }
+        )
+    _active_setup_targets = grouped
+    return set(grouped.keys())
+
+
+def _is_setup_threshold_crossed(target: dict[str, Any], price: float) -> bool:
+    """Return True if live ticker price has reached Entry (OPEN) or TP/SL (active position)."""
+    decision = target["decision"]
+    st = target["status"]
+    entry = target["entry_price"]
+    sl = target["stop_loss"]
+    tp = target["take_profit"]
+    if st == "OPEN":
+        return (price <= entry) if decision == "LONG" else (price >= entry)
+    if st in ("ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN"):
+        if decision == "LONG":
+            return price >= tp or price <= sl
+        return price <= tp or price >= sl
+    return False
+
+
+async def _sync_active_setup_tickers() -> None:
+    """Synchronize MEXC Public WS ticker subscriptions with active setups (only when tracker_mode=LIVE)."""
+    db = SessionLocal()
+    try:
+        rt_cfg = resolve_runtime_settings(db)
+        symbols = _refresh_active_setup_targets_cache(db)
+        tracker_mode = str(rt_cfg.get("tracker_mode") or "LIVE").upper()
+    finally:
+        db.close()
+
+    if tracker_mode == "LIVE" and settings.auto_start_scheduler:
+        await mexc_public_ws_relay.sync_tickers(symbols)
+    else:
+        await mexc_public_ws_relay.sync_tickers(set())
+
+
+async def _reconcile_realtime_trackers() -> None:
+    """Apply current DB tracker_mode and MEXC API credentials to Private WS and Public Ticker WS."""
+    if not settings.auto_start_scheduler:
+        return
+    await mexc_private_ws_client.reconcile_with_settings()
+    await _sync_active_setup_tickers()
+
+
+async def _run_locked_tracker_check() -> dict[str, Any]:
+    """Run check_open_setups under the shared async lock so REST loop and WS triggers never race."""
+    global _last_tracker_error
+    async with tracker_sync_lock:
+        db = SessionLocal()
+        try:
+            rt_cfg = resolve_runtime_settings(db)
+            mexc_url = rt_cfg["mexc_base_url"]
+            async with MexcPublicClient(
+                base_url=mexc_url,
+                proxy_url=rt_cfg["mexc_proxy_url"],
+                max_concurrency=rt_cfg["mexc_max_concurrency"],
+            ) as mexc:
+                stats = await check_open_setups(db, mexc)
+            _last_tracker_error = None
+            return stats
+        finally:
+            db.close()
+
+
+def _schedule_realtime_tracker_sync(source: str, delay_sec: float = 0.6) -> None:
+    """Coalesce rapid WS ticker/order triggers into a single locked tracker check."""
+    global _realtime_tracker_debounce_task
+    if _realtime_tracker_debounce_task is not None and not _realtime_tracker_debounce_task.done():
+        return
+
+    async def _runner() -> None:
+        global _realtime_tracker_debounce_task
+        try:
+            await asyncio.sleep(delay_sec)
+            await _run_locked_tracker_check()
+            await _sync_active_setup_tickers()
+            if source == "private_ws":
+                await ws_manager.broadcast("mexc_account_updated", {"source": "private_ws"})
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("Realtime tracker sync (%s) failed: %s", source, exc)
+        finally:
+            _realtime_tracker_debounce_task = None
+
+    _realtime_tracker_debounce_task = asyncio.create_task(_runner(), name=f"rt-tracker-{source}")
 
 
 async def _scheduler_tracker_loop() -> None:
-    """Periodic background outcome tracker loop honoring dynamic MySQL settings."""
+    """Periodic background outcome tracker loop (safety-net in LIVE mode, primary in INTERVAL mode)."""
     global _last_tracker_error
     await asyncio.sleep(10)
     while True:
@@ -304,15 +446,10 @@ async def _scheduler_tracker_loop() -> None:
                 rt_cfg = resolve_runtime_settings(db)
                 interval_sec = max(15, rt_cfg["tracker_interval_seconds"])
                 mexc_url = rt_cfg["mexc_base_url"]
-                async with MexcPublicClient(
-                    base_url=rt_cfg["mexc_base_url"],
-                    proxy_url=rt_cfg["mexc_proxy_url"],
-                    max_concurrency=rt_cfg["mexc_max_concurrency"],
-                ) as mexc:
-                    await check_open_setups(db, mexc)
-                _last_tracker_error = None
             finally:
                 db.close()
+            await _run_locked_tracker_check()
+            await _sync_active_setup_tickers()
         except asyncio.CancelledError:
             raise
         except httpx.ConnectError as exc:
@@ -462,14 +599,84 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
+    def _resolve_mexc_ws_settings() -> dict[str, Any]:
+        s_db = SessionLocal()
+        try:
+            return resolve_runtime_settings(s_db)
+        finally:
+            s_db.close()
+
+    async def _on_mexc_ws_kline(symbol: str, interval: str, candle: dict[str, Any]) -> None:
+        await ws_manager.broadcast_chart_kline(symbol, interval, candle)
+
+    async def _on_mexc_ws_ticker(symbol: str, last_price: float, _raw: dict[str, Any]) -> None:
+        now_mono = time.monotonic()
+        last_emit = _last_live_price_emit_mono.get(symbol, 0.0)
+        if (now_mono - last_emit) >= 0.4:
+            _last_live_price_emit_mono[symbol] = now_mono
+            await ws_manager.broadcast("live_price", {"symbol": symbol, "price": last_price})
+
+        targets = _active_setup_targets.get(symbol)
+        if targets and any(_is_setup_threshold_crossed(t, last_price) for t in targets):
+            _schedule_realtime_tracker_sync("ticker_hit", delay_sec=0.8)
+
+    async def _on_mexc_ws_status(connected: bool, error: Optional[str]) -> None:
+        await ws_manager.broadcast(
+            "mexc_ws_status",
+            {"connected": connected, "error": error},
+        )
+
+    async def _on_mexc_private_ws_event(kind: str, data: dict[str, Any]) -> None:
+        if kind == "asset":
+            await ws_manager.broadcast(
+                "mexc_account_updated",
+                {"source": "private_ws_asset", "asset": data},
+            )
+            return
+        if kind == "order_or_position":
+            _schedule_realtime_tracker_sync("private_ws", delay_sec=0.5)
+
+    async def _on_mexc_private_ws_status(connected: bool, error: Optional[str]) -> None:
+        await ws_manager.broadcast(
+            "mexc_private_ws_status",
+            {"connected": connected, "error": error},
+        )
+
+    ws_manager.bind_loop()
+    mexc_public_ws_relay.configure(
+        on_kline=_on_mexc_ws_kline,
+        on_ticker=_on_mexc_ws_ticker,
+        on_status=_on_mexc_ws_status,
+        settings_resolver=_resolve_mexc_ws_settings,
+    )
+    mexc_private_ws_client.configure(
+        on_event=_on_mexc_private_ws_event,
+        on_status=_on_mexc_private_ws_status,
+        settings_resolver=_resolve_mexc_ws_settings,
+    )
+    ws_manager.set_stream_hooks(
+        on_open=mexc_public_ws_relay.subscribe,
+        on_close=mexc_public_ws_relay.unsubscribe,
+    )
+
     tasks: list[asyncio.Task] = []
     if settings.auto_start_scheduler:
         log.info("Starting background scan, tracker & invalidation schedulers...")
         tasks.append(asyncio.create_task(_scheduler_scan_loop()))
         tasks.append(asyncio.create_task(_scheduler_tracker_loop()))
         tasks.append(asyncio.create_task(_scheduler_invalidation_loop()))
+        await _reconcile_realtime_trackers()
 
     yield
+
+    if _realtime_tracker_debounce_task is not None and not _realtime_tracker_debounce_task.done():
+        _realtime_tracker_debounce_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await _realtime_tracker_debounce_task
+
+    await mexc_private_ws_client.stop()
+    await mexc_public_ws_relay.stop()
+    await ws_manager.close_all()
 
     for task in tasks:
         task.cancel()
@@ -596,7 +803,91 @@ def health(db: Session = Depends(get_db)):
         "active_model_id": llm_cfg["model_id"],
         "has_api_key": bool(llm_cfg["api_key"]),
         "scanner_running": scan_pipeline.is_running,
+        "ws_clients": ws_manager.active_connections_count,
+        "mexc_ws_connected": mexc_public_ws_relay.is_connected,
+        "mexc_private_ws_connected": mexc_private_ws_client.is_connected,
     }
+
+
+@app.websocket("/ws/events")
+async def websocket_events(websocket: WebSocket, token: Optional[str] = Query(default=None)):
+    """Authenticated realtime WebSocket endpoint for app status events and live MEXC chart klines."""
+    raw_token = token
+    if not raw_token:
+        auth_header = websocket.headers.get("authorization") or ""
+        parts = auth_header.strip().split(" ", 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            raw_token = parts[1].strip()
+
+    db = SessionLocal()
+    try:
+        user = resolve_user_from_token(db, raw_token)
+    finally:
+        db.close()
+
+    if not user:
+        await websocket.close(code=4401, reason="Unauthorized")
+        return
+
+    await ws_manager.connect(websocket)
+    try:
+        await ws_manager.send_personal(
+            websocket,
+            "connected",
+            {
+                "username": user.username,
+                "scanner_running": scan_pipeline.is_running,
+                "current_run_id": scan_pipeline.current_run_id,
+                "progress": scan_pipeline.current_progress,
+                "mexc_ws_connected": mexc_public_ws_relay.is_connected,
+                "mexc_ws_error": mexc_public_ws_relay.last_error,
+                "mexc_private_ws_connected": mexc_private_ws_client.is_connected,
+                "mexc_private_ws_error": mexc_private_ws_client.last_error,
+            },
+        )
+
+        while True:
+            msg = await websocket.receive_json()
+            if not isinstance(msg, dict):
+                continue
+            action = str(msg.get("action") or "").strip().lower()
+            if action == "ping":
+                await ws_manager.send_personal(websocket, "pong", {"ok": True})
+            elif action == "subscribe_chart":
+                sym = str(msg.get("symbol") or "").strip().upper()
+                iv = str(msg.get("interval") or "Min15").strip()
+                replace = bool(msg.get("replace", True))
+                if not sym or iv not in ALLOWED_KLINE_INTERVALS:
+                    await ws_manager.send_personal(
+                        websocket,
+                        "error",
+                        {"message": f"Invalid chart stream request: symbol={sym!r}, interval={iv!r}"},
+                    )
+                    continue
+                await ws_manager.subscribe_chart(websocket, sym, iv, replace=replace)
+                await ws_manager.send_personal(
+                    websocket,
+                    "chart_subscribed",
+                    {
+                        "symbol": sym,
+                        "interval": iv,
+                        "mexc_ws_connected": mexc_public_ws_relay.is_connected,
+                    },
+                )
+            elif action == "unsubscribe_chart":
+                sym = msg.get("symbol")
+                iv = msg.get("interval")
+                await ws_manager.unsubscribe_chart(
+                    websocket,
+                    symbol=str(sym).strip().upper() if sym else None,
+                    interval=str(iv).strip() if iv else None,
+                )
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        log.debug("WebSocket client loop closed: %s", exc)
+    finally:
+        await ws_manager.disconnect(websocket)
 
 
 @app.get("/api/scanner/status")
@@ -614,7 +905,9 @@ def get_scanner_status(db: Session = Depends(get_db)):
         "scan_mode": rt_cfg["scan_mode"],
         "scan_interval_minutes": rt_cfg["scan_interval_minutes"],
         "top_n_pairs": rt_cfg["top_n_pairs"],
+        "tracker_mode": rt_cfg["tracker_mode"],
         "tracker_interval_seconds": rt_cfg["tracker_interval_seconds"],
+        "mexc_private_ws_connected": mexc_private_ws_client.is_connected,
         "invalidation_check_enabled": rt_cfg["invalidation_check_enabled"],
         "invalidation_check_interval_seconds": rt_cfg["invalidation_check_interval_seconds"],
         "bep_suggest_tp_pct": rt_cfg["bep_suggest_tp_pct"],
@@ -662,11 +955,11 @@ def list_scan_runs(
 @app.get("/api/scanner/settings", response_model=ScannerSettingsOut)
 def get_scanner_settings(db: Session = Depends(get_db)):
     """Get all persistent scanner, MEXC API, LLM runtime, and risk-guard settings."""
-    return ScannerSettingsOut(**resolve_runtime_settings(db))
+    return _build_scanner_settings_out(db)
 
 
 @app.post("/api/scanner/settings", response_model=ScannerSettingsOut)
-def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Depends(get_db)):
+async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Depends(get_db)):
     """Persist scanner, MEXC API, LLM runtime, and risk-guard settings in MySQL."""
     if body.llm_timeout_seconds is not None:
         _upsert_setting(db, "llm_timeout_seconds", str(body.llm_timeout_seconds))
@@ -680,6 +973,34 @@ def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Depends(g
         _upsert_setting(db, "mexc_proxy_url", body.mexc_proxy_url.strip())
     if body.mexc_max_concurrency is not None:
         _upsert_setting(db, "mexc_max_concurrency", str(body.mexc_max_concurrency))
+    if body.clear_mexc_api_key:
+        _upsert_setting(db, "mexc_api_key", "")
+    elif body.mexc_api_key is not None and body.mexc_api_key.strip():
+        _upsert_setting(
+            db,
+            "mexc_api_key",
+            encrypt_secret(db, body.mexc_api_key.strip()),
+            "Encrypted MEXC Futures API Key",
+        )
+    if body.clear_mexc_api_secret:
+        _upsert_setting(db, "mexc_api_secret", "")
+    elif body.mexc_api_secret is not None and body.mexc_api_secret.strip():
+        _upsert_setting(
+            db,
+            "mexc_api_secret",
+            encrypt_secret(db, body.mexc_api_secret.strip()),
+            "Encrypted MEXC Futures API Secret",
+        )
+    if body.mexc_trading_enabled is not None:
+        _upsert_setting(db, "mexc_trading_enabled", "true" if body.mexc_trading_enabled else "false")
+    if body.mexc_max_risk_usdt is not None:
+        _upsert_setting(db, "mexc_max_risk_usdt", str(body.mexc_max_risk_usdt))
+    if body.mexc_max_margin_usdt is not None:
+        _upsert_setting(db, "mexc_max_margin_usdt", str(body.mexc_max_margin_usdt))
+    if body.mexc_max_leverage is not None:
+        _upsert_setting(db, "mexc_max_leverage", str(body.mexc_max_leverage))
+    if body.tracker_mode is not None:
+        _upsert_setting(db, "tracker_mode", body.tracker_mode.strip().upper())
     if body.auto_scan_enabled is not None:
         _upsert_setting(db, "auto_scan_enabled", "true" if body.auto_scan_enabled else "false")
     if body.pair_selection_mode is not None or body.selected_pairs is not None:
@@ -789,7 +1110,8 @@ def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Depends(g
         _upsert_setting(db, "ai_critic_enabled", "true" if body.ai_critic_enabled else "false")
 
     db.commit()
-    return ScannerSettingsOut(**resolve_runtime_settings(db))
+    await _reconcile_realtime_trackers()
+    return _build_scanner_settings_out(db)
 
 
 @app.get("/api/mexc/pairs")
@@ -843,22 +1165,21 @@ async def get_mexc_account_status(db: Session = Depends(get_db)):
     """Check MEXC Futures private API connectivity, USDT balance, and active safety caps."""
     rt_cfg = resolve_runtime_settings(db)
     base_url = str(rt_cfg["mexc_base_url"])
-    proxy_url = str(rt_cfg["mexc_proxy_url"] or "")
-    client = MexcPrivateClient(base_url=base_url, proxy_url=proxy_url)
+    client = _build_mexc_private_client(rt_cfg)
 
     base_resp = MexcAccountOut(
         configured=client.is_configured,
         connected=False,
-        trading_enabled=bool(settings.mexc_trading_enabled),
+        trading_enabled=bool(rt_cfg["mexc_trading_enabled"]),
         api_key_masked=mask_api_key(client.api_key),
         base_url=base_url,
-        max_risk_usdt=float(settings.mexc_max_risk_usdt),
-        max_margin_usdt=float(settings.mexc_max_margin_usdt),
-        max_leverage=int(settings.mexc_max_leverage),
+        max_risk_usdt=float(rt_cfg["mexc_max_risk_usdt"]),
+        max_margin_usdt=float(rt_cfg["mexc_max_margin_usdt"]),
+        max_leverage=int(rt_cfg["mexc_max_leverage"]),
     )
 
     if not client.is_configured:
-        base_resp.error = "MEXC_API_KEY dan MEXC_API_SECRET belum diatur di .env."
+        base_resp.error = "MEXC API Key & Secret belum diatur di Settings (MEXC Futures Trading)."
         return base_resp
 
     try:
@@ -909,10 +1230,7 @@ async def preview_setup_order(
         )
 
     rt_cfg = resolve_runtime_settings(db)
-    client = MexcPrivateClient(
-        base_url=str(rt_cfg["mexc_base_url"]),
-        proxy_url=str(rt_cfg["mexc_proxy_url"] or ""),
-    )
+    client = _build_mexc_private_client(rt_cfg)
 
     available_balance: float | None = None
     existing_positions: list[dict[str, Any]] = []
@@ -950,7 +1268,7 @@ async def preview_setup_order(
                     client.get_contract_detail(setup.symbol),
                     client.get_ticker(setup.symbol),
                 )
-                private_warning = "MEXC_API_KEY belum diatur di .env (preview berjalan tanpa cek saldo & posisi)."
+                private_warning = "MEXC API Key belum diatur di Settings (preview berjalan tanpa cek saldo & posisi)."
     except MexcPrivateError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     except Exception as exc:
@@ -994,9 +1312,9 @@ async def preview_setup_order(
         atr14_ltf=atr14_ltf,
         available_balance_usdt=available_balance,
         existing_positions=existing_positions,
-        max_risk_usdt=float(settings.mexc_max_risk_usdt),
-        max_margin_usdt=float(settings.mexc_max_margin_usdt),
-        max_leverage_cap=int(settings.mexc_max_leverage),
+        max_risk_usdt=float(rt_cfg["mexc_max_risk_usdt"]),
+        max_margin_usdt=float(rt_cfg["mexc_max_margin_usdt"]),
+        max_leverage_cap=int(rt_cfg["mexc_max_leverage"]),
         max_slippage_pct=payload.max_slippage_pct,
     )
     if private_warning:
@@ -1005,7 +1323,7 @@ async def preview_setup_order(
     return OrderPreviewOut(
         setup_id=setup.id,
         setup_status=setup.status,
-        trading_enabled=bool(settings.mexc_trading_enabled),
+        trading_enabled=bool(rt_cfg["mexc_trading_enabled"]),
         **preview.__dict__,
     )
 
@@ -1020,10 +1338,11 @@ async def execute_setup_order(
     db: Session = Depends(get_db),
 ):
     """Execute a live LIMIT or MARKET order on MEXC Futures with safety caps & anti-double-order."""
-    if not settings.mexc_trading_enabled:
+    rt_cfg = resolve_runtime_settings(db)
+    if not bool(rt_cfg["mexc_trading_enabled"]):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Live trading MEXC sedang nonaktif (MEXC_TRADING_ENABLED=false di .env).",
+            detail="Live trading MEXC sedang nonaktif (aktifkan Live Trading di menu Settings).",
         )
     if not payload.confirm_execute:
         raise HTTPException(
@@ -1059,14 +1378,11 @@ async def execute_setup_order(
         )
 
     rt_cfg = resolve_runtime_settings(db)
-    client = MexcPrivateClient(
-        base_url=str(rt_cfg["mexc_base_url"]),
-        proxy_url=str(rt_cfg["mexc_proxy_url"] or ""),
-    )
+    client = _build_mexc_private_client(rt_cfg)
     if not client.is_configured:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="MEXC_API_KEY dan MEXC_API_SECRET belum dikonfigurasi di .env.",
+            detail="MEXC API Key dan Secret belum dikonfigurasi di Settings (MEXC Futures Trading).",
         )
 
     try:
@@ -1114,9 +1430,9 @@ async def execute_setup_order(
                 atr14_ltf=atr14_ltf,
                 available_balance_usdt=available_balance,
                 existing_positions=positions,
-                max_risk_usdt=float(settings.mexc_max_risk_usdt),
-                max_margin_usdt=float(settings.mexc_max_margin_usdt),
-                max_leverage_cap=int(settings.mexc_max_leverage),
+                max_risk_usdt=float(rt_cfg["mexc_max_risk_usdt"]),
+                max_margin_usdt=float(rt_cfg["mexc_max_margin_usdt"]),
+                max_leverage_cap=int(rt_cfg["mexc_max_leverage"]),
                 max_slippage_pct=payload.max_slippage_pct,
             )
             if not preview.can_execute:
@@ -1361,10 +1677,11 @@ async def cancel_setup_order(
     db: Session = Depends(get_db),
 ):
     """Cancel an active LIMIT_PENDING MEXC Futures order linked to a TradeSetup."""
-    if not settings.mexc_trading_enabled:
+    rt_cfg = resolve_runtime_settings(db)
+    if not bool(rt_cfg["mexc_trading_enabled"]):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Live trading MEXC sedang nonaktif (MEXC_TRADING_ENABLED=false di .env).",
+            detail="Live trading MEXC sedang nonaktif (aktifkan Live Trading di menu Settings).",
         )
 
     setup = db.get(TradeSetup, setup_id)
@@ -1387,10 +1704,7 @@ async def cancel_setup_order(
         )
 
     rt_cfg = resolve_runtime_settings(db)
-    client = MexcPrivateClient(
-        base_url=str(rt_cfg["mexc_base_url"]),
-        proxy_url=str(rt_cfg["mexc_proxy_url"] or ""),
-    )
+    client = _build_mexc_private_client(rt_cfg)
     try:
         async with client:
             cancel_resp = await client.cancel_order(order_row.mexc_order_id)
@@ -1518,6 +1832,7 @@ async def trigger_btc_market_mover_scan(db: Session = Depends(get_db)):
     rt_cfg = resolve_runtime_settings(db)
     try:
         report = await scan_btc_market_mover(db, rt_cfg=rt_cfg)
+        await ws_manager.broadcast("btc_market_mover_updated", {"has_data": True})
         return {"has_data": True, "report": report}
     except httpx.ConnectError as exc:
         raise HTTPException(
@@ -1577,13 +1892,15 @@ async def trigger_tracker_now(db: Session = Depends(get_db)):
     global _last_tracker_error
     rt_cfg = resolve_runtime_settings(db)
     try:
-        async with MexcPublicClient(
-            base_url=rt_cfg["mexc_base_url"],
-            proxy_url=rt_cfg["mexc_proxy_url"],
-            max_concurrency=rt_cfg["mexc_max_concurrency"],
-        ) as mexc:
-            stats = await check_open_setups(db, mexc)
+        async with tracker_sync_lock:
+            async with MexcPublicClient(
+                base_url=rt_cfg["mexc_base_url"],
+                proxy_url=rt_cfg["mexc_proxy_url"],
+                max_concurrency=rt_cfg["mexc_max_concurrency"],
+            ) as mexc:
+                stats = await check_open_setups(db, mexc)
         _last_tracker_error = None
+        await _sync_active_setup_tickers()
         return {"status": "COMPLETED", **stats}
     except Exception as exc:
         _last_tracker_error = f"Tracker gagal memeriksa MEXC ({rt_cfg['mexc_base_url']}): {exc}"
@@ -2064,13 +2381,10 @@ async def update_setup_manual_status(
             .order_by(desc(OrderExecution.created_at))
             .first()
         )
+        rt_cfg = resolve_runtime_settings(db)
         mexc_bep_synced = False
-        if active_mexc_order is not None and settings.mexc_trading_enabled:
-            rt_cfg = resolve_runtime_settings(db)
-            mexc_priv = MexcPrivateClient(
-                base_url=str(rt_cfg["mexc_base_url"]),
-                proxy_url=str(rt_cfg["mexc_proxy_url"] or ""),
-            )
+        if active_mexc_order is not None and bool(rt_cfg["mexc_trading_enabled"]):
+            mexc_priv = _build_mexc_private_client(rt_cfg)
             if mexc_priv.is_configured:
                 try:
                     async with mexc_priv:

@@ -95,8 +95,8 @@ class MexcPrivateClient:
         timeout_seconds: float | None = None,
         recv_window_ms: int | None = None,
     ) -> None:
-        self.api_key = (api_key if api_key is not None else settings.mexc_api_key).strip()
-        self.api_secret = (api_secret if api_secret is not None else settings.mexc_api_secret).strip()
+        self.api_key = (api_key or "").strip()
+        self.api_secret = (api_secret or "").strip()
         self.base_url = (base_url or settings.mexc_base_url).rstrip("/")
         raw_proxy = proxy_url if proxy_url is not None else settings.mexc_proxy_url
         self.proxy_url = raw_proxy.strip() or None

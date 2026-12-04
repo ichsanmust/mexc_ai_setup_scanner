@@ -1,5 +1,6 @@
 """Outcome tracker checking live MEXC prices & candles for OPEN setups."""
 
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 import logging
@@ -13,10 +14,14 @@ from ..config import settings
 from ..models import OrderExecution, TradeSetup, utcnow
 from ..scanner.mexc_private import MexcPrivateClient, MexcPrivateError
 from ..scanner.mexc_public import MexcPublicClient
+from ..web.ws_manager import ws_manager
 from .order_sizing import compute_bep_price_with_buffer, compute_partial_close_vol, compute_tp50_price
 from .runtime_settings import resolve_runtime_settings
 
 log = logging.getLogger(__name__)
+
+# Shared async lock to prevent race conditions between REST tracker loop, manual checks, and WS triggers
+tracker_sync_lock = asyncio.Lock()
 
 PNL_TRACKED_STATUSES = ("ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN")
 
@@ -454,7 +459,10 @@ async def _sync_mexc_orders_for_setups(
         if o.setup_id not in latest_order_by_setup:
             latest_order_by_setup[o.setup_id] = o
 
+    mexc_trading_enabled = bool(rt_cfg.get("mexc_trading_enabled", False))
     client = private_client or MexcPrivateClient(
+        api_key=str(rt_cfg.get("mexc_api_key") or ""),
+        api_secret=str(rt_cfg.get("mexc_api_secret") or ""),
         base_url=str(rt_cfg.get("mexc_base_url") or ""),
         proxy_url=str(rt_cfg.get("mexc_proxy_url") or ""),
     )
@@ -525,7 +533,7 @@ async def _sync_mexc_orders_for_setups(
                     # Opsi B: Handle Auto TP50+BEP vs Auto SL->BEP only once LIMIT entry is filled
                     raw_mode = (getattr(order, "auto_tp50_mode", None) or "").strip().upper()
                     auto_mode = raw_mode if raw_mode in ("SL_BEP_ONLY", "TP50_AND_BEP") else ("TP50_AND_BEP" if order.auto_tp50_bep else "NONE")
-                    if auto_mode in ("SL_BEP_ONLY", "TP50_AND_BEP") and settings.mexc_trading_enabled:
+                    if auto_mode in ("SL_BEP_ONLY", "TP50_AND_BEP") and mexc_trading_enabled:
                         try:
                             detail = await client.get_contract_detail(order.symbol)
                             price_unit = float(detail.get("priceUnit") or 0.0001)
@@ -706,7 +714,7 @@ async def _sync_mexc_orders_for_setups(
                     if (
                         active_auto_mode in ("SL_BEP_ONLY", "TP50_AND_BEP")
                         and order.auto_tp50_executed_at is None
-                        and settings.mexc_trading_enabled
+                        and mexc_trading_enabled
                     ):
                         tp50_target = (
                             float(order.tp50_target_price)
@@ -834,7 +842,7 @@ async def _sync_mexc_orders_for_setups(
                 order.closed_at = now
                 order.updated_at = now
                 # Best-effort cleanup of any unexecuted Auto TP 50% Limit order on MEXC
-                if order.tp50_order_id and order.auto_tp50_executed_at is None and settings.mexc_trading_enabled:
+                if order.tp50_order_id and order.auto_tp50_executed_at is None and mexc_trading_enabled:
                     try:
                         await client.cancel_order(order.tp50_order_id)
                     except Exception as cancel_exc:
@@ -1068,4 +1076,9 @@ async def check_open_setups(
             setup.unrealized_pnl_pct = None
 
     db.commit()
+    if any(
+        int(stats.get(k, 0) or 0) > 0
+        for k in ("hit_tp", "hit_sl", "bep", "expired", "entry_hit", "missed_tp", "mexc_synced")
+    ):
+        await ws_manager.broadcast("setups_updated", {"source": "tracker", "stats": stats})
     return stats

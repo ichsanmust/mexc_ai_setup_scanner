@@ -4434,6 +4434,17 @@ html[data-theme="dark"] .toast {
 .mexc-pill.is-error .dot {
   background: #ef4444;
 }
+.ws-pill.is-connected .dot {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+}
+.ws-pill.is-reconnecting .dot {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2);
+}
+.ws-pill.is-offline .dot {
+  background: #ef4444;
+}
 
 .badge-mexc-pending {
   background: rgba(245, 158, 11, 0.16);

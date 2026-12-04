@@ -31,6 +31,7 @@ from ..scanner.features import (
     summarize_timeframe,
 )
 from ..scanner.mexc_public import INTERVAL_SECONDS_MAP, MexcPublicClient
+from ..web.ws_manager import ws_manager
 from .market_mover import (
     analyze_btc_market_mover,
     build_btc_strategy_advisor,
@@ -201,6 +202,14 @@ class ScanPipeline:
             "total": total,
             "current_symbol": current_symbol,
         }
+        ws_manager.broadcast_from_sync(
+            "scan_progress",
+            {
+                "is_running": self.is_running,
+                "current_run_id": self.current_run_id,
+                "progress": dict(self.current_progress),
+            },
+        )
 
     async def run_once(
         self,
@@ -262,6 +271,16 @@ class ScanPipeline:
             db.commit()
             db.refresh(scan_run)
             self.current_run_id = scan_run.id
+            await ws_manager.broadcast(
+                "scan_status",
+                {
+                    "is_running": True,
+                    "scan_run_id": scan_run.id,
+                    "status": "RUNNING",
+                    "setups_created_count": 0,
+                    "error_message": None,
+                },
+            )
             self._set_progress(
                 scan_run.id,
                 stage="FETCH_PAIRS",
@@ -284,6 +303,16 @@ class ScanPipeline:
                 scan_run.finished_at = utcnow()
                 db.commit()
                 self.last_run_summary = summary
+                await ws_manager.broadcast(
+                    "scan_status",
+                    {
+                        "is_running": False,
+                        "scan_run_id": scan_run.id,
+                        "status": "COMPLETED",
+                        "setups_created_count": int(scan_run.setups_created_count or 0),
+                        "error_message": None,
+                    },
+                )
                 return summary
             except asyncio.CancelledError:
                 log.warning("Scan cycle #%s cancelled.", scan_run.id)
@@ -299,6 +328,16 @@ class ScanPipeline:
                     "error": None,
                 }
                 self.last_run_summary = summary
+                await ws_manager.broadcast(
+                    "scan_status",
+                    {
+                        "is_running": False,
+                        "scan_run_id": scan_run.id,
+                        "status": "CANCELLED",
+                        "setups_created_count": int(scan_run.setups_created_count or 0),
+                        "error_message": scan_run.error_message,
+                    },
+                )
                 if self._cancel_requested:
                     return summary
                 raise
@@ -318,6 +357,16 @@ class ScanPipeline:
                     "error": msg,
                 }
                 self.last_run_summary = summary
+                await ws_manager.broadcast(
+                    "scan_status",
+                    {
+                        "is_running": False,
+                        "scan_run_id": scan_run.id,
+                        "status": "FAILED",
+                        "setups_created_count": int(scan_run.setups_created_count or 0),
+                        "error_message": scan_run.error_message,
+                    },
+                )
                 return summary
             except Exception as exc:
                 log.exception("Scan cycle #%s failed: %s", scan_run.id, exc)
@@ -333,6 +382,16 @@ class ScanPipeline:
                     "error": str(exc),
                 }
                 self.last_run_summary = summary
+                await ws_manager.broadcast(
+                    "scan_status",
+                    {
+                        "is_running": False,
+                        "scan_run_id": scan_run.id,
+                        "status": "FAILED",
+                        "setups_created_count": int(scan_run.setups_created_count or 0),
+                        "error_message": scan_run.error_message,
+                    },
+                )
                 return summary
             finally:
                 self.is_running = False
@@ -674,6 +733,15 @@ class ScanPipeline:
                         # Flush so the duplicate/conflict guard sees this setup for later results.
                         db.flush()
                         setups_created += 1
+                        ws_manager.broadcast_from_sync(
+                            "setup_created",
+                            {
+                                "scan_run_id": scan_run.id,
+                                "symbol": normalized.symbol or snap.get("symbol"),
+                                "strategy": strat,
+                                "decision": normalized.decision,
+                            },
+                        )
 
                 uncommitted += 1
                 if uncommitted >= commit_batch_size:

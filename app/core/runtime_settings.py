@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..config import STRATEGY_MIN_RR, settings
 from ..models import AppSetting, Strategy
+from .secrets_crypto import decrypt_secret
 
 RUNTIME_SETTING_KEYS = [
     "llm_timeout_seconds",
@@ -14,11 +15,18 @@ RUNTIME_SETTING_KEYS = [
     "mexc_base_url",
     "mexc_proxy_url",
     "mexc_max_concurrency",
+    "mexc_api_key",
+    "mexc_api_secret",
+    "mexc_trading_enabled",
+    "mexc_max_risk_usdt",
+    "mexc_max_margin_usdt",
+    "mexc_max_leverage",
     "auto_scan_enabled",
     "pair_selection_mode",
     "selected_pairs",
     "top_n_pairs",
     "scan_interval_minutes",
+    "tracker_mode",
     "tracker_interval_seconds",
     "invalidation_check_enabled",
     "invalidation_check_interval_seconds",
@@ -38,6 +46,7 @@ RUNTIME_SETTING_KEYS = [
 ]
 
 PAIR_SELECTION_MODES = {"TOP_N", "CUSTOM", "AUTO"}
+TRACKER_MODES = {"LIVE", "INTERVAL"}
 
 
 def _parse_int(raw: Optional[str], default: int, min_val: int, max_val: int) -> int:
@@ -86,6 +95,14 @@ def _parse_pair_selection_mode(raw: Optional[str], default: str = "TOP_N") -> st
     return d if d in PAIR_SELECTION_MODES else "TOP_N"
 
 
+def _parse_tracker_mode(raw: Optional[str], default: str = "LIVE") -> str:
+    val = str(raw or "").strip().upper()
+    if val in TRACKER_MODES:
+        return val
+    d = str(default or "LIVE").strip().upper()
+    return d if d in TRACKER_MODES else "LIVE"
+
+
 def parse_selected_pairs(raw: Optional[str | list[str]]) -> list[str]:
     """Normalize comma-separated or list pair symbols into deduplicated uppercase list."""
     if raw is None:
@@ -124,6 +141,13 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         if "mexc_proxy_url" in rows
         else settings.mexc_proxy_url.strip()
     )
+    # MEXC Private Trading credentials & risk guards are strictly DB-only (NO fallback to .env)
+    mexc_api_key = decrypt_secret(db, rows.get("mexc_api_key"))
+    mexc_api_secret = decrypt_secret(db, rows.get("mexc_api_secret"))
+    mexc_trading_enabled = _parse_bool(rows.get("mexc_trading_enabled"), False)
+    mexc_max_risk_usdt = _parse_float(rows.get("mexc_max_risk_usdt"), 25.0, 1.0, 100000.0)
+    mexc_max_margin_usdt = _parse_float(rows.get("mexc_max_margin_usdt"), 100.0, 1.0, 1000000.0)
+    mexc_max_leverage = _parse_int(rows.get("mexc_max_leverage"), 20, 1, 200)
     return {
         "llm_timeout_seconds": _parse_int(rows.get("llm_timeout_seconds"), settings.llm_timeout_seconds, 5, 300),
         "llm_max_concurrency": _parse_int(rows.get("llm_max_concurrency"), settings.llm_max_concurrency, 1, 20),
@@ -131,6 +155,12 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         "mexc_base_url": mexc_base_url,
         "mexc_proxy_url": mexc_proxy_url,
         "mexc_max_concurrency": _parse_int(rows.get("mexc_max_concurrency"), settings.mexc_max_concurrency, 1, 20),
+        "mexc_api_key": mexc_api_key,
+        "mexc_api_secret": mexc_api_secret,
+        "mexc_trading_enabled": mexc_trading_enabled,
+        "mexc_max_risk_usdt": mexc_max_risk_usdt,
+        "mexc_max_margin_usdt": mexc_max_margin_usdt,
+        "mexc_max_leverage": mexc_max_leverage,
         "auto_scan_enabled": auto_enabled,
         "scan_mode": "AUTO" if auto_enabled else "MANUAL",
         "pair_selection_mode": _parse_pair_selection_mode(
@@ -141,6 +171,7 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         ),
         "top_n_pairs": _parse_int(rows.get("top_n_pairs"), settings.top_n_pairs, 1, 100),
         "scan_interval_minutes": _parse_int(rows.get("scan_interval_minutes"), settings.scan_interval_minutes, 1, 1440),
+        "tracker_mode": _parse_tracker_mode(rows.get("tracker_mode"), "LIVE"),
         "tracker_interval_seconds": _parse_int(
             rows.get("tracker_interval_seconds"), settings.tracker_interval_seconds, 15, 3600
         ),

@@ -143,9 +143,15 @@ def test_api_mexc_account_not_configured(api_client, monkeypatch):
 
 
 def test_api_mexc_account_connected_and_masks_key(api_client, monkeypatch):
-    monkeypatch.setattr(settings, "mexc_api_key", "mx0vgl1234567890abcd")
-    monkeypatch.setattr(settings, "mexc_api_secret", "top_secret_never_leak")
-    monkeypatch.setattr(settings, "mexc_trading_enabled", False)
+    r_save = api_client.post(
+        "/api/scanner/settings",
+        json={
+            "mexc_api_key": "mx0vgl1234567890abcd",
+            "mexc_api_secret": "top_secret_never_leak",
+            "mexc_trading_enabled": False,
+        },
+    )
+    assert r_save.status_code == 200
 
     async def fake_get_usdt_asset(self):
         return {

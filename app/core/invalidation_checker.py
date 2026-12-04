@@ -19,6 +19,7 @@ from ..config import settings
 from ..models import TradeSetup, utcnow
 from ..scanner.features import summarize_timeframe
 from ..scanner.mexc_public import MexcPublicClient
+from ..web.ws_manager import ws_manager
 from .runtime_settings import resolve_runtime_settings
 
 log = logging.getLogger(__name__)
@@ -238,6 +239,8 @@ async def check_setups_invalidation(
             log.warning("Auto invalidation check failed for setup #%s (%s): %s", setup.id, setup.symbol, exc)
 
     db.commit()
+    if summary.get("invalidated", 0) > 0 or summary.get("warning", 0) > 0:
+        await ws_manager.broadcast("setups_updated", {"source": "invalidation", "stats": summary})
     return summary
 
 

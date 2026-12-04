@@ -259,10 +259,11 @@ async def test_tracker_detects_partial_tp_and_sl_bep_moved_in_mexc_app(db_sessio
 
 @pytest.mark.asyncio
 async def test_tracker_opsi_b_places_tp50_limit_on_fill_and_auto_moves_sl_to_bep(db_session, monkeypatch):
-    from app.config import settings
+    from app.models import AppSetting
 
-    monkeypatch.setattr(settings, "mexc_trading_enabled", True)
     db, _, _ = db_session
+    db.add(AppSetting(key="mexc_trading_enabled", value="true"))
+    db.commit()
     setup, order = _make_setup_with_order(db, setup_status="OPEN", order_status="LIMIT_PENDING")
     order.auto_tp50_bep = True
     db.commit()
@@ -302,10 +303,11 @@ async def test_tracker_opsi_b_places_tp50_limit_on_fill_and_auto_moves_sl_to_bep
 
 @pytest.mark.asyncio
 async def test_tracker_sl_bep_only_never_places_limit_tp50_and_moves_sl_to_bep_on_target(db_session, monkeypatch):
-    from app.config import settings
+    from app.models import AppSetting
 
-    monkeypatch.setattr(settings, "mexc_trading_enabled", True)
     db, _, _ = db_session
+    db.add(AppSetting(key="mexc_trading_enabled", value="true"))
+    db.commit()
     setup, order = _make_setup_with_order(db, setup_status="OPEN", order_status="LIMIT_PENDING")
     order.auto_tp50_bep = True
     order.auto_tp50_mode = "SL_BEP_ONLY"

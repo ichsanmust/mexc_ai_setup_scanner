@@ -71,6 +71,10 @@
         <span class="dot"></span>
         <span id="mexc-account-label">MEXC...</span>
       </div>
+      <div id="ws-status-pill" class="llm-pill ws-pill hidden" title="Status WebSocket Realtime (App & MEXC Chart)">
+        <span class="dot"></span>
+        <span id="ws-status-label">WS...</span>
+      </div>
     </div>
 
     <div class="topbar-actions">
@@ -553,14 +557,11 @@
             <label class="ema-toggle" id="wrap-live-chart" for="live-chart-interval">
               <span>Live:</span>
               <select id="live-chart-interval" class="live-select">
+                <option value="ws" selected>Realtime (WS)</option>
+                <option value="5000">REST (5 detik)</option>
+                <option value="10000">REST (10 detik)</option>
+                <option value="30000">REST (30 detik)</option>
                 <option value="0">Off</option>
-                <option value="1000">1 detik</option>
-                <option value="2000" selected>2 detik</option>
-                <option value="3000">3 detik</option>
-                <option value="5000">5 detik</option>
-                <option value="10000">10 detik</option>
-                <option value="15000">15 detik</option>
-                <option value="30000">30 detik</option>
               </select>
             </label>
           </div>
@@ -818,9 +819,19 @@
                   <input id="cfg-scan-interval" type="number" min="1" max="1440" value="15" />
                 </div>
                 <div>
+                  <label for="cfg-tracker-mode">
+                    Mode Tracker
+                    <button type="button" class="info-btn" data-info-title="Mode Tracker" data-info="Live (WS): memantau harga setup aktif & event order/posisi MEXC secara realtime lewat WebSocket, dengan Tracker Interval tetap aktif sebagai safety-net rekonsiliasi REST. Interval REST Saja: hanya mengecek berkala sesuai Tracker Interval (detik).">i</button>
+                  </label>
+                  <select id="cfg-tracker-mode">
+                    <option value="LIVE" selected>Live (WS + Safety Interval)</option>
+                    <option value="INTERVAL">Interval REST Saja</option>
+                  </select>
+                </div>
+                <div>
                   <label for="cfg-tracker-interval">
                     Tracker Interval (Detik)
-                    <button type="button" class="info-btn" data-info-title="Tracker Interval (Detik)" data-info="Seberapa sering background tracker memeriksa harga live MEXC untuk mengubah status setup OPEN menjadi HIT_TP, HIT_SL, atau EXPIRED. Default: 60 detik.">i</button>
+                    <button type="button" class="info-btn" data-info-title="Tracker Interval (Detik)" data-info="Seberapa sering background tracker memeriksa harga live MEXC untuk mengubah status setup OPEN menjadi HIT_TP, HIT_SL, atau EXPIRED (juga menjadi interval rekonsiliasi & fallback pada mode Live WS). Default: 60 detik.">i</button>
                   </label>
                   <input id="cfg-tracker-interval" type="number" min="15" max="3600" value="60" />
                 </div>
@@ -984,6 +995,57 @@
                     <button type="button" class="info-btn" data-info-title="LLM Max Tokens (Output per Call)" data-info="Batas maksimal token output AI per panggilan (512–8192, default 1500). Penting di OpenRouter agar key tidak terkena error HTTP 402 akibat reservasi token default (65k–131k). Naikkan ke 2500–4000 jika memakai model reasoning/thinking.">i</button>
                   </label>
                   <input id="cfg-llm-max-tokens" type="number" min="512" max="8192" step="100" value="1500" />
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h4>
+                MEXC Futures Trading &amp; Private API (DB Terenkripsi)
+                <button type="button" class="info-btn" data-info-title="MEXC Futures Trading & Private API" data-info="Disimpan 100% di database (tanpa fallback .env). API Key & API Secret dienkripsi dengan Fernet sebelum disimpan ke MySQL dan tidak pernah dikirim ulang dalam bentuk plaintext ke browser.">i</button>
+              </h4>
+              <div class="settings-field">
+                <label class="checkbox-inline" style="margin-top: 2px; justify-content: flex-start; gap: 8px;">
+                  <input id="cfg-mexc-trading-enabled" type="checkbox" />
+                  <span>
+                    <strong>Aktifkan Live Trading MEXC</strong> (jika mati = mode Dry-Run / Preview)
+                  </span>
+                </label>
+              </div>
+              <div class="settings-field">
+                <label for="cfg-mexc-api-key">
+                  MEXC API Key
+                  <small id="cfg-mexc-api-key-status" class="subtitle-sm" style="margin-left: 6px;"></small>
+                </label>
+                <input id="cfg-mexc-api-key" type="text" autocomplete="off" placeholder="Masukkan MEXC API Key" />
+                <label id="wrap-clear-mexc-api-key" class="checkbox-inline subtitle-sm hidden" style="margin-top: 6px; justify-content: flex-start; gap: 8px; width: fit-content; color: var(--red, #ef4444);">
+                  <input id="cfg-clear-mexc-api-key" type="checkbox" />
+                  <span>Hapus API Key yang tersimpan saat Simpan</span>
+                </label>
+              </div>
+              <div class="settings-field">
+                <label for="cfg-mexc-api-secret">
+                  MEXC API Secret (Terenkripsi)
+                  <small id="cfg-mexc-api-secret-status" class="subtitle-sm" style="margin-left: 6px;"></small>
+                </label>
+                <input id="cfg-mexc-api-secret" type="password" autocomplete="new-password" placeholder="Masukkan MEXC API Secret" />
+                <label id="wrap-clear-mexc-api-secret" class="checkbox-inline subtitle-sm hidden" style="margin-top: 6px; justify-content: flex-start; gap: 8px; width: fit-content; color: var(--red, #ef4444);">
+                  <input id="cfg-clear-mexc-api-secret" type="checkbox" />
+                  <span>Hapus API Secret yang tersimpan saat Simpan</span>
+                </label>
+              </div>
+              <div class="field-grid-2">
+                <div>
+                  <label for="cfg-mexc-max-risk">Max Risk / Trade (USDT)</label>
+                  <input id="cfg-mexc-max-risk" type="number" min="1" max="100000" step="0.5" value="25" />
+                </div>
+                <div>
+                  <label for="cfg-mexc-max-margin">Max Margin / Trade (USDT)</label>
+                  <input id="cfg-mexc-max-margin" type="number" min="1" max="1000000" step="1" value="100" />
+                </div>
+                <div>
+                  <label for="cfg-mexc-max-leverage">Max Leverage (x)</label>
+                  <input id="cfg-mexc-max-leverage" type="number" min="1" max="200" step="1" value="20" />
                 </div>
               </div>
             </div>

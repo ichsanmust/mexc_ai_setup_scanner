@@ -412,6 +412,13 @@ class ScannerSettingsOut(BaseModel):
     mexc_base_url: str
     mexc_proxy_url: str
     mexc_max_concurrency: int
+    mexc_api_key_masked: str = ""
+    has_mexc_api_key: bool = False
+    has_mexc_api_secret: bool = False
+    mexc_trading_enabled: bool = False
+    mexc_max_risk_usdt: float = 25.0
+    mexc_max_margin_usdt: float = 100.0
+    mexc_max_leverage: int = 20
     auto_scan_enabled: bool
     scan_mode: Literal["AUTO", "MANUAL"]
     pair_selection_mode: Literal["TOP_N", "CUSTOM", "AUTO"] = "TOP_N"
@@ -420,6 +427,7 @@ class ScannerSettingsOut(BaseModel):
     auto_pair_min_volume: float = 2_000_000.0
     auto_use_ai_ranking: bool = True
     scan_interval_minutes: int
+    tracker_mode: Literal["LIVE", "INTERVAL"] = "LIVE"
     tracker_interval_seconds: int
     invalidation_check_enabled: bool = True
     invalidation_check_interval_seconds: int = 300
@@ -445,6 +453,14 @@ class ScannerSettingsUpdate(BaseModel):
     mexc_base_url: Optional[str] = Field(default=None, min_length=8, max_length=300)
     mexc_proxy_url: Optional[str] = Field(default=None, max_length=300)
     mexc_max_concurrency: Optional[int] = Field(default=None, ge=1, le=20)
+    mexc_api_key: Optional[str] = Field(default=None, max_length=256)
+    mexc_api_secret: Optional[str] = Field(default=None, max_length=256)
+    clear_mexc_api_key: Optional[bool] = None
+    clear_mexc_api_secret: Optional[bool] = None
+    mexc_trading_enabled: Optional[bool] = None
+    mexc_max_risk_usdt: Optional[float] = Field(default=None, ge=1.0, le=100000.0)
+    mexc_max_margin_usdt: Optional[float] = Field(default=None, ge=1.0, le=1000000.0)
+    mexc_max_leverage: Optional[int] = Field(default=None, ge=1, le=200)
     auto_scan_enabled: Optional[bool] = None
     pair_selection_mode: Optional[Literal["TOP_N", "CUSTOM", "AUTO"]] = None
     selected_pairs: Optional[list[str]] = None
@@ -452,6 +468,7 @@ class ScannerSettingsUpdate(BaseModel):
     auto_use_ai_ranking: Optional[bool] = None
     top_n_pairs: Optional[int] = Field(default=None, ge=1, le=100)
     scan_interval_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
+    tracker_mode: Optional[Literal["LIVE", "INTERVAL"]] = None
     tracker_interval_seconds: Optional[int] = Field(default=None, ge=15, le=3600)
     invalidation_check_enabled: Optional[bool] = None
     invalidation_check_interval_seconds: Optional[int] = Field(default=None, ge=30, le=3600)
