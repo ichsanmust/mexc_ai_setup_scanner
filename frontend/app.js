@@ -4468,17 +4468,19 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   if (apAdaptBtcEl) apAdaptBtcEl.checked = scannerCfg.autopilot_auto_adapt_btc !== false;
   const apTriageModelEl = document.getElementById("cfg-autopilot-triage-model");
   if (apTriageModelEl) {
+    const activeProv = String(cfg?.active_provider || "").trim().toLowerCase();
     const savedTriage = String(scannerCfg.autopilot_triage_model_id || "").trim();
-    const modelOpts = (state.aiModels || []).map((m) => {
-      const label = `${m.name || m.model_id} (${m.provider})`;
+    const providerModels = (state.aiModels || []).filter(
+      (m) => !activeProv || String(m.provider || "").trim().toLowerCase() === activeProv
+    );
+    const modelOpts = providerModels.map((m) => {
+      const label = m.name && m.name !== m.model_id ? `${m.name} (${m.model_id})` : m.model_id;
       return `<option value="${escapeHtml(m.model_id)}">${escapeHtml(label)}</option>`;
     });
-    if (savedTriage && !(state.aiModels || []).some((m) => m.model_id === savedTriage)) {
-      modelOpts.push(`<option value="${escapeHtml(savedTriage)}">${escapeHtml(savedTriage)}</option>`);
-    }
     apTriageModelEl.innerHTML =
       `<option value="">Gunakan Model Aktif (1 Model — Tetap Hemat Token)</option>` + modelOpts.join("");
-    apTriageModelEl.value = savedTriage;
+    const hasSavedInProv = providerModels.some((m) => m.model_id === savedTriage);
+    apTriageModelEl.value = hasSavedInProv ? savedTriage : "";
   }
   const evPollEl = document.getElementById("cfg-event-poll-sec");
   if (evPollEl) evPollEl.value = scannerCfg.event_radar_poll_seconds ?? 20;
