@@ -82,6 +82,8 @@ from ..schemas import (
     ScanRunEvaluationsResponse,
     ScanRunListResponse,
     ScanRunOut,
+    ScanRunsPruneRequest,
+    ScanRunsPruneResponse,
     ScanTriggerRequest,
     RecentStatusChangeItem,
     SetupListResponse,
@@ -1014,6 +1016,101 @@ def list_scan_runs(
     return ScanRunListResponse(
         items=[ScanRunOut.model_validate(r) for r in rows],
         total=total,
+    )
+
+
+@app.post("/api/scanner/runs/prune", response_model=ScanRunsPruneResponse)
+def prune_scan_runs(body: ScanRunsPruneRequest, db: Session = Depends(get_db)):
+    """Smart prune old ScanRun & ScanEvaluation rows up to `before_date` (inclusive).
+
+    Never deletes TradeSetup or OrderExecution records, and never touches RUNNING scans.
+    When `only_empty=True` (default), deletes only runs with `setups_created_count == 0`
+    AND no linked `TradeSetup` rows.
+    """
+    query = db.query(ScanRun).filter(ScanRun.status != "RUNNING")
+    query = _apply_created_date_filter(
+        query,
+        start_date=None,
+        end_date=body.before_date,
+        tz_offset_minutes=body.tz_offset,
+        column=ScanRun.started_at,
+    )
+    if body.only_empty:
+        has_linked_setup = (
+            db.query(TradeSetup.id)
+            .filter(TradeSetup.scan_run_id == ScanRun.id)
+            .exists()
+        )
+        query = query.filter(ScanRun.setups_created_count == 0, ~has_linked_setup)
+
+    run_ids = [int(r[0]) for r in query.with_entities(ScanRun.id).all()]
+    runs_matched = len(run_ids)
+    evaluations_matched = (
+        int(
+            db.query(func.count(ScanEvaluation.id))
+            .filter(ScanEvaluation.scan_run_id.in_(run_ids))
+            .scalar()
+            or 0
+        )
+        if run_ids
+        else 0
+    )
+
+    if body.dry_run or not run_ids:
+        scope_txt = "scan kosong (0 setup)" if body.only_empty else "semua scan (trade setup tetap aman)"
+        msg = (
+            f"Ditemukan {runs_matched} {scope_txt} & {evaluations_matched} baris evaluasi "
+            f"dari tanggal {body.before_date} ke belakang."
+            if runs_matched > 0
+            else f"Tidak ada {scope_txt} yang ditemukan dari tanggal {body.before_date} ke belakang."
+        )
+        return ScanRunsPruneResponse(
+            dry_run=body.dry_run,
+            before_date=body.before_date,
+            only_empty=body.only_empty,
+            runs_matched=runs_matched,
+            evaluations_matched=evaluations_matched,
+            runs_deleted=0,
+            evaluations_deleted=0,
+            message=msg,
+        )
+
+    # Batch in chunks of 500 IDs so pruning thousands of runs stays fast and avoids MySQL packet/IN limits
+    chunk_size = 500
+    evals_deleted = 0
+    runs_deleted = 0
+    for i in range(0, len(run_ids), chunk_size):
+        chunk = run_ids[i : i + chunk_size]
+        if not body.only_empty:
+            db.query(TradeSetup).filter(TradeSetup.scan_run_id.in_(chunk)).update(
+                {TradeSetup.scan_run_id: None}, synchronize_session=False
+            )
+        evals_deleted += int(
+            db.query(ScanEvaluation)
+            .filter(ScanEvaluation.scan_run_id.in_(chunk))
+            .delete(synchronize_session=False)
+            or 0
+        )
+        runs_deleted += int(
+            db.query(ScanRun)
+            .filter(ScanRun.id.in_(chunk))
+            .delete(synchronize_session=False)
+            or 0
+        )
+    db.commit()
+
+    return ScanRunsPruneResponse(
+        dry_run=False,
+        before_date=body.before_date,
+        only_empty=body.only_empty,
+        runs_matched=runs_matched,
+        evaluations_matched=evaluations_matched,
+        runs_deleted=int(runs_deleted or 0),
+        evaluations_deleted=int(evals_deleted or 0),
+        message=(
+            f"Berhasil menghapus {runs_deleted} riwayat scan & {evals_deleted} baris evaluasi "
+            f"(tanggal ≤ {body.before_date}). Seluruh Trade Setup tetap aman."
+        ),
     )
 
 

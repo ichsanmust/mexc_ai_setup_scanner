@@ -293,6 +293,28 @@ class ScanRunListResponse(BaseModel):
     total: int
 
 
+class ScanRunsPruneRequest(BaseModel):
+    """Smart prune request for deleting old ScanRun & ScanEvaluation history."""
+
+    before_date: str = Field(..., min_length=10, max_length=10, description="Hapus dari tanggal ini ke belakang (YYYY-MM-DD)")
+    tz_offset: int = Field(default=-420, ge=-840, le=840, description="Timezone offset JS getTimezoneOffset() dalam menit (-420 = WIB)")
+    only_empty: bool = Field(default=True, description="Jika true, hanya hapus scan run dengan setups_created_count = 0 dan tanpa TradeSetup tertaut")
+    dry_run: bool = Field(default=False, description="Jika true, hanya hitung jumlah data tanpa menghapus")
+
+
+class ScanRunsPruneResponse(BaseModel):
+    """Result or preview of smart ScanRun pruning."""
+
+    dry_run: bool
+    before_date: str
+    only_empty: bool
+    runs_matched: int
+    evaluations_matched: int
+    runs_deleted: int
+    evaluations_deleted: int
+    message: str
+
+
 class ScanEvaluationOut(BaseModel):
     """Serialized scan evaluation row showing NO_TRADE / prefilter / rejection reasons."""
 

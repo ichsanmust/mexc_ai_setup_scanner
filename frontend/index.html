@@ -772,6 +772,7 @@
               <option value="RUNNING">RUNNING</option>
             </select>
             <button type="button" id="btn-reset-run-filters" class="btn btn-secondary btn-sm" title="Reset filter Riwayat Scan">Reset</button>
+            <button type="button" id="btn-open-prune-runs" class="btn btn-danger btn-sm" title="Hapus riwayat scan lama (smart prune)">Bersihkan Riwayat</button>
           </div>
         </div>
         <div id="scan-runs-list" class="scan-runs-list scan-runs-grid"></div>
@@ -1899,7 +1900,40 @@
     </div>
   </div>
 
+  <div id="prune-runs-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="prune-runs-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="prune-runs-title">Bersihkan Riwayat Scan Lama (Smart Prune)</h2>
+        <button type="button" id="btn-close-prune-runs" class="btn-icon" title="Tutup">&times;</button>
+      </div>
+      <div class="modal-body mexc-order-body">
+        <div class="settings-field">
+          <label for="prune-before-date">Hapus dari Tanggal Ini ke Belakang (inklusif)</label>
+          <input id="prune-before-date" type="date" />
+          <small class="subtitle-sm" style="display:block; margin-top:3px;">Semua riwayat scan pada tanggal ini dan sebelumnya akan diperiksa.</small>
+        </div>
+        <div class="settings-field" style="margin-top: 8px;">
+          <label class="checkbox-label" style="display:flex; align-items:flex-start; gap:8px; cursor:pointer;">
+            <input id="prune-only-empty" type="checkbox" checked />
+            <span>
+              <strong>Hanya Scan Kosong (<code>setups_created = 0</code>)</strong>
+              <small class="subtitle-sm" style="display:block;">Disarankan: hanya menghapus scan tanpa setup. Seluruh <strong>Trade Setup &amp; Order MEXC</strong> tidak pernah ikut terhapus.</small>
+            </span>
+          </label>
+        </div>
+        <div id="prune-preview-info" class="mexc-submit-hint" style="margin-top: 10px;">Memeriksa jumlah data...</div>
+        <div class="mexc-modal-footer">
+          <span></span>
+          <div class="mexc-modal-footer-right">
+            <button type="button" id="btn-cancel-prune-runs" class="btn btn-secondary btn-sm">Batal</button>
+            <button type="button" id="btn-confirm-prune-runs" class="btn btn-danger btn-sm" disabled>Hapus Permanen</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261203a"></script>
+  <script src="/static/app.js?v=20261204a"></script>
 </body>
 </html>

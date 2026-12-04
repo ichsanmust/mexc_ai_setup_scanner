@@ -1148,9 +1148,12 @@ async function openScanEvaluationsModal(runId) {
       }, 1500);
     }
   } catch (err) {
-    document.getElementById("eval-modal-summary").textContent = err.message;
+    const isNotFound = /404|tidak ditemukan|not found/i.test(String(err?.message || ""));
+    document.getElementById("eval-modal-summary").textContent = isNotFound
+      ? "Data riwayat scan ini telah dihapus (pruned). Data Trade Setup & evaluasi performa tetap tersimpan utuh."
+      : err.message;
     document.getElementById("eval-modal-tbody").innerHTML =
-      `<tr><td colspan="5" class="empty-cell">Gagal memuat detail evaluasi.</td></tr>`;
+      `<tr><td colspan="5" class="empty-cell">${isNotFound ? "Riwayat scan telah dibersihkan (pruned)." : "Gagal memuat detail evaluasi."}</td></tr>`;
   }
 }
 
@@ -3317,7 +3320,7 @@ function selectSetup(setup) {
     const meta = resolveSetupStrategyMeta(setup);
     const runBadge = setup.scan_run_id
       ? `<button type="button" class="run-id-chip" id="btn-detail-run-chip" title="Klik untuk melihat detail Scan Run #${setup.scan_run_id}">Scan Run #${setup.scan_run_id}</button>`
-      : `<span class="badge badge-neutral">Tanpa Scan Run</span>`;
+      : `<span class="badge badge-neutral" title="Riwayat scan untuk setup ini telah dibersihkan (pruned) atau tidak tertaut">Riwayat Scan Dihapus</span>`;
     const runTimeStr = setup.scan_run_started_at
       ? ` &bull; <span class="subtitle-sm">${escapeHtml(formatJakartaDateTime(setup.scan_run_started_at))}</span>`
       : "";
@@ -5431,6 +5434,8 @@ function wireEvents() {
     state.runsPage = 1;
     runsRangePicker.applyPreset("this_month", true);
   });
+
+  wirePruneRunsModal();
 
   document.getElementById("runs-per-page").addEventListener("change", (e) => {
     state.runsPageSize = Number(e.target.value) || 10;
@@ -8430,3 +8435,143 @@ bootstrap().catch((err) => {
   showErrorBanner("Gagal Memuat Dashboard", err.message);
   showToast(err.message, true);
 });
+
+
+// --- Smart Prune Riwayat Scan Modal ---
+function wirePruneRunsModal() {
+  const openBtn = document.getElementById("btn-open-prune-runs");
+  const modal = document.getElementById("prune-runs-modal");
+  const closeBtn = document.getElementById("btn-close-prune-runs");
+  const cancelBtn = document.getElementById("btn-cancel-prune-runs");
+  const confirmBtn = document.getElementById("btn-confirm-prune-runs");
+  const dateInput = document.getElementById("prune-before-date");
+  const onlyEmptyCb = document.getElementById("prune-only-empty");
+  const previewEl = document.getElementById("prune-preview-info");
+  if (!openBtn || !modal || openBtn.dataset.bound) return;
+  openBtn.dataset.bound = "1";
+
+  const getDefaultBeforeDate = () => {
+    const d = new Date();
+    d.setDate(d.getDate() - 7);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+  };
+
+  let isDeleting = false;
+  let lastPreview = null;
+
+  const setBusy = (busy, labelText = "") => {
+    isDeleting = busy;
+    if (dateInput) dateInput.disabled = busy;
+    if (onlyEmptyCb) onlyEmptyCb.disabled = busy;
+    if (closeBtn) closeBtn.disabled = busy;
+    if (cancelBtn) cancelBtn.disabled = busy;
+    if (confirmBtn) {
+      confirmBtn.disabled = busy || !(lastPreview && lastPreview.runs_matched > 0);
+      if (busy) {
+        confirmBtn.innerHTML = `<span class="table-spinner" style="width:13px;height:13px;border-width:2px;display:inline-block;vertical-align:-2px;margin-right:6px;"></span>Menghapus...`;
+      }
+    }
+    if (busy && previewEl) {
+      previewEl.innerHTML =
+        `<span style="display:inline-flex;align-items:center;gap:8px;">` +
+        `<span class="table-spinner" style="width:14px;height:14px;border-width:2px;display:inline-block;flex-shrink:0;"></span>` +
+        `<span>${escapeHtml(labelText || "Sedang menghapus riwayat scan... Mohon tunggu, jangan tutup modal.")}</span>` +
+        `</span>`;
+    }
+  };
+
+  const refreshPreview = async () => {
+    if (isDeleting) return;
+    const beforeDate = dateInput?.value || "";
+    const onlyEmpty = onlyEmptyCb?.checked ?? true;
+    lastPreview = null;
+    if (!beforeDate) {
+      if (previewEl) previewEl.textContent = "Pilih tanggal batas terlebih dahulu.";
+      if (confirmBtn) confirmBtn.disabled = true;
+      return;
+    }
+    if (previewEl) {
+      previewEl.innerHTML =
+        `<span style="display:inline-flex;align-items:center;gap:8px;">` +
+        `<span class="table-spinner" style="width:14px;height:14px;border-width:2px;display:inline-block;flex-shrink:0;"></span>` +
+        `<span>Menghitung jumlah riwayat scan yang cocok...</span>` +
+        `</span>`;
+    }
+    if (confirmBtn) confirmBtn.disabled = true;
+    try {
+      const res = await apiRequest("/api/scanner/runs/prune", {
+        method: "POST",
+        body: JSON.stringify({
+          before_date: beforeDate,
+          tz_offset: new Date().getTimezoneOffset(),
+          only_empty: onlyEmpty,
+          dry_run: true,
+        }),
+      });
+      lastPreview = res;
+      if (previewEl) previewEl.textContent = res.message || "-";
+      if (confirmBtn) {
+        confirmBtn.disabled = !(res.runs_matched > 0);
+        confirmBtn.textContent = res.runs_matched > 0
+          ? `Hapus ${res.runs_matched} Scan Run`
+          : "Tidak Ada yang Dihapus";
+      }
+    } catch (err) {
+      if (previewEl) previewEl.textContent = `Gagal preview: ${err.message}`;
+      if (confirmBtn) confirmBtn.disabled = true;
+    }
+  };
+
+  const closeModal = () => {
+    if (isDeleting) return;
+    modal.classList.add("hidden");
+  };
+
+  openBtn.addEventListener("click", () => {
+    if (dateInput && !dateInput.value) dateInput.value = getDefaultBeforeDate();
+    if (onlyEmptyCb) onlyEmptyCb.checked = true;
+    modal.classList.remove("hidden");
+    refreshPreview();
+  });
+  closeBtn?.addEventListener("click", closeModal);
+  cancelBtn?.addEventListener("click", closeModal);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closeModal();
+  });
+  dateInput?.addEventListener("change", refreshPreview);
+  onlyEmptyCb?.addEventListener("change", refreshPreview);
+
+  confirmBtn?.addEventListener("click", async () => {
+    if (isDeleting) return;
+    const beforeDate = dateInput?.value || "";
+    const onlyEmpty = onlyEmptyCb?.checked ?? true;
+    if (!beforeDate) return;
+    const targetTxt = lastPreview
+      ? `Sedang menghapus ${lastPreview.runs_matched} Scan Run & ${lastPreview.evaluations_matched} baris evaluasi... Mohon tunggu.`
+      : "Sedang menghapus riwayat scan... Mohon tunggu.";
+    setBusy(true, targetTxt);
+    try {
+      const res = await apiRequest("/api/scanner/runs/prune", {
+        method: "POST",
+        body: JSON.stringify({
+          before_date: beforeDate,
+          tz_offset: new Date().getTimezoneOffset(),
+          only_empty: onlyEmpty,
+          dry_run: false,
+        }),
+      });
+      setBusy(false);
+      showToast(res.message || "Riwayat scan berhasil dibersihkan.");
+      closeModal();
+      state.runsPage = 1;
+      await Promise.all([loadScanRuns(), loadHealthAndStatus()]);
+    } catch (err) {
+      setBusy(false);
+      showToast(`Gagal membersihkan riwayat: ${err.message}`, true);
+      refreshPreview();
+    }
+  });
+}
