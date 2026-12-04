@@ -5,15 +5,30 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import ssl
 from contextlib import suppress
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import urlparse
 
 import websockets
 
+try:
+    import certifi
+except ImportError:  # pragma: no cover
+    certifi = None
+
 log = logging.getLogger(__name__)
 
 DEFAULT_MEXC_PUBLIC_WS_URL = "wss://contract.mexc.com/edge"
+
+
+def build_ws_ssl_context(ws_url: str) -> Optional[ssl.SSLContext]:
+    """Build TLS context backed by certifi CA bundle for wss:// (fixes macOS Python SSL certs)."""
+    if not str(ws_url or "").strip().lower().startswith("wss://"):
+        return None
+    if certifi is not None:
+        return ssl.create_default_context(cafile=certifi.where())
+    return ssl.create_default_context()
 
 ALLOWED_KLINE_INTERVALS = {
     "Min1",
@@ -334,6 +349,9 @@ class MexcPublicWsRelay:
             }
             if proxy_url:
                 connect_kwargs["proxy"] = proxy_url
+            ssl_ctx = build_ws_ssl_context(ws_url)
+            if ssl_ctx is not None:
+                connect_kwargs["ssl"] = ssl_ctx
 
             ping_task: Optional[asyncio.Task] = None
             try:

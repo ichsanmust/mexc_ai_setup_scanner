@@ -645,7 +645,7 @@ async def _sync_mexc_orders_for_setups(
                     )
                     setup.unrealized_pnl_pct = Decimal(f"{pnl_pct:.4f}") if pnl_pct is not None else None
 
-                    # 1) Detect partial close (holdVol reduced in MEXC app/web or via Auto TP 50% Limit)
+                    # 1) Sync live remaining holdVol & detect partial close in MEXC app/web or via Auto TP 50% Limit
                     partial_just_detected = False
                     curr_hold_vol = float(active_pos.get("holdVol") or 0.0)
                     raw_meta = dict(order.raw_response or {})
@@ -673,6 +673,9 @@ async def _sync_mexc_orders_for_setups(
                             at_dt=now,
                         )
                         setup.updated_at = now
+                    elif curr_hold_vol > 0 and raw_meta.get("synced_hold_vol") != curr_hold_vol:
+                        raw_meta["synced_hold_vol"] = curr_hold_vol
+                        order.raw_response = raw_meta
 
                     # 2) Sync Stop Loss moved to BEP directly from MEXC app/web
                     try:
@@ -882,6 +885,7 @@ async def _sync_mexc_orders_for_setups(
                         log.debug("Could not cancel remaining TP50 order %s: %s", order.tp50_order_id, cancel_exc)
                 raw = dict(order.raw_response or {})
                 raw["closed_position"] = hist_pos
+                raw["synced_hold_vol"] = 0.0
                 order.raw_response = raw
 
                 setup.status = new_status

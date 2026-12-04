@@ -739,6 +739,8 @@ class OrderExecutionOut(BaseModel):
     open_type: str
     leverage: int
     vol: float
+    remaining_vol: Optional[float] = None
+    remaining_pct: Optional[float] = None
     margin_usdt: float
     risk_usdt: float
     entry_price: float

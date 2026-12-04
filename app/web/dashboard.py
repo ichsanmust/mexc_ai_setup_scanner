@@ -45,7 +45,7 @@ from ..core.order_sizing import (
 from ..core.pipeline import scan_pipeline
 from ..core.runtime_settings import parse_selected_pairs, resolve_runtime_settings
 from ..core.secrets_crypto import encrypt_secret
-from ..core.telegram_notifier import test_telegram_connection
+from ..core.telegram_notifier import notify_mexc_position_closed, test_telegram_connection
 from ..core.tracker import check_open_setups, ensure_created_history, tracker_sync_lock
 from ..database import Base, SessionLocal, engine, get_db
 from ..models import AIModel, AppSetting, OrderExecution, ScanEvaluation, ScanRun, Strategy, TradeSetup, User, utcnow
@@ -1870,6 +1870,201 @@ async def cancel_setup_order(
     db.commit()
     db.refresh(order_row)
     return OrderExecutionOut.model_validate(order_row)
+
+
+@app.post("/api/setups/{setup_id}/order/close", response_model=OrderExecutionOut)
+async def close_setup_position(
+    setup_id: int,
+    db: Session = Depends(get_db),
+):
+    """Market-close 100% of the remaining open MEXC Futures position linked to a TradeSetup."""
+    rt_cfg = resolve_runtime_settings(db)
+    if not bool(rt_cfg["mexc_trading_enabled"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Live trading MEXC sedang nonaktif (aktifkan Live Trading di menu Settings).",
+        )
+
+    setup = db.get(TradeSetup, setup_id)
+    if not setup:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Setup tidak ditemukan.")
+
+    order_row = (
+        db.query(OrderExecution)
+        .filter(
+            OrderExecution.setup_id == setup.id,
+            OrderExecution.status.in_(("FILLED", "PARTIAL")),
+        )
+        .order_by(desc(OrderExecution.created_at))
+        .first()
+    )
+    if not order_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tidak ada posisi MEXC aktif (FILLED/PARTIAL) untuk setup ini.",
+        )
+
+    client = _build_mexc_private_client(rt_cfg)
+    if not client.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="MEXC API Key & Secret belum dikonfigurasi di Settings.",
+        )
+
+    expected_pos_type = 1 if order_row.side == "OPEN_LONG" else 2
+    close_side_int = 4 if order_row.side == "OPEN_LONG" else 2  # 4=close long, 2=close short
+    open_type_int = 1 if str(order_row.open_type or "ISOLATED").upper() == "ISOLATED" else 2
+
+    async with tracker_sync_lock:
+        close_resp: Any = None
+        closed_vol = 0.0
+        last_price = 0.0
+        hist_pos: dict[str, Any] | None = None
+        try:
+            async with client:
+                open_positions = await client.get_open_positions(order_row.symbol)
+                active_pos = None
+                for pos in open_positions:
+                    if not isinstance(pos, dict):
+                        continue
+                    sym_p = str(pos.get("symbol") or "").upper()
+                    pt = int(pos.get("positionType") or 0)
+                    hv = float(pos.get("holdVol") or 0.0)
+                    if sym_p == order_row.symbol.upper() and pt == expected_pos_type and hv > 0:
+                        active_pos = pos
+                        break
+
+                try:
+                    ticker = await client.get_ticker(order_row.symbol)
+                    last_price = float(ticker.get("lastPrice") or 0.0)
+                except Exception:
+                    last_price = float(order_row.avg_fill_price or order_row.entry_price)
+
+                if active_pos is not None:
+                    closed_vol = float(active_pos.get("holdVol") or 0.0)
+                    # Best-effort cancel remaining TP50 limit order if any
+                    if order_row.tp50_order_id and order_row.auto_tp50_executed_at is None:
+                        try:
+                            await client.cancel_order(order_row.tp50_order_id)
+                        except Exception as cancel_exc:
+                            log.debug("Could not cancel TP50 order %s before manual close: %s", order_row.tp50_order_id, cancel_exc)
+
+                    close_resp = await client.submit_order(
+                        symbol=order_row.symbol,
+                        price=last_price if last_price > 0 else float(order_row.entry_price),
+                        vol=closed_vol,
+                        side=close_side_int,
+                        order_type=5,  # MARKET close all remaining contracts
+                        open_type=open_type_int,
+                        leverage=int(order_row.leverage),
+                        external_oid=f"close_{setup.id}_{int(time.time() * 1000)}",
+                    )
+                    # Brief pause so MEXC settles closed position history
+                    await asyncio.sleep(0.6)
+
+                try:
+                    hist_list = await client.get_history_positions(order_row.symbol, page_size=5)
+                    for item in hist_list:
+                        if isinstance(item, dict) and int(item.get("positionType") or 0) == expected_pos_type:
+                            hist_pos = item
+                            break
+                except Exception as hist_exc:
+                    log.debug("Could not fetch MEXC history position after manual close for %s: %s", order_row.symbol, hist_exc)
+        except MexcPrivateError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Gagal menutup posisi di MEXC: {exc}",
+            ) from exc
+
+        now = utcnow()
+        eff_entry = float(order_row.avg_fill_price or setup.manual_entry_price or setup.entry_price)
+        close_px = float(
+            (hist_pos.get("closeAvgPrice") if hist_pos else None)
+            or last_price
+            or eff_entry
+        )
+        has_hist_pnl = bool(
+            hist_pos and (hist_pos.get("realised") is not None or hist_pos.get("closeProfitLoss") is not None)
+        )
+        realized_pnl = float(
+            (hist_pos.get("realised") if hist_pos and hist_pos.get("realised") is not None else None)
+            or (hist_pos.get("closeProfitLoss") if hist_pos else 0.0)
+            or 0.0
+        )
+        fee_usdt = abs(float((hist_pos.get("totalFee") if hist_pos else 0.0) or 0.0))
+
+        # Classify setup final status cleanly: BEP / CLOSED_MANUAL_TP / CLOSED_MANUAL_CL
+        is_long = setup.decision != "SHORT"
+        price_diff_pct = ((close_px - eff_entry) / eff_entry) if eff_entry > 0 else 0.0
+        favorable = price_diff_pct if is_long else -price_diff_pct
+        if has_hist_pnl:
+            bep_tol = max(0.05, fee_usdt * 1.5)
+            if abs(realized_pnl) <= bep_tol:
+                new_status = "BEP"
+            elif realized_pnl > 0:
+                new_status = "CLOSED_MANUAL_TP"
+            else:
+                new_status = "CLOSED_MANUAL_CL"
+        else:
+            if abs(favorable) <= 0.0015:
+                new_status = "BEP"
+            elif favorable > 0:
+                new_status = "CLOSED_MANUAL_TP"
+            else:
+                new_status = "CLOSED_MANUAL_CL"
+
+        order_row.status = "CLOSED"
+        order_row.avg_close_price = Decimal(f"{close_px:.8f}")
+        order_row.realized_pnl_usdt = Decimal(f"{realized_pnl:.8f}")
+        order_row.fee_usdt = Decimal(f"{fee_usdt:.8f}")
+        order_row.close_reason = "MANUAL_CLOSE"
+        order_row.closed_at = now
+        order_row.updated_at = now
+        raw = dict(order_row.raw_response or {})
+        raw["manual_close"] = close_resp
+        raw["closed_position"] = hist_pos
+        raw["synced_hold_vol"] = 0.0
+        order_row.raw_response = raw
+
+        setup.status = new_status
+        setup.resolved_price = Decimal(f"{close_px:.8f}")
+        setup.resolved_at = now
+        setup.unrealized_pnl_pct = None
+        setup.updated_at = now
+
+        vol_txt = f"{closed_vol:g} kontrak" if closed_vol > 0 else "posisi sudah tertutup di MEXC"
+        hist = ensure_created_history(setup)
+        hist.append(
+            {
+                "at": now.isoformat(),
+                "event": "MEXC_MANUAL_CLOSE",
+                "status": new_status,
+                "price": close_px,
+                "note": (
+                    f"Close Position penuh ke MEXC ({vol_txt}) @ {close_px:g} | "
+                    f"Status: {new_status} | Realized PnL: {realized_pnl:+.4f} USDT | Fee: {fee_usdt:.4f} USDT"
+                ),
+            }
+        )
+        setup.status_history = hist
+        db.commit()
+        db.refresh(order_row)
+
+        await notify_mexc_position_closed(
+            rt_cfg,
+            symbol=setup.symbol,
+            decision=setup.decision,
+            new_status=new_status,
+            close_reason="MANUAL_CLOSE",
+            close_price=close_px,
+            realized_pnl=realized_pnl,
+            fee_usdt=fee_usdt,
+        )
+        await ws_manager.broadcast(
+            "setup_updated",
+            {"setup_id": setup.id, "symbol": setup.symbol, "status": new_status},
+        )
+        return OrderExecutionOut.model_validate(order_row)
 
 
 @app.post("/api/scanner/run")

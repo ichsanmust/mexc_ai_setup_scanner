@@ -2286,6 +2286,15 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
     });
   });
 
+  tbody.querySelectorAll("button[data-mexc-close]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const id = Number(btn.dataset.mexcClose);
+      const found = state.setups.find((x) => x.id === id);
+      if (found) closeMexcPosition(found);
+    });
+  });
+
   tbody.querySelectorAll("button[data-edit-setup]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -7637,8 +7646,16 @@ function mexcOrderBadge(order) {
     return `<div style="margin-top:4px;"><span class="badge badge-mexc-pending" title="Order ID: ${escapeHtml(order.mexc_order_id || "-")}">MEXC: LIMIT PENDING</span></div>`;
   }
   if (st === "FILLED" || st === "PARTIAL") {
-    const lbl = order.order_type === "MARKET" ? "MEXC: MARKET FILLED" : "MEXC: FILLED";
-    return `<div style="margin-top:4px;"><span class="badge badge-mexc-filled" title="Fill: ${fmtPrice(order.avg_fill_price || order.entry_price)} | ID: ${escapeHtml(order.mexc_order_id || "-")}">${lbl}</span></div>`;
+    const origVol = Number(order.vol || 0);
+    const remVol = order.remaining_vol !== null && order.remaining_vol !== undefined ? Number(order.remaining_vol) : origVol;
+    const remPct = order.remaining_pct !== null && order.remaining_pct !== undefined
+      ? Number(order.remaining_pct)
+      : (origVol > 0 ? Math.round((remVol / origVol) * 1000) / 10 : 100);
+    const isPartial = st === "PARTIAL" || (origVol > 0 && remVol < origVol - 1e-9);
+    const lbl = isPartial
+      ? `MEXC: PARTIAL (${remVol}/${origVol} • ${remPct}%)`
+      : (order.order_type === "MARKET" ? "MEXC: MARKET FILLED" : "MEXC: FILLED");
+    return `<div style="margin-top:4px;"><span class="badge badge-mexc-filled" title="Fill: ${fmtPrice(order.avg_fill_price || order.entry_price)} | Sisa MEXC: ${remVol}/${origVol} kontrak (${remPct}%) | ID: ${escapeHtml(order.mexc_order_id || "-")}">${escapeHtml(lbl)}</span></div>`;
   }
   if (st === "CLOSED") {
     const pnl = order.realized_pnl_usdt !== null && order.realized_pnl_usdt !== undefined
@@ -7659,6 +7676,10 @@ function buildMexcRowActionBtn(setup) {
   if (ord && ord.status === "LIMIT_PENDING") {
     if (!acc.trading_enabled) return "";
     return `<button type="button" class="btn btn-danger btn-sm" data-mexc-cancel="${setup.id}" title="Batalkan Limit Order pending di MEXC">Cancel MEXC</button>`;
+  }
+  if (ord && ["FILLED", "PARTIAL"].includes(ord.status)) {
+    if (!acc.trading_enabled) return "";
+    return `<button type="button" class="btn btn-danger btn-sm" data-mexc-close="${setup.id}" title="Tutup penuh (100% Market Close) sisa posisi aktif di MEXC">Close MEXC</button>`;
   }
   const hasActiveOrder = ord && ["LIMIT_PENDING", "FILLED", "PARTIAL"].includes(ord.status);
   if (hasActiveOrder) return "";
@@ -7687,6 +7708,8 @@ function renderSetupMexcOrderBox(setup) {
   let actionsHtml = "";
   if (ord && ord.status === "LIMIT_PENDING" && acc?.trading_enabled) {
     actionsHtml = `<button type="button" id="btn-detail-mexc-cancel" class="btn btn-danger btn-sm">Cancel Order MEXC</button>`;
+  } else if (ord && ["FILLED", "PARTIAL"].includes(ord.status) && acc?.trading_enabled) {
+    actionsHtml = `<button type="button" id="btn-detail-mexc-close" class="btn btn-danger btn-sm">Close Position MEXC</button>`;
   } else if (canShowAction && (!ord || !["LIMIT_PENDING", "FILLED", "PARTIAL"].includes(ord.status))) {
     const lbl = setup.status === "ENTRY_HIT" ? "Market Order MEXC" : setup.status === "OPEN" ? "Limit Order MEXC" : "Order MEXC";
     actionsHtml = `<button type="button" id="btn-detail-mexc-order" class="btn btn-primary btn-sm">${lbl}</button>`;
@@ -7712,12 +7735,21 @@ function renderSetupMexcOrderBox(setup) {
               ? `<span class="badge badge-tp50-done">AUTO TP50+BEP DONE</span>`
               : `<span class="badge badge-bep" title="${ord.tp50_order_id ? `Limit TP50 ID: ${escapeHtml(ord.tp50_order_id)}` : "Menunggu posisi terisi / target TP50"}">AUTO TP50+BEP${ord.tp50_target_price ? ` @ ${fmtPrice(ord.tp50_target_price)}` : ""}</span>`)
           : "";
+    const origVol = Number(ord.vol || 0);
+    const remVol = ord.remaining_vol !== null && ord.remaining_vol !== undefined ? Number(ord.remaining_vol) : origVol;
+    const remPct = ord.remaining_pct !== null && ord.remaining_pct !== undefined
+      ? Number(ord.remaining_pct)
+      : (origVol > 0 ? Math.round((remVol / origVol) * 1000) / 10 : 100);
+    const posRemLine = ["FILLED", "PARTIAL"].includes(String(ord.status || "").toUpperCase())
+      ? `<div class="subtitle-sm">Sisa Posisi MEXC: <strong>${remVol} / ${origVol}</strong> kontrak (${remPct}%)</div>`
+      : "";
     bodyHtml = `
       <div class="mexc-order-compare-grid">
         <div class="mexc-compare-item">
           <span class="label">Order MEXC</span>
           <strong>${escapeHtml(ord.order_type)} ${escapeHtml(ord.open_type)} ${ord.leverage}x</strong>
-          <div class="subtitle-sm">Vol: ${Number(ord.vol)} &bull; ID: ${escapeHtml(ord.mexc_order_id || "-")}</div>
+          <div class="subtitle-sm">Vol Awal: ${origVol} &bull; ID: ${escapeHtml(ord.mexc_order_id || "-")}</div>
+          ${posRemLine}
           ${autoTp50Badge ? `<div style="margin-top:4px;">${autoTp50Badge}</div>` : ""}
         </div>
         <div class="mexc-compare-item">
@@ -7756,6 +7788,7 @@ function renderSetupMexcOrderBox(setup) {
 
   document.getElementById("btn-detail-mexc-order")?.addEventListener("click", () => openMexcOrderModal(setup));
   document.getElementById("btn-detail-mexc-cancel")?.addEventListener("click", () => cancelMexcOrder(setup));
+  document.getElementById("btn-detail-mexc-close")?.addEventListener("click", () => closeMexcPosition(setup));
 }
 
 function openMexcOrderModal(setup) {
@@ -8104,10 +8137,12 @@ async function submitMexcOrder() {
 }
 
 let _mexcCancelTargetSetup = null;
+let _mexcConfirmAction = "cancel"; // "cancel" | "close"
 
 function cancelMexcOrder(setup) {
   if (!setup) return;
   _mexcCancelTargetSetup = setup;
+  _mexcConfirmAction = "cancel";
   const modal = document.getElementById("confirm-cancel-mexc-modal");
   const msgEl = document.getElementById("confirm-cancel-mexc-msg");
   const detailEl = document.getElementById("confirm-cancel-mexc-detail");
@@ -8129,32 +8164,70 @@ function cancelMexcOrder(setup) {
   if (modal) modal.classList.remove("hidden");
 }
 
+function closeMexcPosition(setup) {
+  if (!setup) return;
+  _mexcCancelTargetSetup = setup;
+  _mexcConfirmAction = "close";
+  const modal = document.getElementById("confirm-cancel-mexc-modal");
+  const msgEl = document.getElementById("confirm-cancel-mexc-msg");
+  const detailEl = document.getElementById("confirm-cancel-mexc-detail");
+  const okBtn = document.getElementById("btn-confirm-cancel-mexc-ok");
+  const ord = setup.latest_order;
+  const origVol = ord ? Number(ord.vol || 0) : 0;
+  const remVol = ord && ord.remaining_vol !== null && ord.remaining_vol !== undefined ? Number(ord.remaining_vol) : origVol;
+  const remPct = ord && ord.remaining_pct !== null && ord.remaining_pct !== undefined ? Number(ord.remaining_pct) : 100;
+
+  if (msgEl) {
+    msgEl.innerHTML = `Tutup penuh (<strong>100% Market Close</strong>) posisi MEXC untuk <strong>${escapeHtml(setup.symbol)} (${escapeHtml(setup.decision)})</strong>?`;
+  }
+  if (detailEl) {
+    detailEl.textContent = ord
+      ? `Sisa Posisi MEXC: ${remVol} / ${origVol} kontrak (${remPct}%) • Entry: ${fmtPrice(ord.avg_fill_price || ord.entry_price)} • ${ord.open_type} ${ord.leverage}x — Status akan otomatis menjadi BEP / Manual TP / Manual CL.`
+      : `Setup #${setup.id}`;
+  }
+  if (okBtn) {
+    okBtn.disabled = false;
+    okBtn.textContent = "Ya, Close Position";
+  }
+  if (modal) modal.classList.remove("hidden");
+}
+
 function closeConfirmCancelMexcModal() {
   const modal = document.getElementById("confirm-cancel-mexc-modal");
   if (modal) modal.classList.add("hidden");
   _mexcCancelTargetSetup = null;
+  _mexcConfirmAction = "cancel";
 }
 
 async function executeCancelMexcOrder() {
   const setup = _mexcCancelTargetSetup;
   if (!setup) return;
+  const isClose = _mexcConfirmAction === "close";
   const okBtn = document.getElementById("btn-confirm-cancel-mexc-ok");
   if (okBtn) {
     okBtn.disabled = true;
-    okBtn.textContent = "Membatalkan...";
+    okBtn.textContent = isClose ? "Menutup Posisi..." : "Membatalkan...";
   }
   try {
-    await apiRequest(`/api/setups/${setup.id}/order/cancel`, { method: "POST" });
-    showToast(`Order MEXC ${setup.symbol} berhasil dibatalkan.`);
+    if (isClose) {
+      const closed = await apiRequest(`/api/setups/${setup.id}/order/close`, { method: "POST" });
+      const pnlVal = closed?.realized_pnl_usdt !== null && closed?.realized_pnl_usdt !== undefined
+        ? ` (PnL: ${Number(closed.realized_pnl_usdt) >= 0 ? "+" : ""}$${Number(closed.realized_pnl_usdt).toFixed(4)})`
+        : "";
+      showToast(`Posisi MEXC ${setup.symbol} berhasil ditutup penuh${pnlVal}.`);
+    } else {
+      await apiRequest(`/api/setups/${setup.id}/order/cancel`, { method: "POST" });
+      showToast(`Order MEXC ${setup.symbol} berhasil dibatalkan.`);
+    }
     closeConfirmCancelMexcModal();
-    await Promise.all([loadMexcAccountStatus(), loadSetups()]);
+    await Promise.all([loadMexcAccountStatus(), loadSetups(), loadAnalytics()]);
     const refreshed = state.setups.find((x) => x.id === setup.id);
     if (refreshed) selectSetup(refreshed);
   } catch (err) {
-    showToast(`Gagal membatalkan order MEXC: ${err.message}`, true);
+    showToast(`Gagal ${isClose ? "menutup posisi" : "membatalkan order"} MEXC: ${err.message}`, true);
     if (okBtn) {
       okBtn.disabled = false;
-      okBtn.textContent = "Ya, Batalkan Order";
+      okBtn.textContent = isClose ? "Ya, Close Position" : "Ya, Batalkan Order";
     }
   }
 }

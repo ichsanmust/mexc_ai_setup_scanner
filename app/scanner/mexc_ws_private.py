@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable, Optional
 import websockets
 
 from .mexc_private import build_signature
-from .mexc_ws_public import DEFAULT_MEXC_PUBLIC_WS_URL, derive_mexc_ws_url
+from .mexc_ws_public import DEFAULT_MEXC_PUBLIC_WS_URL, build_ws_ssl_context, derive_mexc_ws_url
 
 log = logging.getLogger(__name__)
 
@@ -227,6 +227,9 @@ class MexcPrivateWsClient:
             }
             if proxy_url:
                 connect_kwargs["proxy"] = proxy_url
+            ssl_ctx = build_ws_ssl_context(ws_url)
+            if ssl_ctx is not None:
+                connect_kwargs["ssl"] = ssl_ctx
 
             ping_task: Optional[asyncio.Task] = None
             try:
