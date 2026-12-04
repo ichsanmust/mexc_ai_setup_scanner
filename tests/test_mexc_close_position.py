@@ -165,3 +165,133 @@ def test_close_position_endpoint_full_closes_remaining_and_classifies_status(
     refreshed = db.get(TradeSetup, setup.id)
     assert refreshed.status == expected_status
     assert tg_calls and tg_calls[0]["new_status"] == expected_status
+
+
+def _seed_open_setup(db, *, symbol="SOL_USDT", strategy="TREND_PULLBACK", decision="LONG"):
+    now = utcnow()
+    setup = TradeSetup(
+        symbol=symbol,
+        strategy_used=strategy,
+        decision=decision,
+        market_regime="TRENDING_UP",
+        entry_type="LIMIT",
+        entry_price=Decimal("100.0"),
+        stop_loss=Decimal("95.0"),
+        take_profit=Decimal("110.0"),
+        risk_reward_ratio=Decimal("2.0"),
+        confidence=82,
+        invalidation_reason="SL tembus",
+        rationale="Test open setup",
+        status="OPEN",
+        expires_at=now + timedelta(hours=12),
+        features_snapshot={},
+        ai_payload={},
+    )
+    db.add(setup)
+    db.commit()
+    db.refresh(setup)
+    return setup
+
+
+class _FakeMexcSyncClient:
+    def __init__(self, *, open_positions=None, stop_orders=None, open_orders=None):
+        self.is_configured = True
+        self._open_positions = open_positions or []
+        self._stop_orders = stop_orders or []
+        self._open_orders = open_orders or []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return None
+
+    async def get_open_positions(self, symbol=None):
+        return self._open_positions
+
+    async def get_stop_orders(self, symbol, is_finished=0):
+        return self._stop_orders
+
+    async def get_open_orders(self, symbol, page_size=20):
+        return self._open_orders
+
+
+def test_sync_from_mexc_links_open_position_and_blocks_duplicate_strategy(api_client, db_session, monkeypatch):
+    db, _, _ = db_session
+    setup_a = _seed_open_setup(db, symbol="SOL_USDT", strategy="TREND_PULLBACK", decision="LONG")
+    setup_b = _seed_open_setup(db, symbol="SOL_USDT", strategy="BREAKOUT_MOMENTUM", decision="LONG")
+
+    fake = _FakeMexcSyncClient(
+        open_positions=[
+            {
+                "symbol": "SOL_USDT",
+                "positionType": 1,
+                "holdVol": 30,
+                "openAvgPrice": 100.25,
+                "leverage": 10,
+                "openType": 1,
+                "im": 30.5,
+                "positionId": "777888",
+            }
+        ],
+        stop_orders=[
+            {"id": "so_99", "positionType": 1, "stopLossPrice": 95.5, "takeProfitPrice": 111.0}
+        ],
+    )
+    monkeypatch.setattr(dash_mod, "_build_mexc_private_client", lambda rt_cfg: fake)
+
+    # Link to Setup A (works even without skipping Setup B!)
+    res_a = api_client.post(f"/api/setups/{setup_a.id}/order/sync")
+    assert res_a.status_code == 200
+    body = res_a.json()
+    assert body["status"] == "FILLED"
+    assert body["vol"] == 30.0
+    assert body["remaining_vol"] == 30.0
+    assert body["remaining_pct"] == 100.0
+    assert body["avg_fill_price"] == 100.25
+    assert body["stop_loss"] == 95.5
+    assert body["take_profit"] == 111.0
+
+    db.expire_all()
+    assert db.get(TradeSetup, setup_a.id).status == "ENTRY_HIT"
+
+    # Trying to link the same MEXC position to Setup B is blocked with 409 Conflict
+    res_b = api_client.post(f"/api/setups/{setup_b.id}/order/sync")
+    assert res_b.status_code == 409
+
+
+def test_sync_from_mexc_links_pending_limit_order_and_404_when_none(api_client, db_session, monkeypatch):
+    db, _, _ = db_session
+    setup_a = _seed_open_setup(db, symbol="ETH_USDT", strategy="TREND_PULLBACK", decision="SHORT")
+    setup_b = _seed_open_setup(db, symbol="BTC_USDT", strategy="TREND_PULLBACK", decision="LONG")
+
+    fake_pending = _FakeMexcSyncClient(
+        open_positions=[],
+        open_orders=[
+            {
+                "orderId": "ord_limit_555",
+                "symbol": "ETH_USDT",
+                "side": 3,  # OPEN_SHORT
+                "vol": 15,
+                "price": 3200.0,
+                "leverage": 5,
+                "openType": 1,
+                "orderMargin": 48.0,
+            }
+        ],
+    )
+    monkeypatch.setattr(dash_mod, "_build_mexc_private_client", lambda rt_cfg: fake_pending)
+
+    res = api_client.post(f"/api/setups/{setup_a.id}/order/sync")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "LIMIT_PENDING"
+    assert body["mexc_order_id"] == "ord_limit_555"
+    assert body["vol"] == 15.0
+    assert body["entry_price"] == 3200.0
+
+    # Nothing on MEXC for BTC_USDT LONG -> 404
+    fake_empty = _FakeMexcSyncClient(open_positions=[], open_orders=[])
+    monkeypatch.setattr(dash_mod, "_build_mexc_private_client", lambda rt_cfg: fake_empty)
+    res_404 = api_client.post(f"/api/setups/{setup_b.id}/order/sync")
+    assert res_404.status_code == 404

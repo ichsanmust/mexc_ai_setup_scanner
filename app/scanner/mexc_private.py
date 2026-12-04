@@ -395,6 +395,16 @@ class MexcPrivateClient:
         data = await self._request("GET", f"/api/v1/private/order/get/{order_id}")
         return data if isinstance(data, dict) else {}
 
+    async def get_open_orders(self, symbol: str, page_size: int = 20) -> list[dict[str, Any]]:
+        """Fetch active pending open orders for a symbol (`GET /api/v1/private/order/list/open_orders/{symbol}`)."""
+        sym = symbol.strip().upper()
+        data = await self._request(
+            "GET",
+            f"/api/v1/private/order/list/open_orders/{sym}",
+            params={"page_num": 1, "page_size": int(page_size)},
+        )
+        return data if isinstance(data, list) else []
+
     async def get_stop_orders(self, symbol: str, is_finished: int = 0) -> list[dict[str, Any]]:
         """Fetch active TP/SL stop orders for a symbol (`GET /api/v1/private/stoporder/list/orders`)."""
         data = await self._request(

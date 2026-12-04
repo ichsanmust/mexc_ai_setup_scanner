@@ -2067,6 +2067,271 @@ async def close_setup_position(
         return OrderExecutionOut.model_validate(order_row)
 
 
+@app.post("/api/setups/{setup_id}/order/sync", response_model=OrderExecutionOut)
+async def sync_setup_order_from_mexc(
+    setup_id: int,
+    db: Session = Depends(get_db),
+):
+    """Link an existing open position or pending LIMIT order on MEXC (same symbol + direction) to this TradeSetup."""
+    setup = db.get(TradeSetup, setup_id)
+    if not setup:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Setup tidak ditemukan.")
+
+    if setup.status not in ("OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Setup berstatus {setup.status} tidak dapat ditautkan ke posisi/order MEXC.",
+        )
+
+    existing_own = (
+        db.query(OrderExecution)
+        .filter(
+            OrderExecution.setup_id == setup.id,
+            OrderExecution.status.in_(("LIMIT_PENDING", "FILLED", "PARTIAL")),
+        )
+        .first()
+    )
+    if existing_own:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Setup ini sudah tertaut ke order/posisi MEXC (status: {existing_own.status}).",
+        )
+
+    rt_cfg = resolve_runtime_settings(db)
+    client = _build_mexc_private_client(rt_cfg)
+    if not client.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="MEXC API Key & Secret belum dikonfigurasi di Settings.",
+        )
+
+    is_long = str(setup.decision or "LONG").upper() != "SHORT"
+    expected_side_str = "OPEN_LONG" if is_long else "OPEN_SHORT"
+    expected_pos_type = 1 if is_long else 2
+    expected_order_side_int = 1 if is_long else 3
+
+    async with tracker_sync_lock:
+        try:
+            async with client:
+                open_positions = await client.get_open_positions(setup.symbol)
+                active_pos = None
+                for pos in open_positions:
+                    if not isinstance(pos, dict):
+                        continue
+                    sym_p = str(pos.get("symbol") or "").upper()
+                    pt = int(pos.get("positionType") or 0)
+                    hv = float(pos.get("holdVol") or 0.0)
+                    if sym_p == setup.symbol.upper() and pt == expected_pos_type and hv > 0:
+                        active_pos = pos
+                        break
+
+                stop_orders: list[dict[str, Any]] = []
+                pending_orders: list[dict[str, Any]] = []
+                if active_pos is not None:
+                    try:
+                        stop_orders = await client.get_stop_orders(setup.symbol, is_finished=0)
+                    except Exception as exc:
+                        log.debug("Sync could not fetch stop orders for %s: %s", setup.symbol, exc)
+                else:
+                    try:
+                        pending_orders = await client.get_open_orders(setup.symbol, page_size=20)
+                    except Exception as exc:
+                        log.debug("Sync could not fetch open orders for %s: %s", setup.symbol, exc)
+        except MexcPrivateError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Gagal membaca posisi/order dari MEXC: {exc}",
+            ) from exc
+
+        now = utcnow()
+
+        # Priority 1: Link active open position on MEXC
+        if active_pos is not None:
+            dup_pos = (
+                db.query(OrderExecution)
+                .filter(
+                    OrderExecution.symbol == setup.symbol,
+                    OrderExecution.side == expected_side_str,
+                    OrderExecution.status.in_(("FILLED", "PARTIAL")),
+                )
+                .first()
+            )
+            if dup_pos:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Posisi {setup.symbol} ({setup.decision}) di MEXC sudah tertaut ke Setup #{dup_pos.setup_id}.",
+                )
+
+            hold_vol = float(active_pos.get("holdVol") or 0.0)
+            entry_px = float(
+                active_pos.get("openAvgPrice")
+                or active_pos.get("holdAvgPrice")
+                or setup.manual_entry_price
+                or setup.entry_price
+            )
+            leverage = max(1, int(active_pos.get("leverage") or 1))
+            open_type_str = "CROSS" if int(active_pos.get("openType") or 1) == 2 else "ISOLATED"
+            margin_usdt = float(active_pos.get("im") or active_pos.get("oim") or 0.0)
+            pos_id = str(active_pos.get("positionId") or "")
+
+            sl_px = float(setup.stop_loss)
+            tp_px = float(setup.take_profit)
+            stop_oid: Optional[str] = None
+            for so in stop_orders:
+                if not isinstance(so, dict):
+                    continue
+                so_pt = int(so.get("positionType") or 0)
+                if so_pt in (0, expected_pos_type):
+                    if float(so.get("stopLossPrice") or 0.0) > 0:
+                        sl_px = float(so["stopLossPrice"])
+                    if float(so.get("takeProfitPrice") or 0.0) > 0:
+                        tp_px = float(so["takeProfitPrice"])
+                    stop_oid = str(so.get("id") or so.get("orderId") or "") or None
+                    break
+
+            order_row = OrderExecution(
+                setup_id=setup.id,
+                external_oid=f"sync_pos_{setup.id}_{int(time.time() * 1000)}",
+                symbol=setup.symbol,
+                side=expected_side_str,
+                order_type="MARKET",
+                open_type=open_type_str,
+                leverage=leverage,
+                vol=Decimal(f"{hold_vol:.8f}"),
+                margin_usdt=Decimal(f"{margin_usdt:.8f}"),
+                risk_usdt=Decimal("0"),
+                entry_price=Decimal(f"{entry_px:.8f}"),
+                avg_fill_price=Decimal(f"{entry_px:.8f}"),
+                stop_loss=Decimal(f"{sl_px:.8f}"),
+                take_profit=Decimal(f"{tp_px:.8f}"),
+                mexc_order_id=(f"pos:{pos_id}" if pos_id else None),
+                mexc_stop_order_id=stop_oid,
+                status="FILLED",
+                filled_at=now,
+                raw_response={
+                    "synced_from_mexc": True,
+                    "synced_hold_vol": hold_vol,
+                    "open_position": active_pos,
+                },
+            )
+            db.add(order_row)
+
+            setup.manual_entry_price = Decimal(f"{entry_px:.8f}")
+            setup.entry_hit_at = setup.entry_hit_at or now
+            if setup.status == "OPEN":
+                setup.status = "ENTRY_HIT"
+            hist = ensure_created_history(setup)
+            hist.append(
+                {
+                    "at": now.isoformat(),
+                    "event": "MEXC_SYNCED_POSITION",
+                    "status": setup.status,
+                    "price": entry_px,
+                    "note": (
+                        f"Posisi aktif MEXC ditautkan: {hold_vol:g} kontrak ({open_type_str} {leverage}x) "
+                        f"@ {entry_px:g}"
+                    ),
+                }
+            )
+            setup.status_history = hist
+            setup.updated_at = now
+            db.commit()
+            db.refresh(order_row)
+
+            await ws_manager.broadcast(
+                "setup_updated",
+                {"setup_id": setup.id, "symbol": setup.symbol, "status": setup.status},
+            )
+            return OrderExecutionOut.model_validate(order_row)
+
+        # Priority 2: Link pending LIMIT order on MEXC
+        linked_oids = {
+            str(r[0])
+            for r in db.query(OrderExecution.mexc_order_id)
+            .filter(
+                OrderExecution.symbol == setup.symbol,
+                OrderExecution.status == "LIMIT_PENDING",
+                OrderExecution.mexc_order_id.isnot(None),
+            )
+            .all()
+        }
+        matched_order = None
+        for ord_item in pending_orders:
+            if not isinstance(ord_item, dict):
+                continue
+            if int(ord_item.get("side") or 0) != expected_order_side_int:
+                continue
+            oid = str(ord_item.get("orderId") or ord_item.get("id") or "")
+            if not oid or oid in linked_oids:
+                continue
+            matched_order = ord_item
+            break
+
+        if matched_order is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=(
+                    f"Tidak ditemukan posisi aktif maupun Limit Order pending (yang belum tertaut) di MEXC "
+                    f"untuk {setup.symbol} ({setup.decision})."
+                ),
+            )
+
+        oid = str(matched_order.get("orderId") or matched_order.get("id") or "")
+        vol_ord = float(matched_order.get("vol") or 0.0)
+        entry_px = float(matched_order.get("price") or setup.entry_price)
+        leverage = max(1, int(matched_order.get("leverage") or 1))
+        open_type_str = "CROSS" if int(matched_order.get("openType") or 1) == 2 else "ISOLATED"
+        margin_usdt = float(matched_order.get("orderMargin") or matched_order.get("usedMargin") or 0.0)
+        sl_px = float(matched_order.get("stopLossPrice") or setup.stop_loss)
+        tp_px = float(matched_order.get("takeProfitPrice") or setup.take_profit)
+
+        order_row = OrderExecution(
+            setup_id=setup.id,
+            external_oid=f"sync_ord_{setup.id}_{int(time.time() * 1000)}",
+            symbol=setup.symbol,
+            side=expected_side_str,
+            order_type="LIMIT",
+            open_type=open_type_str,
+            leverage=leverage,
+            vol=Decimal(f"{vol_ord:.8f}"),
+            margin_usdt=Decimal(f"{margin_usdt:.8f}"),
+            risk_usdt=Decimal("0"),
+            entry_price=Decimal(f"{entry_px:.8f}"),
+            stop_loss=Decimal(f"{sl_px:.8f}"),
+            take_profit=Decimal(f"{tp_px:.8f}"),
+            mexc_order_id=oid,
+            status="LIMIT_PENDING",
+            raw_response={
+                "synced_from_mexc": True,
+                "open_order": matched_order,
+            },
+        )
+        db.add(order_row)
+        hist = ensure_created_history(setup)
+        hist.append(
+            {
+                "at": now.isoformat(),
+                "event": "MEXC_SYNCED_ORDER",
+                "status": setup.status,
+                "price": entry_px,
+                "note": (
+                    f"LIMIT Order pending MEXC ditautkan: {vol_ord:g} kontrak ({open_type_str} {leverage}x) "
+                    f"@ {entry_px:g} (id={oid})"
+                ),
+            }
+        )
+        setup.status_history = hist
+        setup.updated_at = now
+        db.commit()
+        db.refresh(order_row)
+
+        await ws_manager.broadcast(
+            "setup_updated",
+            {"setup_id": setup.id, "symbol": setup.symbol, "status": setup.status},
+        )
+        return OrderExecutionOut.model_validate(order_row)
+
+
 @app.post("/api/scanner/run")
 async def trigger_scan_now(
     background_tasks: BackgroundTasks,

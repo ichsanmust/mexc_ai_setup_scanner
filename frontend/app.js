@@ -7697,7 +7697,7 @@ function renderSetupMexcOrderBox(setup) {
   if (!box) return;
   const acc = state.mexcAccount;
   const ord = setup ? setup.latest_order : null;
-  const canShowAction = acc && acc.configured && ["OPEN", "ENTRY_HIT", "EXTENDED"].includes(setup.status);
+  const canShowAction = acc && acc.configured && ["OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN"].includes(setup.status);
 
   if (!ord && !canShowAction) {
     box.classList.add("hidden");
@@ -7711,8 +7711,13 @@ function renderSetupMexcOrderBox(setup) {
   } else if (ord && ["FILLED", "PARTIAL"].includes(ord.status) && acc?.trading_enabled) {
     actionsHtml = `<button type="button" id="btn-detail-mexc-close" class="btn btn-danger btn-sm">Close Position MEXC</button>`;
   } else if (canShowAction && (!ord || !["LIMIT_PENDING", "FILLED", "PARTIAL"].includes(ord.status))) {
-    const lbl = setup.status === "ENTRY_HIT" ? "Market Order MEXC" : setup.status === "OPEN" ? "Limit Order MEXC" : "Order MEXC";
-    actionsHtml = `<button type="button" id="btn-detail-mexc-order" class="btn btn-primary btn-sm">${lbl}</button>`;
+    const syncBtn = `<button type="button" id="btn-detail-mexc-sync" class="btn btn-secondary btn-sm" title="Tautkan posisi aktif atau Limit Order yang sudah Anda buka langsung di aplikasi/web MEXC">Tautkan dari MEXC</button>`;
+    if (["OPEN", "ENTRY_HIT", "EXTENDED"].includes(setup.status)) {
+      const lbl = setup.status === "ENTRY_HIT" ? "Market Order MEXC" : setup.status === "OPEN" ? "Limit Order MEXC" : "Order MEXC";
+      actionsHtml = `${syncBtn}<button type="button" id="btn-detail-mexc-order" class="btn btn-primary btn-sm">${lbl}</button>`;
+    } else {
+      actionsHtml = syncBtn;
+    }
   }
 
   let bodyHtml = "";
@@ -7789,6 +7794,32 @@ function renderSetupMexcOrderBox(setup) {
   document.getElementById("btn-detail-mexc-order")?.addEventListener("click", () => openMexcOrderModal(setup));
   document.getElementById("btn-detail-mexc-cancel")?.addEventListener("click", () => cancelMexcOrder(setup));
   document.getElementById("btn-detail-mexc-close")?.addEventListener("click", () => closeMexcPosition(setup));
+  document.getElementById("btn-detail-mexc-sync")?.addEventListener("click", () => syncMexcOrderForSetup(setup));
+}
+
+async function syncMexcOrderForSetup(setup) {
+  if (!setup) return;
+  const btn = document.getElementById("btn-detail-mexc-sync");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Menautkan...";
+  }
+  try {
+    const res = await apiRequest(`/api/setups/${setup.id}/order/sync`, { method: "POST" });
+    const info = res.status === "FILLED"
+      ? `Posisi aktif ${setup.symbol} (${Number(res.vol)} kontrak @ ${fmtPrice(res.avg_fill_price || res.entry_price)}) berhasil ditautkan!`
+      : `LIMIT Order ${setup.symbol} (${Number(res.vol)} kontrak @ ${fmtPrice(res.entry_price)}) berhasil ditautkan!`;
+    showToast(info);
+    await Promise.all([loadMexcAccountStatus(), loadSetups()]);
+    const refreshed = state.setups.find((x) => x.id === setup.id);
+    if (refreshed) selectSetup(refreshed);
+  } catch (err) {
+    showToast(err.message || "Gagal menautkan dari MEXC", true);
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Tautkan dari MEXC";
+    }
+  }
 }
 
 function openMexcOrderModal(setup) {
