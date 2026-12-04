@@ -6,7 +6,7 @@ Aplikasi lokal berbasis Python untuk memindai peluang trading **Crypto Futures d
 
 ## Fitur Utama
 
-- **Public Market Data & Opsional Private Futures Order Execution:** Mengambil kontrak USDT-M aktif, ticker 24 jam (`lastPrice`, `fairPrice`, `indexPrice`, `fundingRate`, `holdVol`, dll.), dan candlestick multi-timeframe (`HTF` & `LTF`) dari `https://contract.mexc.com/api/v1/contract/...`. Jika `MEXC_API_KEY` & `MEXC_API_SECRET` dikonfigurasi di `.env`, mendukung preview position sizing (`vol`/`priceUnit`/Slippage Guard), eksekusi **Limit Order**, **Market Order**, **Cancel Order**, **Pindah SL ke BEP** yang tersinkron ke MEXC, serta sinkronisasi 2-arah di Outcome Tracker (lihat [Bagian 7](#7-integrasi-mexc-private-futures-api-aturan-keamanan--sinkronisasi)). *(Catatan: MEXC public REST tidak menyediakan feed likuidasi; crowding/potensi squeeze dievaluasi dari `funding_rate` + `open_interest_hold_vol`.)*
+- **Public Market Data, Realtime WebSocket & Opsional Private Futures Order Execution:** Mengambil kontrak USDT-M aktif, ticker 24 jam (`lastPrice`, `fairPrice`, `indexPrice`, `fundingRate`, `holdVol`, dll.), dan candlestick multi-timeframe (`HTF` & `LTF`) dari `https://contract.mexc.com/api/v1/contract/...`, serta mendukung **Realtime WebSocket** (`/ws/events` + relay ke `wss://contract.mexc.com/edge`) untuk live candlestick chart (`push.kline`), live PnL % setup aktif (`push.ticker`), progress scan, dan event order/posisi/saldo privat MEXC (`push.personal.*`). Kredensial `MEXC API Key` & `MEXC API Secret` serta batas risiko disimpan **100% di database MySQL (`app_settings`, terenkripsi Fernet, tanpa fallback `.env`)** dan dapat dikelola langsung dari menu **Settings** (lihat [Bagian 7](#7-integrasi-mexc-private-futures-api-aturan-keamanan--sinkronisasi)). *(Catatan: MEXC public REST tidak menyediakan feed likuidasi; crowding/potensi squeeze dievaluasi dari `funding_rate` + `open_interest_hold_vol`.)*
 - **Deterministic Feature Builder:** Menghitung indikator murni dari **candle yang sudah close** (`forming_candle` dipisah sebagai konteks berjalan): EMA 21/50/200 (`ema21_slope_pct`, `ema50_slope_pct`), RSI 14, `prev_rsi14`, **ADX 14 (`adx14`, `plus_di14`, `minus_di14`, `adx_state`) & Choppiness Index 14 (`chop14`)**, **Daily VWAP (`daily_vwap`, `dist_to_vwap_pct`) & Previous Day High/Low (`pdh`, `pdl`)**, ATR 14, Volume MA20 & `volume_ratio`, `compression_ratio`, **DSS Bressert (`10 9 5`, meliputi `dss`, `prev_dss`, `dss_signal`, `prev_dss_signal`, `dss_cross_up`, `dss_cross_down`)**, 3 candle terakhir detail (`recent_candles`) + 15 candle ringkas (`compact_candles_15`), pivot & **S/R Clustering** (`recent_swing_high/low`, `prior_swing_high/low`, `swept_prior_high/low`, `structure_bias`, `nearest_support/resistance`, `nearest_support_touches`/`nearest_resistance_touches`, `support_zones`/`resistance_zones`, `support_is_fallback`/`resistance_is_fallback`), normalisasi OI & basis (`open_interest_usdt`, `oi_to_volume_ratio`, `oi_delta_pct`, `oi_delta_minutes`, `funding_rate_pct`, `funding_extreme`, `mark_index_basis_pct`, `last_fair_diff_pct`), konteks sesi & funding (`session_context`: `ASIA`/`LONDON`/`NY_OVERLAP`/`NY_LATE`, `minutes_to_funding`, `funding_imminent`), ringkasan **Orderbook Depth** (`orderbook`: `spread_pct`, `imbalance_ratio`, `book_bias` khusus kandidat lolos prescreen), **`level_candidates`** (kandidat SL/TP & R:R deterministik), serta konteks pasar global **`market_context.btc` & `relative_strength_vs_btc`** (`rs_1h_pct`, `rs_4h_pct`, `rs_bias`).
 - **Per-Strategy Timeframe, Candles & Expiry:** Setiap strategi aktif (baik 1 maupun multi-strategi) otomatis memakai `suggested_htf`, `suggested_ltf`, `suggested_kline_limit`, dan `suggested_expiry_hours` masing-masing dari tabel `strategies` (penarikan kline MEXC terdeduplikasi per `(symbol, interval)` agar hemat request). Pre-filter `Min/Max ATR (%)` memakai baseline `Min15` yang otomatis diskalakan `√(interval/15m)` sesuai LTF strategi.
 - **Strategy Registry di MySQL (`strategies`):**
@@ -177,15 +177,18 @@ Setelah aplikasi berjalan pada port default `8001`:
    - Melalui **Kelola Strategi & Prompt Aturan AI**, Anda dapat menambah strategi baru (`+ Tambah Strategi Baru` atau **Import JSON**), mengubah kode nama (mis. `_SWING`/`_SCALP`), `trade_style`, estimasi **lama trade (`holding_period`)**, `HTF`, `LTF`, `Candles (suggested_kline_limit)`, `Setup Expiry (suggested_expiry_hours)`, `min_rr`, serta `prompt_text`.
 
 ### C. Kontrol Chart, Mengelola Setup & Evaluasi
-- Klik baris setup di tabel untuk melihat chart Candlestick + Volume + EMA 21/50/200 + **DSS Bressert (`10 9 5 80 20 60`)** dalam waktu **WIB (`Asia/Jakarta`)** dan presisi harga otomatis hingga `10` desimal:
+- Klik baris setup di tabel untuk melihat chart Candlestick + Volume + EMA 21/50/200 + **DSS Bressert (`10 9 5 80 20 60`)** dalam waktu **WIB (`Asia/Jakarta`)** dan presisi harga otomatis hingga `10` desimal. Dropdown **Live** pada chart default di **`Realtime (WS)`** (streaming langsung `push.kline` MEXC via backend relay dengan auto-fallback REST 5 detik jika koneksi WS terputus; tersedia juga pilihan manual `REST (5/10/30 detik)` atau `Off`):
   - **`Mode Biasa`**: drag bebas chart atas/bawah/kiri/kanan + garis horizontal penuh `ENTRY`, `STOP LOSS`, `TAKE PROFIT` (klik **`Auto Fit`** untuk pas-kan ulang skala).
   - **`Kotak Setup`**: tampilan *view-only* kotak posisi Long/Short langsung dari Entry (AI/Manual), SL, dan TP setup (menggantikan garis penuh; arahkan kursor ke kotak untuk melihat **rasio R:R**).
   - **`Mode Gambar`**: klik/drag di chart (atau klik **`↺ Dari Setup`**) untuk membuat 1 kotak posisi yang bisa digeser level Entry/SL/TP-nya (otomatis mengikuti arah LONG/SHORT setup; saat menggeser TP/SL/Entry muncul **garis bantu horizontal + label harga live di sisi kanan**), lalu klik **Terapkan ke Taken** untuk menyalin nilainya ke modal status, atau hapus lewat **`× Hapus (Del)`** / tombol keyboard **`Delete`**.
 - Gunakan tombol **View Chart** di baris setup untuk langsung *slide down* ke chart, tombol **↑ Daftar Setup** di header chart untuk kembali ke atas, serta tombol **Skip** atau **Edit Status / Close** (untuk `MANUAL_TAKEN`, isi `manual_entry_price`, **Pindah SL ke BEP**, sesuaikan SL/TP baru, atau tutup manual `CLOSED_MANUAL_TP` / `CLOSED_MANUAL_CL`).
 - Klik ikon **`i`** di sebelah *Daftar Setup Trading* untuk melihat Legend status, dan klik **Run ID (`Run #...` / `#...`)** atau **Detail Evaluasi** untuk membuka popup settingan snapshot scan & evaluasi tiap pair.
 
-### Cara Kerja Outcome Tracker & Daftar 11 Status Setup
-Background tracker ([app/core/tracker.py](app/core/tracker.py)) berjalan otomatis setiap `tracker_interval_seconds` (default `60` detik, minimum `15` detik; tetap berjalan walau mode Auto Scan diset ke Manual), dan bisa dijalankan kapan saja lewat tombol **Check Outcomes** (`POST /api/tracker/run`).
+### Cara Kerja Outcome Tracker (Hybrid WebSocket & REST) & Daftar 11 Status Setup
+Background tracker ([app/core/tracker.py](app/core/tracker.py)) mendukung 2 mode melalui pengaturan **Mode Tracker (`tracker_mode`)** di menu Settings:
+- **`LIVE` *(default)***: Memantau harga setup aktif secara realtime via **MEXC Public Ticker WS** (`sub.ticker`, memperbarui **Pnl Persentase** secara live di tabel setup dan langsung memicu evaluasi terkunci saat harga menyentuh Entry/TP/SL) serta mendengar event order/posisi/saldo dari **MEXC Private WS** (`push.personal.order`, `push.personal.position`, `push.personal.stop.order`, `push.personal.asset`). Loop REST berkala sesuai `tracker_interval_seconds` (default `60` detik, minimum `15` detik) tetap aktif sebagai *safety-net* rekonsiliasi.
+- **`INTERVAL`**: Hanya menjalankan loop REST berkala sesuai `tracker_interval_seconds` tanpa WebSocket tracker.
+- Tombol **Check Outcomes** (`POST /api/tracker/run`) tetap tersedia kapan saja untuk pengecekan manual (label otomatis menampilkan `Check Outcomes (Live • 60s)` atau `Check Outcomes (60s)`). Seluruh eksekusi tracker (WS trigger, REST loop, maupun tombol manual) dilindungi `asyncio.Lock` bersama agar bebas *race condition*.
 
 - **Pnl Persentase (Unrealized):** Setiap siklus tracker juga menghitung progres harga live terhadap Entry (`manual_entry_price` bila ada, jika tidak `entry_price`) untuk setup `ENTRY_HIT`, `EXTENDED`, dan `MANUAL_TAKEN`. Rumus: LONG/SHORT bergerak ke arah TP → `jarak_tempuh / jarak_entry_ke_TP × 100` (positif); bergerak melawan arah → `jarak_tempuh / jarak_entry_ke_SL × 100` (negatif). Nilai disimpan di `trade_setups.unrealized_pnl_pct` dan direset ke `NULL` saat status tidak lagi aktif.
 - **Mekanisme Pengecekan Otomatis:** Tracker mengevaluasi seluruh setup berstatus `OPEN`, `ENTRY_HIT`, `EXTENDED`, dan `MANUAL_TAKEN` menggunakan candle historis adaptif (`Min1` / `Min5` / `Min15`) sejak waktu dibuat (atau sejak waktu `MANUAL_TAKEN`, `EXTENDED`, maupun `RESET_OPEN` untuk setup yang direaktivasi) plus harga ticker live (`lastPrice`):
@@ -360,24 +363,20 @@ Saat membuat API Key di menu **Manage API → Create New API Key** (`Open API`):
   - Hindari penggunaan VPN/proxy publik yang berlokasi di yurisdiksi terlarang MEXC. Gunakan akses langsung (`https://contract.mexc.fm`) atau VPS pribadi ber-IP statis bila ingin IP Whitelist permanen.
   - Untuk membatasi risiko modal, pisahkan dana trading hanya di **Futures Wallet** (atau gunakan **Sub-Account MEXC**; endpoint & kode 100% sama, hanya API Key & Secret yang terpisah).
 
-### B. Aturan Keamanan `.env` & Pembatasan Jaringan Lokal
-Kredensial dan batas keamanan **wajib disimpan hanya di `.env`** (tidak pernah disimpan di database `app_settings`, tidak pernah dikirim ke frontend, dan tidak pernah ditulis ke log):
+### B. Aturan Keamanan Kredensial (DB Terenkripsi, Tanpa Fallback `.env`) & Jaringan Lokal
+Seluruh kredensial dan batas keamanan trading MEXC (`mexc_api_key`, `mexc_api_secret`, `mexc_trading_enabled`, `mexc_max_risk_usdt`, `mexc_max_margin_usdt`, `mexc_max_leverage`) **disimpan 100% di database MySQL (`app_settings`) — tanpa fallback ke `.env`** — dan dikelola langsung melalui tab **Settings → MEXC Futures Trading & Private API (DB Terenkripsi)**:
+- **Enkripsi Fernet (`enc:v1:`):** `mexc_api_key` dan `mexc_api_secret` dienkripsi di [app/core/secrets_crypto.py](app/core/secrets_crypto.py) sebelum disimpan ke `app_settings`, tidak pernah dikirim balik dalam bentuk plaintext ke browser (hanya status tersimpan / masked), dan tidak pernah ditulis ke log.
+- **Auto-Reconnect Private WS:** Begitu API Key/Secret atau `Mode Tracker` disimpan di Settings, koneksi **MEXC Private WebSocket** (`wss://contract.mexc.com/edge`) otomatis terhubung ulang atau berhenti menyesuaikan konfigurasi terbaru.
+- **Kill Switch & Hard Safety Caps:** Toggle **Aktifkan Live Trading MEXC** (default `false` = mode Dry-Run / Preview) serta batas **Max Risk / Trade (USDT)**, **Max Margin / Trade (USDT)**, dan **Max Leverage (x)** divalidasi ketat di backend sebelum order dikirim.
+- **File `.env` cukup berisi konfigurasi infrastruktur saja:**
 ```env
-# Batasi server agar hanya bisa dibuka dari laptop lokal (blokir akses IP dari Wi-Fi yang sama)
+# Database MySQL
+DATABASE_URL=mysql+pymysql://root:password@localhost:3306/mexc_scanner?charset=utf8mb4
+
+# Web Server (gunakan 127.0.0.1 agar hanya bisa diakses dari laptop lokal)
 APP_HOST=127.0.0.1
-
-# Kredensial MEXC Futures Private API
-MEXC_API_KEY=isi_access_key_anda
-MEXC_API_SECRET=isi_secret_key_anda
-
-# Kill Switch: false = mode DRY-RUN (hanya baca saldo & preview sizing, blokir kirim order asli)
-# Ubah ke true hanya saat siap mengeksekusi order live dari dashboard
-MEXC_TRADING_ENABLED=false
-
-# Hard Safety Caps (divalidasi ketat di backend sebelum order dikirim)
-MEXC_MAX_RISK_USDT=25
-MEXC_MAX_MARGIN_USDT=100
-MEXC_MAX_LEVERAGE=20
+APP_PORT=8001
+AUTO_START_SCHEDULER=true
 ```
 
 ### C. Verifikasi Koneksi & Izin Order via CLI

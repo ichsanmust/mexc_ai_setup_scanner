@@ -4559,9 +4559,38 @@ function getSelectedPairMode() {
 function syncPairSelectionModeUI() {
   const mode = getSelectedPairMode();
   const isCustom = mode === "CUSTOM";
+  const isTopN = mode === "TOP_N";
   document.getElementById("cfg-top-n-wrapper")?.classList.toggle("hidden", isCustom);
   document.getElementById("cfg-custom-pairs-wrapper")?.classList.toggle("hidden", !isCustom);
   document.getElementById("cfg-auto-pairs-wrapper")?.classList.toggle("hidden", mode !== "AUTO");
+
+  // Min/Max 24h Quote Volume only apply to TOP_N mode
+  const minVolInput = document.getElementById("cfg-min-vol");
+  const maxVolInput = document.getElementById("cfg-max-vol");
+  const wrapMinVol = document.getElementById("wrap-cfg-min-vol");
+  const wrapMaxVol = document.getElementById("wrap-cfg-max-vol");
+  const noticeEl = document.getElementById("cfg-risk-mode-notice");
+
+  if (minVolInput) minVolInput.disabled = !isTopN;
+  if (maxVolInput) maxVolInput.disabled = !isTopN;
+  if (wrapMinVol) wrapMinVol.classList.toggle("is-field-disabled", !isTopN);
+  if (wrapMaxVol) wrapMaxVol.classList.toggle("is-field-disabled", !isTopN);
+
+  if (noticeEl) {
+    if (mode === "AUTO") {
+      noticeEl.innerHTML =
+        "Mode <strong>Auto Opportunity</strong> aktif: <em>Min/Max 24h Vol</em> dinonaktifkan (likuiditas diatur lewat <strong>Batas Minimal Likuiditas 24h</strong> di panel kiri). Filter ATR% &amp; Risk Guard tetap berlaku.";
+      noticeEl.classList.remove("hidden");
+    } else if (mode === "CUSTOM") {
+      noticeEl.innerHTML =
+        "Mode <strong>Pilih Pair Manual</strong> aktif: <em>Min/Max 24h Vol</em> dinonaktifkan (hanya memindai pair pilihan Anda). Filter ATR% &amp; Risk Guard tetap berlaku.";
+      noticeEl.classList.remove("hidden");
+    } else {
+      noticeEl.classList.add("hidden");
+      noticeEl.innerHTML = "";
+    }
+  }
+
   if (isCustom) {
     ensureMexcPairsCatalog();
   }

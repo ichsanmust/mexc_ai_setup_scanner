@@ -273,9 +273,51 @@ def seed_all(db: Session) -> None:
     )
     _upsert_default_setting(
         db,
+        "tracker_mode",
+        "LIVE",
+        "Mode Outcome Tracker: LIVE (WebSocket realtime + safety interval REST) atau INTERVAL (REST saja)",
+    )
+    _upsert_default_setting(
+        db,
         "tracker_interval_seconds",
         str(settings.tracker_interval_seconds),
         "Interval pengecekan outcome setup OPEN dalam detik",
+    )
+    _upsert_default_setting(
+        db,
+        "mexc_api_key",
+        "",
+        "API Key MEXC Futures (dienkripsi Fernet di database, tanpa fallback .env)",
+    )
+    _upsert_default_setting(
+        db,
+        "mexc_api_secret",
+        "",
+        "API Secret MEXC Futures (dienkripsi Fernet di database, tanpa fallback .env)",
+    )
+    _upsert_default_setting(
+        db,
+        "mexc_trading_enabled",
+        "false",
+        "Aktifkan eksekusi order live MEXC (false=Dry-Run/Preview, true=Live)",
+    )
+    _upsert_default_setting(
+        db,
+        "mexc_max_risk_usdt",
+        "25",
+        "Batas maksimal risiko per transaksi dalam USDT",
+    )
+    _upsert_default_setting(
+        db,
+        "mexc_max_margin_usdt",
+        "100",
+        "Batas maksimal margin per transaksi dalam USDT",
+    )
+    _upsert_default_setting(
+        db,
+        "mexc_max_leverage",
+        "20",
+        "Batas maksimal leverage order MEXC Futures",
     )
     _upsert_default_setting(
         db,

@@ -950,24 +950,156 @@
 
             <div class="settings-card">
               <h4>
-                MEXC Futures API &amp; LLM Runtime
+                Pre-Filter &amp; Risk Guard
+                <button type="button" class="info-btn" data-info-title="Pre-Filter & Risk Guard" data-info="Filter deterministik di Python sebelum dan sesudah memanggil AI untuk menghemat token serta menjaga kualitas setup.">i</button>
+              </h4>
+              <div id="cfg-risk-mode-notice" class="settings-mode-notice hidden"></div>
+              <div class="field-grid-2">
+                <div id="wrap-cfg-min-vol">
+                  <label for="cfg-min-vol">
+                    Min 24h Vol (USDT)
+                    <button type="button" class="info-btn" data-info-title="Min 24h Quote Volume (USDT)" data-info="Batas minimal transaksi 24 jam dalam USDT agar pair tidak sepi/illiquid. Khusus mode Top N by Volume (dilewati pada mode Auto Opportunity & Pilih Pair Manual).">i</button>
+                  </label>
+                  <input id="cfg-min-vol" type="text" inputmode="numeric" value="5,000,000" />
+                  <small id="cfg-min-vol-hint" class="num-hint">$5 Juta USDT</small>
+                </div>
+                <div id="wrap-cfg-max-vol">
+                  <label for="cfg-max-vol">
+                    Max 24h Vol (USDT)
+                    <button type="button" class="info-btn" data-info-title="Max 24h Quote Volume (USDT)" data-info="Batas maksimal volume 24 jam (USDT). Isi 0 jika tanpa batas atas. Khusus mode Top N by Volume (dilewati pada mode Auto Opportunity & Pilih Pair Manual).">i</button>
+                  </label>
+                  <input id="cfg-max-vol" type="text" inputmode="numeric" value="0" placeholder="0 = Tanpa batas" />
+                  <small id="cfg-max-vol-hint" class="num-hint">0 = Tanpa batas atas</small>
+                </div>
+                <div>
+                  <label for="cfg-min-atr">
+                    Min ATR (%) — Min15
+                    <button type="button" class="info-btn" data-info-title="Min ATR (%) — Baseline Min15" data-info="Batas minimal volatilitas ATR(14) pada baseline Min15. Otomatis diskalakan √(interval/15m) mengikuti LTF tiap strategi (Min5 ≈ ×0.58, Min60 ×2.0).">i</button>
+                  </label>
+                  <input id="cfg-min-atr" type="number" min="0" max="50" step="0.05" value="0.25" />
+                </div>
+                <div>
+                  <label for="cfg-max-atr">
+                    Max ATR (%) — Min15
+                    <button type="button" class="info-btn" data-info-title="Max ATR (%) — Baseline Min15" data-info="Batas maksimal volatilitas ATR(14) pada baseline Min15. Otomatis diskalakan √(interval/15m) mengikuti LTF tiap strategi (Min5 ≈ ×0.58, Min60 ×2.0).">i</button>
+                  </label>
+                  <input id="cfg-max-atr" type="number" min="0.1" max="100" step="0.1" value="8.0" />
+                </div>
+                <div>
+                  <label for="cfg-risk-profile">
+                    Risk Profile (AI &amp; R:R)
+                    <button type="button" class="info-btn" data-info-title="Risk Profile (Gaya AI &amp; R:R)" data-info="Mengatur gaya evaluasi AI dan kelonggaran R:R. Conservative: ketat (R:R standar). Moderate: izinkan B/C-Grade (R:R -0.2). Aggressive: taktis/early entry (R:R -0.3). Mengganti profil otomatis mengisi saran Min AI Confidence, namun tetap bisa diubah manual.">i</button>
+                  </label>
+                  <select id="cfg-risk-profile">
+                    <option value="CONSERVATIVE">Conservative (Ketat • R:R standar)</option>
+                    <option value="MODERATE">Moderate (Seimbang • R:R -0.2)</option>
+                    <option value="AGGRESSIVE">Aggressive (Taktis • R:R -0.3)</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="cfg-min-confidence">
+                    Min AI Confidence (%)
+                    <button type="button" class="info-btn" data-info-title="Min AI Confidence (%)" data-info="Batas skor keyakinan minimal (0–100) yang berlaku langsung di prompt AI dan Risk Guard. Setup di bawah nilai ini menjadi NO_TRADE.">i</button>
+                  </label>
+                  <input id="cfg-min-confidence" type="number" min="0" max="100" value="75" />
+                </div>
+                <div>
+                  <label for="cfg-sl-cooldown-minutes">
+                    SL Cooldown (Menit)
+                    <button type="button" class="info-btn" data-info-title="SL Cooldown per Simbol" data-info="Jeda waktu (0–1440 menit) melarang setup baru pada pair yang baru saja kena HIT_SL/CLOSED_MANUAL_CL agar terhindar dari chop loop. Isi 0 untuk nonaktif.">i</button>
+                  </label>
+                  <input id="cfg-sl-cooldown-minutes" type="number" min="0" max="1440" value="90" />
+                </div>
+                <div>
+                  <label for="cfg-max-active-same-dir">
+                    Maks Pair Aktif Searah
+                    <button type="button" class="info-btn" data-info-title="Maks Pair Aktif Searah" data-info="Batas maksimal jumlah simbol berbeda yang aktif bersamaan pada arah yang sama (LONG atau SHORT) untuk mencegah risiko terkorelasi BTC. Isi 0 untuk tanpa batas.">i</button>
+                  </label>
+                  <input id="cfg-max-active-same-dir" type="number" min="0" max="50" value="5" />
+                </div>
+              </div>
+              <div style="margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--border);">
+                <label class="checkbox-inline">
+                  <input id="cfg-ai-critic-enabled" type="checkbox" />
+                  <span>
+                    <strong>AI Second-Opinion / Critic (Tahap 2)</strong>
+                    <button type="button" class="info-btn" data-info-title="AI Second-Opinion / Critic" data-info="Menjalankan verifikasi AI tahap ke-2 (Devil's Advocate) khusus pada kandidat yang sudah lolos LONG/SHORT untuk menyaring cacat fatal (dekat S/R makro, choppy, spread lebar, atau funding/OI berlawanan) sebelum disimpan.">i</button>
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h4>
+                MEXC Futures Trading &amp; Private API (DB Terenkripsi)
+                <button type="button" class="info-btn" data-info-title="MEXC Futures Trading & Private API" data-info="Disimpan 100% di database (tanpa fallback .env). API Key & API Secret dienkripsi dengan Fernet sebelum disimpan ke MySQL dan tidak pernah dikirim ulang dalam bentuk plaintext ke browser.">i</button>
+              </h4>
+              <label class="checkbox-inline">
+                <input id="cfg-mexc-trading-enabled" type="checkbox" />
+                <span>
+                  <strong>Aktifkan Live Trading MEXC</strong> <small class="subtitle-sm">(mati = Dry-Run / Preview)</small>
+                </span>
+              </label>
+              <div class="field-grid-2">
+                <div>
+                  <label for="cfg-mexc-api-key">
+                    <span>MEXC API Key</span>
+                    <small id="cfg-mexc-api-key-status" class="subtitle-sm"></small>
+                  </label>
+                  <input id="cfg-mexc-api-key" type="text" autocomplete="off" placeholder="Masukkan MEXC API Key" />
+                  <label id="wrap-clear-mexc-api-key" class="checkbox-inline subtitle-sm hidden" style="margin-top: 3px; width: fit-content; color: var(--red, #ef4444);">
+                    <input id="cfg-clear-mexc-api-key" type="checkbox" />
+                    <span>Hapus API Key saat Simpan</span>
+                  </label>
+                </div>
+                <div>
+                  <label for="cfg-mexc-api-secret">
+                    <span>MEXC API Secret</span>
+                    <small id="cfg-mexc-api-secret-status" class="subtitle-sm"></small>
+                  </label>
+                  <input id="cfg-mexc-api-secret" type="password" autocomplete="new-password" placeholder="Masukkan MEXC API Secret" />
+                  <label id="wrap-clear-mexc-api-secret" class="checkbox-inline subtitle-sm hidden" style="margin-top: 3px; width: fit-content; color: var(--red, #ef4444);">
+                    <input id="cfg-clear-mexc-api-secret" type="checkbox" />
+                    <span>Hapus API Secret saat Simpan</span>
+                  </label>
+                </div>
+              </div>
+              <div class="field-grid-3">
+                <div>
+                  <label for="cfg-mexc-max-risk">Max Risk (USDT)</label>
+                  <input id="cfg-mexc-max-risk" type="number" min="1" max="100000" step="0.5" value="25" />
+                </div>
+                <div>
+                  <label for="cfg-mexc-max-margin">Max Margin (USDT)</label>
+                  <input id="cfg-mexc-max-margin" type="number" min="1" max="1000000" step="1" value="100" />
+                </div>
+                <div>
+                  <label for="cfg-mexc-max-leverage">Max Leverage (x)</label>
+                  <input id="cfg-mexc-max-leverage" type="number" min="1" max="200" step="1" value="20" />
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h4>
+                MEXC Endpoint &amp; LLM Runtime
                 <button type="button" class="info-btn" data-info-title="MEXC API & LLM Runtime" data-info="Konfigurasi endpoint publik MEXC Futures (misal https://contract.mexc.fm jika contract.mexc.com diblokir ISP), proxy opsional, serta batas concurrency dan timeout.">i</button>
               </h4>
-              <div class="settings-field">
-                <label for="cfg-mexc-base-url">
-                  MEXC Base URL
-                  <button type="button" class="info-btn" data-info-title="MEXC Base URL" data-info="Domain public REST API MEXC Futures. Default https://contract.mexc.com atau mirror resmi seperti https://contract.mexc.fm jika domain utama diblokir ISP.">i</button>
-                </label>
-                <input id="cfg-mexc-base-url" type="text" placeholder="https://contract.mexc.fm" />
-              </div>
-              <div class="settings-field">
-                <label for="cfg-mexc-proxy-url">
-                  MEXC Proxy URL (Opsional)
-                  <button type="button" class="info-btn" data-info-title="MEXC Proxy URL" data-info="Opsional HTTP/SOCKS proxy (mis. http://127.0.0.1:7890) khusus untuk koneksi ke MEXC jika jaringan lokal membatasi akses langsung.">i</button>
-                </label>
-                <input id="cfg-mexc-proxy-url" type="text" placeholder="Kosongkan jika langsung" />
-              </div>
               <div class="field-grid-2">
+                <div>
+                  <label for="cfg-mexc-base-url">
+                    MEXC Base URL
+                    <button type="button" class="info-btn" data-info-title="MEXC Base URL" data-info="Domain public REST API MEXC Futures. Default https://contract.mexc.com atau mirror resmi seperti https://contract.mexc.fm jika domain utama diblokir ISP.">i</button>
+                  </label>
+                  <input id="cfg-mexc-base-url" type="text" placeholder="https://contract.mexc.fm" />
+                </div>
+                <div>
+                  <label for="cfg-mexc-proxy-url">
+                    MEXC Proxy (Opsional)
+                    <button type="button" class="info-btn" data-info-title="MEXC Proxy URL" data-info="Opsional HTTP/SOCKS proxy (mis. http://127.0.0.1:7890) khusus untuk koneksi ke MEXC jika jaringan lokal membatasi akses langsung.">i</button>
+                  </label>
+                  <input id="cfg-mexc-proxy-url" type="text" placeholder="Kosongkan jika langsung" />
+                </div>
                 <div>
                   <label for="cfg-mexc-concurrency">
                     MEXC Concurrency
@@ -996,141 +1128,6 @@
                   </label>
                   <input id="cfg-llm-max-tokens" type="number" min="512" max="8192" step="100" value="1500" />
                 </div>
-              </div>
-            </div>
-
-            <div class="settings-card">
-              <h4>
-                MEXC Futures Trading &amp; Private API (DB Terenkripsi)
-                <button type="button" class="info-btn" data-info-title="MEXC Futures Trading & Private API" data-info="Disimpan 100% di database (tanpa fallback .env). API Key & API Secret dienkripsi dengan Fernet sebelum disimpan ke MySQL dan tidak pernah dikirim ulang dalam bentuk plaintext ke browser.">i</button>
-              </h4>
-              <div class="settings-field">
-                <label class="checkbox-inline" style="margin-top: 2px; justify-content: flex-start; gap: 8px;">
-                  <input id="cfg-mexc-trading-enabled" type="checkbox" />
-                  <span>
-                    <strong>Aktifkan Live Trading MEXC</strong> (jika mati = mode Dry-Run / Preview)
-                  </span>
-                </label>
-              </div>
-              <div class="settings-field">
-                <label for="cfg-mexc-api-key">
-                  MEXC API Key
-                  <small id="cfg-mexc-api-key-status" class="subtitle-sm" style="margin-left: 6px;"></small>
-                </label>
-                <input id="cfg-mexc-api-key" type="text" autocomplete="off" placeholder="Masukkan MEXC API Key" />
-                <label id="wrap-clear-mexc-api-key" class="checkbox-inline subtitle-sm hidden" style="margin-top: 6px; justify-content: flex-start; gap: 8px; width: fit-content; color: var(--red, #ef4444);">
-                  <input id="cfg-clear-mexc-api-key" type="checkbox" />
-                  <span>Hapus API Key yang tersimpan saat Simpan</span>
-                </label>
-              </div>
-              <div class="settings-field">
-                <label for="cfg-mexc-api-secret">
-                  MEXC API Secret (Terenkripsi)
-                  <small id="cfg-mexc-api-secret-status" class="subtitle-sm" style="margin-left: 6px;"></small>
-                </label>
-                <input id="cfg-mexc-api-secret" type="password" autocomplete="new-password" placeholder="Masukkan MEXC API Secret" />
-                <label id="wrap-clear-mexc-api-secret" class="checkbox-inline subtitle-sm hidden" style="margin-top: 6px; justify-content: flex-start; gap: 8px; width: fit-content; color: var(--red, #ef4444);">
-                  <input id="cfg-clear-mexc-api-secret" type="checkbox" />
-                  <span>Hapus API Secret yang tersimpan saat Simpan</span>
-                </label>
-              </div>
-              <div class="field-grid-2">
-                <div>
-                  <label for="cfg-mexc-max-risk">Max Risk / Trade (USDT)</label>
-                  <input id="cfg-mexc-max-risk" type="number" min="1" max="100000" step="0.5" value="25" />
-                </div>
-                <div>
-                  <label for="cfg-mexc-max-margin">Max Margin / Trade (USDT)</label>
-                  <input id="cfg-mexc-max-margin" type="number" min="1" max="1000000" step="1" value="100" />
-                </div>
-                <div>
-                  <label for="cfg-mexc-max-leverage">Max Leverage (x)</label>
-                  <input id="cfg-mexc-max-leverage" type="number" min="1" max="200" step="1" value="20" />
-                </div>
-              </div>
-            </div>
-
-            <div class="settings-card">
-              <h4>
-                Pre-Filter &amp; Risk Guard
-                <button type="button" class="info-btn" data-info-title="Pre-Filter & Risk Guard" data-info="Filter deterministik di Python sebelum dan sesudah memanggil AI untuk menghemat token serta menjaga kualitas setup.">i</button>
-              </h4>
-              <div class="field-grid-2">
-                <div>
-                  <label for="cfg-min-vol">
-                    Min 24h Quote Volume (USDT)
-                    <button type="button" class="info-btn" data-info-title="Min 24h Quote Volume (USDT)" data-info="Batas minimal transaksi 24 jam dalam USDT agar pair tidak sepi/illiquid. Contoh: 5,000,000 ($5 Juta). Pair di bawah angka ini dilewati sebelum masuk Top N.">i</button>
-                  </label>
-                  <input id="cfg-min-vol" type="text" inputmode="numeric" value="5,000,000" />
-                  <small id="cfg-min-vol-hint" class="num-hint">$5 Juta USDT</small>
-                </div>
-                <div>
-                  <label for="cfg-max-vol">
-                    Max 24h Quote Volume (USDT)
-                    <button type="button" class="info-btn" data-info-title="Max 24h Quote Volume (USDT)" data-info="Batas maksimal volume 24 jam (USDT). Isi 0 jika tanpa batas atas. Untuk memindai altcoin mid-cap dan melewati koin besar (BTC/ETH/SOL), isi mis. 50,000,000 atau 100,000,000.">i</button>
-                  </label>
-                  <input id="cfg-max-vol" type="text" inputmode="numeric" value="0" placeholder="0 = Tanpa batas" />
-                  <small id="cfg-max-vol-hint" class="num-hint">0 = Tanpa batas atas</small>
-                </div>
-                <div>
-                  <label for="cfg-min-atr">
-                    Min ATR (%) — Baseline Min15
-                    <button type="button" class="info-btn" data-info-title="Min ATR (%) — Baseline Min15" data-info="Batas minimal volatilitas ATR(14) pada baseline Min15. Otomatis diskalakan √(interval/15m) mengikuti LTF tiap strategi (Min5 ≈ ×0.58, Min60 ×2.0).">i</button>
-                  </label>
-                  <input id="cfg-min-atr" type="number" min="0" max="50" step="0.05" value="0.25" />
-                </div>
-                <div>
-                  <label for="cfg-max-atr">
-                    Max ATR (%) — Baseline Min15
-                    <button type="button" class="info-btn" data-info-title="Max ATR (%) — Baseline Min15" data-info="Batas maksimal volatilitas ATR(14) pada baseline Min15. Otomatis diskalakan √(interval/15m) mengikuti LTF tiap strategi (Min5 ≈ ×0.58, Min60 ×2.0).">i</button>
-                  </label>
-                  <input id="cfg-max-atr" type="number" min="0.1" max="100" step="0.1" value="8.0" />
-                </div>
-              </div>
-              <div class="settings-grid-2">
-                <div>
-                  <label for="cfg-risk-profile">
-                    Risk Profile (Gaya AI &amp; R:R)
-                    <button type="button" class="info-btn" data-info-title="Risk Profile (Gaya AI &amp; R:R)" data-info="Mengatur gaya evaluasi AI dan kelonggaran R:R. Conservative: ketat (R:R standar). Moderate: izinkan B/C-Grade (R:R -0.2). Aggressive: taktis/early entry (R:R -0.3). Mengganti profil otomatis mengisi saran Min AI Confidence, namun tetap bisa diubah manual.">i</button>
-                  </label>
-                  <select id="cfg-risk-profile">
-                    <option value="CONSERVATIVE">Conservative (Ketat • R:R standar)</option>
-                    <option value="MODERATE">Moderate (Seimbang • R:R -0.2)</option>
-                    <option value="AGGRESSIVE">Aggressive (Taktis • R:R -0.3)</option>
-                  </select>
-                </div>
-                <div>
-                  <label for="cfg-min-confidence">
-                    Min AI Confidence (%)
-                    <button type="button" class="info-btn" data-info-title="Min AI Confidence (%)" data-info="Batas skor keyakinan minimal (0–100) yang berlaku langsung di prompt AI dan Risk Guard. Setup di bawah nilai ini menjadi NO_TRADE.">i</button>
-                  </label>
-                  <input id="cfg-min-confidence" type="number" min="0" max="100" value="75" />
-                </div>
-              </div>
-              <div class="settings-grid-2" style="margin-top: 10px;">
-                <div>
-                  <label for="cfg-sl-cooldown-minutes">
-                    SL Cooldown per Simbol (Menit)
-                    <button type="button" class="info-btn" data-info-title="SL Cooldown per Simbol" data-info="Jeda waktu (0–1440 menit) melarang setup baru pada pair yang baru saja kena HIT_SL/CLOSED_MANUAL_CL agar terhindar dari chop loop. Isi 0 untuk nonaktif.">i</button>
-                  </label>
-                  <input id="cfg-sl-cooldown-minutes" type="number" min="0" max="1440" value="90" />
-                </div>
-                <div>
-                  <label for="cfg-max-active-same-dir">
-                    Maks Pair Aktif Searah
-                    <button type="button" class="info-btn" data-info-title="Maks Pair Aktif Searah" data-info="Batas maksimal jumlah simbol berbeda yang aktif bersamaan pada arah yang sama (LONG atau SHORT) untuk mencegah risiko terkorelasi BTC. Isi 0 untuk tanpa batas.">i</button>
-                  </label>
-                  <input id="cfg-max-active-same-dir" type="number" min="0" max="50" value="5" />
-                </div>
-              </div>
-              <div style="margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border);">
-                <label class="checkbox-inline" style="margin-top: 2px;">
-                  <input id="cfg-ai-critic-enabled" type="checkbox" />
-                  <span>
-                    <strong>AI Second-Opinion / Critic (Tahap 2)</strong>
-                    <button type="button" class="info-btn" data-info-title="AI Second-Opinion / Critic" data-info="Menjalankan verifikasi AI tahap ke-2 (Devil's Advocate) khusus pada kandidat yang sudah lolos LONG/SHORT untuk menyaring cacat fatal (dekat S/R makro, choppy, spread lebar, atau funding/OI berlawanan) sebelum disimpan.">i</button>
-                  </span>
-                </label>
               </div>
             </div>
           </div>
