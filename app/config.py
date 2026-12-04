@@ -99,6 +99,24 @@ class Settings(BaseSettings):
     max_24h_quote_volume: float = 0.0
     auto_pair_min_volume: float = 2_000_000.0  # liquidity floor for AUTO (opportunity) pair mode
     auto_use_ai_ranking: bool = True  # use AI to pick final top_n among rule-scored candidates
+    autopilot_pool_size: int = 40  # Stage-1 wide-net pool size for AI_AUTOPILOT mode
+    autopilot_max_picks: int = 8  # Stage-2 max routed (pair -> 1 strategy) picks for deep AI analysis
+    autopilot_auto_adapt_btc: bool = True  # adapt routing guidance to live BTC Market Mover regime
+    autopilot_triage_model_id: str = ""  # optional lighter model for Stage-2 triage (empty = active model)
+    # Event Radar (AI_EVENT_DRIVEN mode)
+    event_radar_poll_seconds: int = 20
+    event_price_burst_pct: float = 1.2
+    event_oi_spike_pct: float = 1.5
+    event_btc_shock_pct: float = 0.8
+    event_cooldown_minutes: int = 30
+    event_max_pairs_per_trigger: int = 5
+    # Telegram Notifications (Bot Token stored encrypted in DB only)
+    telegram_enabled: bool = False
+    telegram_chat_id: str = ""
+    telegram_notify_new_setup: bool = True
+    telegram_notify_entry_hit: bool = True
+    telegram_notify_tp50_bep: bool = True
+    telegram_notify_tp_sl: bool = True
     min_atr_pct: float = 0.25
     max_atr_pct: float = 8.0
     min_confidence: int = 75

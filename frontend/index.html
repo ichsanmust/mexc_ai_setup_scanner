@@ -800,7 +800,7 @@
               <button type="button" class="info-btn" data-info-title="Mode Scanner & Jadwal" data-info="Auto Scan menjalankan scan berkala sesuai Scan Interval. Manual Only hanya menjalankan scan saat Anda menekan tombol 'Run Scan Now'. Tracker Interval mengatur seberapa sering status setup OPEN dicek terhadap harga live MEXC untuk TP/SL/Expired.">i</button>
             </h3>
             <div class="scanner-settings-grid">
-              <div class="scanner-mode-radios">
+              <div id="cfg-scanner-mode-radios" class="scanner-mode-radios">
                 <label class="radio-title">
                   <input type="radio" name="scan_mode" value="auto" />
                   <span>Auto Scan (Terjadwal)</span>
@@ -811,7 +811,7 @@
                 </label>
               </div>
               <div class="scanner-num-fields">
-                <div>
+                <div id="wrap-cfg-scan-interval">
                   <label for="cfg-scan-interval">
                     Scan Interval (Menit)
                     <button type="button" class="info-btn" data-info-title="Scan Interval (Menit)" data-info="Jeda waktu antar siklus auto-scan jika mode Auto Scan aktif. Contoh: 15 berarti scanner memindai ulang pasar setiap 15 menit.">i</button>
@@ -885,6 +885,14 @@
                     <span><strong>Auto Opportunity</strong> <small>Pair dipilih otomatis berdasarkan skor peluang</small></span>
                   </label>
                   <label class="radio-card">
+                    <input type="radio" name="pair_selection_mode" value="AI_AUTOPILOT" />
+                    <span><strong>AI Hunter + Autopilot</strong> <small>Sapu market luas &rarr; AI triage &amp; routing 1 strategi/pair</small></span>
+                  </label>
+                  <label class="radio-card">
+                    <input type="radio" name="pair_selection_mode" value="AI_EVENT_DRIVEN" />
+                    <span><strong>AI Event Radar</strong> <small>Auto-scan instan saat ada anomali harga/OI/BTC (tanpa interval)</small></span>
+                  </label>
+                  <label class="radio-card">
                     <input type="radio" name="pair_selection_mode" value="CUSTOM" />
                     <span><strong>Pilih Pair Manual</strong> <small>Scan hanya pair terpilih</small></span>
                   </label>
@@ -901,15 +909,79 @@
               <div id="cfg-auto-pairs-wrapper" class="settings-field hidden">
                 <label for="cfg-auto-min-vol">
                   Batas Minimal Likuiditas 24h (USDT)
-                  <button type="button" class="info-btn" data-info-title="Auto Opportunity" data-info="Setiap scan, semua pair MEXC Futures diberi skor peluang 0-100 dari likuiditas, range volatilitas 24h, momentum, posisi harga di range, dan funding rate. Top N pair berskor tertinggi dipilih.">i</button>
+                  <button type="button" class="info-btn" data-info-title="Likuiditas Minimal Auto / AI Autopilot" data-info="Batas minimal volume 24h USDT untuk menyaring pair kripto likuid sebelum diberi skor peluang (Auto Opportunity) atau masuk Stage-1 Wide Net (AI Hunter + Autopilot).">i</button>
                 </label>
                 <input id="cfg-auto-min-vol" type="text" inputmode="numeric" value="2,000,000" />
                 <small id="cfg-auto-min-vol-hint" class="num-hint">$2 Juta USDT</small>
-                <div style="margin-top: 10px;">
+                <div id="cfg-auto-use-ai-row" style="margin-top: 10px;">
                   <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
                     <input id="cfg-auto-use-ai" type="checkbox" checked />
                     <span><strong>Gunakan AI untuk Ranking & Seleksi Pair</strong> <small class="subtitle-sm" style="display: block;">Mengirim pool kandidat berskor rumus ke LLM untuk memilih Top N pair terbaik berdasarkan konteks market.</small></span>
                   </label>
+                </div>
+              </div>
+              <div id="cfg-autopilot-wrapper" class="settings-field hidden">
+                <div class="settings-inline-2" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                  <div>
+                    <label for="cfg-autopilot-pool-size">
+                      Pool Sapuan Stage-1
+                      <button type="button" class="info-btn" data-info-title="Pool Sapuan Stage-1 (AI Hunter)" data-info="Jumlah pair likuid yang disapu cepat di Stage-1 (1 timeframe Min15, 0 token AI) untuk mencari squeeze, sweep, tren kuat, & anomali RS sebelum masuk Stage-2 AI Triage.">i</button>
+                    </label>
+                    <input id="cfg-autopilot-pool-size" type="number" min="10" max="100" value="40" />
+                  </div>
+                  <div>
+                    <label for="cfg-autopilot-max-picks">
+                      Maks Kandidat Deep AI
+                      <button type="button" class="info-btn" data-info-title="Maks Kandidat Deep AI (Stage-3)" data-info="Batas maksimal pair yang lolos Stage-2 AI Triage. Setiap pair hanya dianalisa dengan 1 strategi paling cocok, sehingga jauh lebih hemat token AI dibanding mengetes semua strategi ke semua pair.">i</button>
+                    </label>
+                    <input id="cfg-autopilot-max-picks" type="number" min="1" max="30" value="8" />
+                  </div>
+                </div>
+                <div style="margin-top: 10px;">
+                  <label for="cfg-autopilot-triage-model">
+                    Model Triage Stage-2 (Opsional)
+                    <button type="button" class="info-btn" data-info-title="Model Triage Stage-2" data-info="Opsional: pilih model yang lebih ringan/cepat khusus untuk Stage-2 Triage & Routing. Jika dibiarkan 'Gunakan Model Aktif', sistem tetap hemat token karena hanya 1x batch call + 1 strategi per pair terpilih.">i</button>
+                  </label>
+                  <select id="cfg-autopilot-triage-model">
+                    <option value="">Gunakan Model Aktif (1 Model — Tetap Hemat Token)</option>
+                  </select>
+                </div>
+                <div style="margin-top: 10px;">
+                  <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                    <input id="cfg-autopilot-auto-adapt-btc" type="checkbox" checked />
+                    <span><strong>Auto-Adapt Regime BTC_USDT Live</strong> <small class="subtitle-sm" style="display: block;">Membaca kondisi BTC live di awal siklus untuk menyelaraskan routing strategi &amp; relative strength altcoin.</small></span>
+                  </label>
+                </div>
+              </div>
+              <div id="cfg-event-radar-wrapper" class="settings-field hidden">
+                <p class="subtitle-sm" style="margin: 0 0 8px;">
+                  Radar memantau ticker &amp; OI seluruh pair likuid secara berkala (<strong>0 token AI saat market sepi</strong>). Begitu anomali terpicu, AI langsung menganalisa pair terkait dengan 1 strategi terbaik. Mode Auto/Manual &amp; Interval otomatis dinonaktifkan.
+                </p>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                  <div>
+                    <label for="cfg-event-poll-sec">Poll Radar (Detik)</label>
+                    <input id="cfg-event-poll-sec" type="number" min="10" max="120" value="20" />
+                  </div>
+                  <div>
+                    <label for="cfg-event-max-pairs">Maks Pair / Trigger</label>
+                    <input id="cfg-event-max-pairs" type="number" min="1" max="15" value="5" />
+                  </div>
+                  <div>
+                    <label for="cfg-event-price-burst">Price Burst (% / 2-3m)</label>
+                    <input id="cfg-event-price-burst" type="number" min="0.3" max="15" step="0.1" value="1.2" />
+                  </div>
+                  <div>
+                    <label for="cfg-event-oi-spike">OI Spike (% / 2-3m)</label>
+                    <input id="cfg-event-oi-spike" type="number" min="0.3" max="25" step="0.1" value="1.5" />
+                  </div>
+                  <div>
+                    <label for="cfg-event-btc-shock">BTC Shock (% / 2-3m)</label>
+                    <input id="cfg-event-btc-shock" type="number" min="0.2" max="10" step="0.1" value="0.8" />
+                  </div>
+                  <div>
+                    <label for="cfg-event-cooldown-min">Cooldown / Pair (Menit)</label>
+                    <input id="cfg-event-cooldown-min" type="number" min="5" max="240" value="30" />
+                  </div>
                 </div>
               </div>
               <div id="cfg-custom-pairs-wrapper" class="settings-field hidden">
@@ -1127,6 +1199,68 @@
                     <button type="button" class="info-btn" data-info-title="LLM Max Tokens (Output per Call)" data-info="Batas maksimal token output AI per panggilan (512–8192, default 1500). Penting di OpenRouter agar key tidak terkena error HTTP 402 akibat reservasi token default (65k–131k). Naikkan ke 2500–4000 jika memakai model reasoning/thinking.">i</button>
                   </label>
                   <input id="cfg-llm-max-tokens" type="number" min="512" max="8192" step="100" value="1500" />
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h4>
+                Notifikasi Telegram
+                <button type="button" class="info-btn" data-info-title="Notifikasi Telegram" data-info="Kirim notifikasi real-time ke Telegram saat setup baru ditemukan (semua mode scan) serta update Entry Hit, TP50/BEP, dan TP/SL khusus untuk setup yang sudah memiliki order di MEXC.">i</button>
+              </h4>
+              <div class="settings-field">
+                <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                  <input id="cfg-telegram-enabled" type="checkbox" />
+                  <span><strong>Aktifkan Notifikasi Telegram</strong> <small class="subtitle-sm" style="display: block;">Matikan untuk berhenti mengirim seluruh pesan ke Telegram.</small></span>
+                </label>
+              </div>
+              <div id="cfg-telegram-details-wrapper" class="hidden" style="margin-top: 10px;">
+                <div class="settings-field">
+                  <label for="cfg-telegram-bot-token">
+                    Telegram Bot Token (Identitas Pengirim / Bot)
+                    <button type="button" class="info-btn" data-info-title="Telegram Bot Token" data-info="Token API milik bot pengirim yang didapat dari @BotFather (perintah /newbot). Format: angka:huruf_acak tanpa awalan 'bot'. Jangan lupa klik Start di chat bot Anda terlebih dahulu.">i</button>
+                  </label>
+                  <input id="cfg-telegram-bot-token" type="password" placeholder="Contoh: 7123456789:AAHxxx... (kosongkan jika tidak diubah)" autocomplete="off" />
+                  <small class="subtitle-sm" style="display: block; margin-top: 3px;">Token bot pengirim dari <strong>@BotFather</strong> (tanpa awalan <code>bot</code>). Klik <strong>Start</strong> di bot Anda terlebih dahulu.</small>
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px; gap: 8px;">
+                    <small id="cfg-telegram-token-status" class="subtitle-sm">Belum ada Bot Token tersimpan.</small>
+                    <label class="checkbox-label" style="display: flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer;">
+                      <input id="cfg-clear-telegram-token" type="checkbox" />
+                      <span>Hapus Token</span>
+                    </label>
+                  </div>
+                </div>
+                <div class="settings-field" style="margin-top: 8px;">
+                  <label for="cfg-telegram-chat-id">
+                    Telegram Chat ID (Tujuan Penerima Pesan)
+                    <button type="button" class="info-btn" data-info-title="Telegram Chat ID" data-info="ID tujuan penerima notifikasi (User ID akun Telegram pribadi Anda atau ID grup tujuan — BUKAN ID bot). Untuk chat pribadi, cek lewat @userinfobot; untuk grup biasanya diawali tanda minus (-100...).">i</button>
+                  </label>
+                  <div style="display: flex; gap: 8px;">
+                    <input id="cfg-telegram-chat-id" type="text" placeholder="mis. 123456789 (pribadi) atau -1001234567890 (grup)" style="flex: 1;" />
+                    <button type="button" id="btn-test-telegram" class="btn btn-secondary btn-sm">Test Telegram</button>
+                  </div>
+                  <small class="subtitle-sm" style="display: block; margin-top: 3px;">ID akun pribadi Anda (cek di <strong>@userinfobot</strong>) atau ID grup tujuan — <em>bukan</em> ID bot.</small>
+                </div>
+                <div class="settings-field" style="margin-top: 10px;">
+                  <label class="field-block-label">Detail Event yang Dikirim ke Telegram</label>
+                  <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 4px;">
+                    <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                      <input id="cfg-tg-notify-new-setup" type="checkbox" checked />
+                      <span><strong>Setup Baru Terbentuk</strong> <small class="subtitle-sm">(berlaku untuk semua metode scan)</small></span>
+                    </label>
+                    <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                      <input id="cfg-tg-notify-entry-hit" type="checkbox" checked />
+                      <span><strong>Entry Hit / Order Terisi</strong> <small class="subtitle-sm">(khusus yang sudah ada order di MEXC)</small></span>
+                    </label>
+                    <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                      <input id="cfg-tg-notify-tp50-bep" type="checkbox" checked />
+                      <span><strong>TP 50% / Auto SL&rarr;BEP</strong> <small class="subtitle-sm">(khusus yang sudah ada order di MEXC)</small></span>
+                    </label>
+                    <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                      <input id="cfg-tg-notify-tp-sl" type="checkbox" checked />
+                      <span><strong>Hit TP / Hit SL / Closed BEP</strong> <small class="subtitle-sm">(khusus yang sudah ada order di MEXC)</small></span>
+                    </label>
+                  </div>
                 </div>
               </div>
             </div>

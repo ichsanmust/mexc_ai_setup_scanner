@@ -33,6 +33,7 @@ from ..core.auth import (
     resolve_user_from_bearer,
     resolve_user_from_token,
 )
+from ..core.event_radar import event_radar
 from ..core.invalidation_checker import check_setups_invalidation, evaluate_setup_invalidation_with_ai
 from ..core.market_mover import load_latest_btc_market_mover, scan_btc_market_mover
 from ..core.order_sizing import (
@@ -44,6 +45,7 @@ from ..core.order_sizing import (
 from ..core.pipeline import scan_pipeline
 from ..core.runtime_settings import parse_selected_pairs, resolve_runtime_settings
 from ..core.secrets_crypto import encrypt_secret
+from ..core.telegram_notifier import test_telegram_connection
 from ..core.tracker import check_open_setups, ensure_created_history, tracker_sync_lock
 from ..database import Base, SessionLocal, engine, get_db
 from ..models import AIModel, AppSetting, OrderExecution, ScanEvaluation, ScanRun, Strategy, TradeSetup, User, utcnow
@@ -89,6 +91,8 @@ from ..schemas import (
     StrategyCreate,
     StrategyOut,
     StrategyUpdate,
+    TelegramTestRequest,
+    TelegramTestResponse,
 )
 from ..seed import seed_all
 
@@ -281,8 +285,11 @@ async def _scheduler_scan_loop() -> None:
 
             interval_sec = max(60, scanner_cfg["scan_interval_minutes"] * 60)
             now_mono = time.monotonic()
-            if scanner_cfg["auto_scan_enabled"] and (
-                last_auto_scan_at == 0.0 or (now_mono - last_auto_scan_at) >= interval_sec
+            # Opsi B: when AI_EVENT_DRIVEN radar mode is active, interval auto-scan is paused
+            if (
+                scanner_cfg.get("pair_selection_mode") != "AI_EVENT_DRIVEN"
+                and scanner_cfg["auto_scan_enabled"]
+                and (last_auto_scan_at == 0.0 or (now_mono - last_auto_scan_at) >= interval_sec)
             ):
                 await scan_pipeline.run_once()
                 last_auto_scan_at = time.monotonic()
@@ -291,6 +298,58 @@ async def _scheduler_scan_loop() -> None:
         except Exception as exc:
             log.exception("Scheduled scan loop error: %s", exc)
         await asyncio.sleep(10)
+
+
+async def _event_radar_loop() -> None:
+    """Real-time anomaly radar loop for AI_EVENT_DRIVEN mode (0 LLM tokens while idle)."""
+    cached_contracts: list[dict[str, Any]] = []
+    contracts_fetched_at = 0.0
+    await asyncio.sleep(6)
+    while True:
+        poll_sec = 20
+        try:
+            db = SessionLocal()
+            try:
+                rt_cfg = resolve_runtime_settings(db)
+            finally:
+                db.close()
+
+            poll_sec = max(10, min(120, int(rt_cfg.get("event_radar_poll_seconds", 20))))
+            if rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN":
+                async with MexcPublicClient(
+                    base_url=rt_cfg["mexc_base_url"],
+                    proxy_url=rt_cfg["mexc_proxy_url"],
+                    max_concurrency=rt_cfg["mexc_max_concurrency"],
+                ) as mexc:
+                    now_mono = time.monotonic()
+                    if not cached_contracts or (now_mono - contracts_fetched_at) >= 600.0:
+                        cached_contracts = await mexc.get_active_usdt_contracts()
+                        contracts_fetched_at = now_mono
+                    tickers = await mexc.get_all_tickers()
+
+                eval_res = event_radar.evaluate_tickers(cached_contracts, tickers, rt_cfg)
+                triggered = eval_res.get("triggered") or []
+                if triggered and not scan_pipeline.is_running:
+                    cd_min = int(rt_cfg.get("event_cooldown_minutes", 30))
+                    event_radar.record_triggered(triggered, cooldown_minutes=cd_min)
+                    log.info(
+                        "Event Radar triggering AI scan for %s pair(s): %s",
+                        len(triggered),
+                        [(t["symbol"], t["triggers"]) for t in triggered],
+                    )
+                    await scan_pipeline.run_once(
+                        event_pairs=triggered,
+                        event_meta={
+                            "total_contracts": eval_res.get("total_contracts", len(cached_contracts)),
+                            "btc_shock": eval_res.get("btc_shock"),
+                        },
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            event_radar.set_error(str(exc))
+            log.warning("Event radar loop error: %s", exc)
+        await asyncio.sleep(poll_sec)
 
 
 _last_tracker_error: Optional[str] = None
@@ -310,15 +369,18 @@ def _build_mexc_private_client(rt_cfg: dict[str, Any]) -> MexcPrivateClient:
 
 
 def _build_scanner_settings_out(db: Session) -> ScannerSettingsOut:
-    """Build ScannerSettingsOut with masked MEXC API key/secret status (never returning plaintext secrets)."""
+    """Build ScannerSettingsOut with masked MEXC & Telegram secret status (never returning plaintext secrets)."""
     rt = resolve_runtime_settings(db)
     api_key = str(rt.pop("mexc_api_key", "") or "")
     api_secret = str(rt.pop("mexc_api_secret", "") or "")
+    tg_token = str(rt.pop("telegram_bot_token", "") or "")
     return ScannerSettingsOut(
         **rt,
         mexc_api_key_masked=mask_api_key(api_key),
         has_mexc_api_key=bool(api_key),
         has_mexc_api_secret=bool(api_secret),
+        telegram_bot_token_masked=_mask_api_key(tg_token),
+        has_telegram_bot_token=bool(tg_token),
     )
 
 
@@ -661,8 +723,9 @@ async def lifespan(app: FastAPI):
 
     tasks: list[asyncio.Task] = []
     if settings.auto_start_scheduler:
-        log.info("Starting background scan, tracker & invalidation schedulers...")
+        log.info("Starting background scan, event radar, tracker & invalidation schedulers...")
         tasks.append(asyncio.create_task(_scheduler_scan_loop()))
+        tasks.append(asyncio.create_task(_event_radar_loop()))
         tasks.append(asyncio.create_task(_scheduler_tracker_loop()))
         tasks.append(asyncio.create_task(_scheduler_invalidation_loop()))
         await _reconcile_realtime_trackers()
@@ -902,7 +965,9 @@ def get_scanner_status(db: Session = Depends(get_db)):
         "progress": scan_pipeline.current_progress,
         "auto_start_scheduler": settings.auto_start_scheduler,
         "auto_scan_enabled": rt_cfg["auto_scan_enabled"],
-        "scan_mode": rt_cfg["scan_mode"],
+        "scan_mode": "EVENT_RADAR" if rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN" else rt_cfg["scan_mode"],
+        "pair_selection_mode": rt_cfg.get("pair_selection_mode", "TOP_N"),
+        "event_radar": event_radar.get_status(active=rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN"),
         "scan_interval_minutes": rt_cfg["scan_interval_minutes"],
         "top_n_pairs": rt_cfg["top_n_pairs"],
         "tracker_mode": rt_cfg["tracker_mode"],
@@ -1033,6 +1098,59 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
         _upsert_setting(db, "auto_use_ai_ranking", "true" if body.auto_use_ai_ranking else "false")
     if body.auto_pair_min_volume is not None:
         _upsert_setting(db, "auto_pair_min_volume", str(body.auto_pair_min_volume))
+    if body.autopilot_pool_size is not None:
+        _upsert_setting(db, "autopilot_pool_size", str(body.autopilot_pool_size))
+    if body.autopilot_max_picks is not None:
+        _upsert_setting(db, "autopilot_max_picks", str(body.autopilot_max_picks))
+    if body.autopilot_auto_adapt_btc is not None:
+        _upsert_setting(
+            db,
+            "autopilot_auto_adapt_btc",
+            "true" if body.autopilot_auto_adapt_btc else "false",
+        )
+    if body.autopilot_triage_model_id is not None:
+        _upsert_setting(db, "autopilot_triage_model_id", body.autopilot_triage_model_id.strip())
+    if body.event_radar_poll_seconds is not None:
+        _upsert_setting(db, "event_radar_poll_seconds", str(body.event_radar_poll_seconds))
+    if body.event_price_burst_pct is not None:
+        _upsert_setting(db, "event_price_burst_pct", str(body.event_price_burst_pct))
+    if body.event_oi_spike_pct is not None:
+        _upsert_setting(db, "event_oi_spike_pct", str(body.event_oi_spike_pct))
+    if body.event_btc_shock_pct is not None:
+        _upsert_setting(db, "event_btc_shock_pct", str(body.event_btc_shock_pct))
+    if body.event_cooldown_minutes is not None:
+        _upsert_setting(db, "event_cooldown_minutes", str(body.event_cooldown_minutes))
+    if body.event_max_pairs_per_trigger is not None:
+        _upsert_setting(db, "event_max_pairs_per_trigger", str(body.event_max_pairs_per_trigger))
+    if body.telegram_enabled is not None:
+        _upsert_setting(db, "telegram_enabled", "true" if body.telegram_enabled else "false")
+    if body.clear_telegram_bot_token:
+        _upsert_setting(db, "telegram_bot_token", "")
+    elif body.telegram_bot_token is not None and body.telegram_bot_token.strip():
+        _upsert_setting(
+            db,
+            "telegram_bot_token",
+            encrypt_secret(db, body.telegram_bot_token.strip()),
+            "Encrypted Telegram Bot Token",
+        )
+    if body.telegram_chat_id is not None:
+        _upsert_setting(db, "telegram_chat_id", body.telegram_chat_id.strip())
+    if body.telegram_notify_new_setup is not None:
+        _upsert_setting(
+            db, "telegram_notify_new_setup", "true" if body.telegram_notify_new_setup else "false"
+        )
+    if body.telegram_notify_entry_hit is not None:
+        _upsert_setting(
+            db, "telegram_notify_entry_hit", "true" if body.telegram_notify_entry_hit else "false"
+        )
+    if body.telegram_notify_tp50_bep is not None:
+        _upsert_setting(
+            db, "telegram_notify_tp50_bep", "true" if body.telegram_notify_tp50_bep else "false"
+        )
+    if body.telegram_notify_tp_sl is not None:
+        _upsert_setting(
+            db, "telegram_notify_tp_sl", "true" if body.telegram_notify_tp_sl else "false"
+        )
     if body.top_n_pairs is not None:
         _upsert_setting(db, "top_n_pairs", str(body.top_n_pairs))
     if body.scan_interval_minutes is not None:
@@ -1112,6 +1230,21 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
     db.commit()
     await _reconcile_realtime_trackers()
     return _build_scanner_settings_out(db)
+
+
+@app.post("/api/telegram/test", response_model=TelegramTestResponse)
+async def test_telegram_notification(body: TelegramTestRequest, db: Session = Depends(get_db)):
+    """Send a test Telegram message using provided credentials or saved DB credentials."""
+    rt_cfg = resolve_runtime_settings(db)
+    token = (body.bot_token or "").strip() or str(rt_cfg.get("telegram_bot_token") or "").strip()
+    chat_id = (body.chat_id or "").strip() or str(rt_cfg.get("telegram_chat_id") or "").strip()
+    if not token or not chat_id:
+        return TelegramTestResponse(
+            success=False,
+            message="Isi Telegram Bot Token dan Chat ID terlebih dahulu.",
+        )
+    res = await test_telegram_connection(token, chat_id)
+    return TelegramTestResponse(success=bool(res["success"]), message=str(res["message"]))
 
 
 @app.get("/api/mexc/pairs")

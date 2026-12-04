@@ -780,3 +780,187 @@ def prefilter_and_build_snapshot(
                     "rs_bias": rs_bias,
                 }
     return True, "OK", snapshot
+
+
+def score_hunter_candidate(
+    symbol: str,
+    summary: dict[str, Any],
+    ticker: dict[str, Any],
+    *,
+    rule_score: float = 0.0,
+    btc_return_1h: float | None = None,
+    oi_delta_pct: float | None = None,
+) -> tuple[float, list[str], dict[str, Any]]:
+    """Stage-1 Wide-Net deterministic scorer for AI_AUTOPILOT (AI Hunter) mode.
+
+    Evaluates a single fast timeframe summary (e.g., Min15) to detect actionable setup
+    maturity (sweeps, volatility squeezes, clean trends near S/R, volume/RS anomalies)
+    with zero LLM tokens, returning (hunter_score 0..100, tags, compact_triage_profile).
+    """
+    score = 25.0 + min(15.0, max(0.0, float(rule_score)) * 0.15)
+    tags: list[str] = []
+
+    ema_bias = str(summary.get("ema_bias") or "MIXED")
+    structure_bias = str(summary.get("structure_bias") or "MIXED_RANGE")
+    adx14 = float(summary.get("adx14") or 0.0)
+    chop14 = float(summary.get("chop14") or 50.0)
+    rsi14 = float(summary.get("rsi14") or 50.0)
+    atr_pct = float(summary.get("atr_pct") or 0.0)
+    vol_ratio = float(summary.get("volume_ratio") or 1.0)
+    comp_ratio = float(summary.get("compression_ratio") or 1.0)
+    swept_low = bool(summary.get("swept_prior_low"))
+    swept_high = bool(summary.get("swept_prior_high"))
+    dist_sup = summary.get("dist_to_support_pct")
+    dist_res = summary.get("dist_to_resistance_pct")
+    dist_ema21 = summary.get("dist_to_ema21_pct")
+    ret_1h = summary.get("return_1h_pct")
+
+    if swept_low or swept_high:
+        score += 22.0
+        tags.append("sweep_low" if swept_low else "sweep_high")
+
+    if comp_ratio <= 0.55:
+        score += 16.0
+        tags.append(f"squeeze:{comp_ratio:.2f}")
+    elif comp_ratio <= 0.72:
+        score += 6.0
+
+    is_aligned_trend = ema_bias in {"BULLISH_ALIGNED", "BEARISH_ALIGNED"}
+    if is_aligned_trend and adx14 >= 20.0 and chop14 < 58.0:
+        score += 18.0
+        tags.append(f"trend:{'bull' if ema_bias == 'BULLISH_ALIGNED' else 'bear'}")
+        if dist_ema21 is not None and abs(float(dist_ema21)) <= 0.8:
+            score += 8.0
+            tags.append("near_ema21")
+    elif structure_bias in {"HH_HL", "LH_LL"} and adx14 >= 18.0:
+        score += 8.0
+
+    near_sr = False
+    if dist_sup is not None and 0.0 <= float(dist_sup) <= 1.2:
+        near_sr = True
+        tags.append(f"near_sup:{float(dist_sup):.2f}%")
+    if dist_res is not None and 0.0 <= float(dist_res) <= 1.2:
+        near_sr = True
+        tags.append(f"near_res:{float(dist_res):.2f}%")
+    if near_sr:
+        score += 12.0
+
+    if vol_ratio >= 1.5:
+        score += 12.0
+        tags.append(f"vol_spike:{vol_ratio:.1f}x")
+    elif vol_ratio >= 1.15:
+        score += 6.0
+
+    rs_1h: float | None = None
+    if ret_1h is not None and btc_return_1h is not None and symbol.strip().upper() != "BTC_USDT":
+        rs_1h = round(float(ret_1h) - float(btc_return_1h), 2)
+        if abs(rs_1h) >= 0.8:
+            score += 8.0
+            tags.append(f"rs_1h:{rs_1h:+.1f}%")
+
+    if oi_delta_pct is not None and oi_delta_pct >= 0.5:
+        score += 6.0
+        tags.append(f"oi_up:{oi_delta_pct:+.1f}%")
+
+    # Penalties for dead, choppy, or exhausted markets
+    if atr_pct < 0.12:
+        score -= 22.0
+        tags.append("low_atr")
+    elif atr_pct > 5.0:
+        score -= 10.0
+
+    if chop14 >= 64.0 and not (swept_low or swept_high) and comp_ratio > 0.55:
+        score -= 18.0
+        tags.append("choppy")
+
+    if (rsi14 >= 80.0 or rsi14 <= 20.0) and not (swept_low or swept_high):
+        score -= 10.0
+        tags.append("overextended")
+
+    final_score = round(max(0.0, min(100.0, score)), 2)
+
+    compact_profile: dict[str, Any] = {
+        "symbol": symbol,
+        "hunter_score": final_score,
+        "rule_score": round(float(rule_score), 1),
+        "tf": summary.get("interval"),
+        "ema_bias": ema_bias,
+        "structure": structure_bias,
+        "adx14": round(adx14, 1),
+        "chop14": round(chop14, 1),
+        "rsi14": round(rsi14, 1),
+        "atr_pct": round(atr_pct, 3),
+        "vol_ratio": round(vol_ratio, 2),
+        "compression": round(comp_ratio, 2),
+        "swept_low": swept_low,
+        "swept_high": swept_high,
+        "dist_sup_pct": round(float(dist_sup), 2) if dist_sup is not None else None,
+        "dist_res_pct": round(float(dist_res), 2) if dist_res is not None else None,
+        "dist_ema21_pct": round(float(dist_ema21), 2) if dist_ema21 is not None else None,
+        "rs_1h_pct": rs_1h,
+        "funding_pct": round(float(ticker.get("fundingRate") or 0.0) * 100.0, 4),
+        "oi_delta_pct": round(float(oi_delta_pct), 2) if oi_delta_pct is not None else None,
+        "chg_24h_pct": round(float(ticker.get("riseFallRate") or 0.0) * 100.0, 2),
+        "vol_24h_m": round(float(ticker.get("amount24") or 0.0) / 1e6, 1),
+        "tags": tags[:5],
+    }
+    return final_score, tags, compact_profile
+
+
+def fallback_route_hunter_candidates(
+    candidates: list[dict[str, Any]],
+    strategies: list[str],
+    max_picks: int,
+) -> list[dict[str, str]]:
+    """Deterministic fallback router if AI triage call fails: maps each top pair to 1 best strategy."""
+    if not candidates or not strategies:
+        return []
+    strats_upper = [s.strip().upper() for s in strategies if s.strip()]
+    if not strats_upper:
+        return []
+
+    def _find_bucket(keywords: tuple[str, ...]) -> str | None:
+        for s in strats_upper:
+            if any(kw in s for kw in keywords):
+                return s
+        return None
+
+    scalp_strat = _find_bucket(("SCALP", "MEAN_REVERSION", "SWEEP", "REVERSAL"))
+    breakout_strat = _find_bucket(("BREAKOUT", "MOMENTUM", "SQUEEZE"))
+    trend_strat = _find_bucket(("TREND", "PULLBACK"))
+    default_strat = trend_strat or breakout_strat or scalp_strat or strats_upper[0]
+
+    routes: list[dict[str, str]] = []
+    seen: set[str] = set()
+    limit = max(1, int(max_picks))
+    for c in candidates:
+        sym = str(c.get("symbol") or "").strip().upper()
+        if not sym or sym in seen:
+            continue
+        seen.add(sym)
+        if (c.get("swept_low") or c.get("swept_high")) and scalp_strat:
+            chosen = scalp_strat
+            bias = "LONG" if c.get("swept_low") else "SHORT"
+            reason = "Fallback: sweep terdeteksi di LTF"
+        elif (
+            breakout_strat
+            and (
+                (float(c.get("compression") or 1.0) <= 0.55 and float(c.get("vol_ratio") or 0.0) >= 1.0)
+                or float(c.get("vol_ratio") or 0.0) >= 1.5
+            )
+        ):
+            chosen = breakout_strat
+            bias = "SHORT" if c.get("ema_bias") == "BEARISH_ALIGNED" else "LONG"
+            reason = "Fallback: kompresi/volume breakout"
+        elif c.get("ema_bias") in {"BULLISH_ALIGNED", "BEARISH_ALIGNED"} and trend_strat:
+            chosen = trend_strat
+            bias = "LONG" if c.get("ema_bias") == "BULLISH_ALIGNED" else "SHORT"
+            reason = "Fallback: tren EMA selaras"
+        else:
+            chosen = default_strat
+            bias = "SHORT" if c.get("ema_bias") == "BEARISH_ALIGNED" else "LONG"
+            reason = f"Fallback: hunter score {c.get('hunter_score', 0)}"
+        routes.append({"symbol": sym, "strategy": chosen, "bias": bias, "reason": reason})
+        if len(routes) >= limit:
+            break
+    return routes

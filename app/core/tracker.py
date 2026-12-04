@@ -17,6 +17,11 @@ from ..scanner.mexc_public import MexcPublicClient
 from ..web.ws_manager import ws_manager
 from .order_sizing import compute_bep_price_with_buffer, compute_partial_close_vol, compute_tp50_price
 from .runtime_settings import resolve_runtime_settings
+from .telegram_notifier import (
+    notify_mexc_entry_hit,
+    notify_mexc_position_closed,
+    notify_mexc_tp50_bep,
+)
 
 log = logging.getLogger(__name__)
 
@@ -529,6 +534,16 @@ async def _sync_mexc_orders_for_setups(
                         note=f"MEXC LIMIT Order terisi @ {fill_px:g} (id={order.mexc_order_id})",
                         at_dt=now,
                     )
+                    await notify_mexc_entry_hit(
+                        rt_cfg,
+                        symbol=setup.symbol,
+                        decision=setup.decision,
+                        strategy=setup.strategy_used,
+                        fill_price=fill_px,
+                        stop_loss=float(order.stop_loss or setup.stop_loss),
+                        take_profit=float(order.take_profit or setup.take_profit),
+                        order_id=order.mexc_order_id,
+                    )
 
                     # Opsi B: Handle Auto TP50+BEP vs Auto SL->BEP only once LIMIT entry is filled
                     raw_mode = (getattr(order, "auto_tp50_mode", None) or "").strip().upper()
@@ -782,6 +797,15 @@ async def _sync_mexc_orders_for_setups(
                                             at_dt=now,
                                         )
                                         setup.updated_at = now
+                                        await notify_mexc_tp50_bep(
+                                            rt_cfg,
+                                            symbol=setup.symbol,
+                                            decision=setup.decision,
+                                            event_label="AUTO SL→BEP",
+                                            price=float(last_price or bep_px),
+                                            bep_price=bep_px,
+                                            pct=bep_suggest_tp_pct if bep_suggest_tp_pct > 0 else 50,
+                                        )
                                     except Exception as bep_exc:
                                         log.warning("Tracker failed Auto SL->BEP on MEXC for %s: %s", order.symbol, bep_exc)
 
@@ -805,6 +829,15 @@ async def _sync_mexc_orders_for_setups(
                             at_dt=now,
                         )
                         setup.updated_at = now
+                        await notify_mexc_tp50_bep(
+                            rt_cfg,
+                            symbol=setup.symbol,
+                            decision=setup.decision,
+                            event_label="TP50 MILESTONE",
+                            price=float(last_price),
+                            bep_price=(float(setup.sl_bep_price) if setup.sl_bep_price is not None else None),
+                            pct=bep_suggest_tp_pct,
+                        )
                     continue
 
                 # Position no longer open on MEXC -> fetch closed position history & resolve setup
@@ -874,6 +907,16 @@ async def _sync_mexc_orders_for_setups(
                         f"Realized PnL: {realized_pnl:+.4f} USDT | Fee: {fee_usdt:.4f} USDT"
                     ),
                     at_dt=now,
+                )
+                await notify_mexc_position_closed(
+                    rt_cfg,
+                    symbol=setup.symbol,
+                    decision=setup.decision,
+                    new_status=new_status,
+                    close_reason=close_reason,
+                    close_price=close_px,
+                    realized_pnl=realized_pnl,
+                    fee_usdt=fee_usdt,
                 )
 
     return managed_ids

@@ -720,10 +720,16 @@ async function loadScanRuns() {
 
 function renderScanRuns(scannerStatus) {
   const meta = document.getElementById("scan-runs-meta");
-  const modeText = scannerStatus.auto_scan_enabled
-    ? `AUTO (${scannerStatus.scan_interval_minutes}m)`
-    : "MANUAL";
-  meta.textContent = `Mode: ${modeText} • Top ${scannerStatus.top_n_pairs} Pairs • MEXC: ${scannerStatus.mexc_base_url || "-"}`;
+  const isEventRadar =
+    String(scannerStatus.pair_selection_mode || "").toUpperCase() === "AI_EVENT_DRIVEN" ||
+    String(scannerStatus.scan_mode || "").toUpperCase() === "EVENT_RADAR";
+  const radarInfo = scannerStatus.event_radar || {};
+  const modeText = isEventRadar
+    ? `EVENT RADAR (${radarInfo.tracked_symbols || 0} pair dipantau)`
+    : scannerStatus.auto_scan_enabled
+      ? `AUTO (${scannerStatus.scan_interval_minutes}m)`
+      : "MANUAL";
+  meta.textContent = `Mode: ${modeText} • MEXC: ${scannerStatus.mexc_base_url || "-"}`;
 }
 
 function formatStrategyProfilesSummary(cfg, fallbackStrategy = "") {
@@ -885,7 +891,32 @@ function buildScanSettingsHtml(cfg, fallbackStrategy) {
           <span class="eval-setting-value">Custom (${customPairs.length} pair)</span>
           <span class="eval-setting-sub"><code>${escapeHtml(customPairs.slice(0, 8).join(", ") || "-")}${customPairs.length > 8 ? ` +${customPairs.length - 8}` : ""}</code></span>
         </div>`
-    : pairMode === "AUTO"
+    : pairMode === "AI_EVENT_DRIVEN"
+      ? (() => {
+          const ev = cfg.event_radar || {};
+          const routes = Array.isArray(ev.routes) ? ev.routes : [];
+          const preview = routes.slice(0, 6).map((r) => `${r.symbol}→${r.strategy}`).join(", ");
+          const srcTxt = ev.trigger_source === "AUTO_RADAR" ? "Auto Radar" : "Manual Scan";
+          return `<div class="eval-setting-item">
+          <span class="eval-setting-label">Pemilihan Pair</span>
+          <span class="eval-setting-value">AI Event Radar (${srcTxt} &bull; ${routes.length} routed)</span>
+          <span class="eval-setting-sub"><code>${escapeHtml(preview || "-")}${routes.length > 6 ? ` +${routes.length - 6}` : ""}</code></span>
+        </div>`;
+        })()
+      : pairMode === "AI_AUTOPILOT"
+      ? (() => {
+          const ap = cfg.ai_autopilot || {};
+          const routes = Array.isArray(ap.routes) ? ap.routes : [];
+          const preview = routes.slice(0, 6).map((r) => `${r.symbol}→${r.strategy}`).join(", ");
+          const savedTxt = ap.estimated_calls_saved != null ? ` • Hemat ~${ap.estimated_calls_saved} call AI` : "";
+          const triageModelTxt = ap.triage_model ? ` • Triage: ${ap.triage_model}` : "";
+          return `<div class="eval-setting-item">
+          <span class="eval-setting-label">Pemilihan Pair</span>
+          <span class="eval-setting-value">AI Hunter + Autopilot (Pool ${ap.pool_fetched ?? cfg.autopilot_pool_size ?? 40} &rarr; ${routes.length} routed${savedTxt})</span>
+          <span class="eval-setting-sub"><code>${escapeHtml(preview || "-")}${routes.length > 6 ? ` +${routes.length - 6}` : ""}</code>${escapeHtml(triageModelTxt)}</span>
+        </div>`;
+        })()
+      : pairMode === "AUTO"
       ? (() => {
           const autoData = cfg.auto_selection || {};
           const autoPairs = Array.isArray(autoData.selected) ? autoData.selected : (Array.isArray(cfg.auto_selected_pairs) ? cfg.auto_selected_pairs : []);
@@ -906,11 +937,11 @@ function buildScanSettingsHtml(cfg, fallbackStrategy) {
         <span class="eval-setting-value">${value}</span>
         ${sub ? `<span class="eval-setting-sub">${sub}</span>` : ""}
       </div>`;
-  // Volume 24h mengikuti mode pemilihan pair: TOP_N memakai Min/Max, AUTO memakai liquidity floor,
+  // Volume 24h mengikuti mode pemilihan pair: TOP_N memakai Min/Max, AUTO/AI_AUTOPILOT memakai liquidity floor,
   // CUSTOM melewati filter volume (pair dipilih manual).
   const fmtUsd = (v) => `$${Number(v || 0).toLocaleString("en-US")}`;
-  const volumeItem = pairMode === "AUTO"
-    ? item("Volume 24h", `<b>Min ${fmtUsd(cfg.auto_pair_min_volume ?? 2000000)}</b>`, "Likuiditas minimum (mode Auto Opportunity, tanpa batas atas)")
+  const volumeItem = (pairMode === "AUTO" || pairMode === "AI_AUTOPILOT" || pairMode === "AI_EVENT_DRIVEN")
+    ? item("Volume 24h", `<b>Min ${fmtUsd(cfg.auto_pair_min_volume ?? 2000000)}</b>`, `Likuiditas minimum (mode ${pairMode === "AI_EVENT_DRIVEN" ? "AI Event Radar" : pairMode === "AI_AUTOPILOT" ? "AI Hunter + Autopilot" : "Auto Opportunity"}, tanpa batas atas)`)
     : pairMode === "CUSTOM"
       ? item("Volume 24h", "<b>Dilewati</b>", "Mode Pilih Pair Manual tidak memakai filter volume")
       : item("Volume 24h", `<b>${fmtUsd(cfg.min_24h_quote_volume)}</b> – <b>${maxVolStr}</b>`, "Min – Max (mode Top N by Volume)");
@@ -3671,13 +3702,59 @@ function openEditStatusModal(setup, presetStatus = null) {
 // --- AI Models & Provider Settings Modal ---
 
 function syncScanIntervalState() {
+  const isEventDriven = getSelectedPairMode() === "AI_EVENT_DRIVEN";
+  const scanModeRadios = document.querySelectorAll('input[name="scan_mode"]');
+  const radiosWrap = document.getElementById("cfg-scanner-mode-radios");
+  const intervalWrap = document.getElementById("wrap-cfg-scan-interval");
+  const intervalInput = document.getElementById("cfg-scan-interval");
+
+  scanModeRadios.forEach((radio) => {
+    radio.disabled = isEventDriven;
+  });
+  if (radiosWrap) radiosWrap.classList.toggle("is-field-disabled", isEventDriven);
+
   const checked = document.querySelector('input[name="scan_mode"]:checked');
   const isManual = checked ? checked.value === "manual" : false;
-  const intervalInput = document.getElementById("cfg-scan-interval");
-  intervalInput.disabled = isManual;
-  intervalInput.title = isManual
-    ? "Nonaktif pada mode Manual Only. Pilih Auto Scan untuk mengatur interval."
-    : "Jeda waktu antar siklus auto-scan (menit).";
+  if (intervalInput) {
+    intervalInput.disabled = isEventDriven || isManual;
+    intervalInput.title = isEventDriven
+      ? "Nonaktif saat mode AI Event Radar aktif (scan dipicu otomatis oleh anomali market)."
+      : isManual
+        ? "Nonaktif pada mode Manual Only. Pilih Auto Scan untuk mengatur interval."
+        : "Jeda waktu antar siklus auto-scan (menit).";
+  }
+  if (intervalWrap) intervalWrap.classList.toggle("is-field-disabled", isEventDriven || isManual);
+}
+
+function syncTelegramDetailsVisibility() {
+  const enabled = document.getElementById("cfg-telegram-enabled")?.checked ?? false;
+  document.getElementById("cfg-telegram-details-wrapper")?.classList.toggle("hidden", !enabled);
+}
+
+function syncTelegramFieldsUI(scannerCfg) {
+  const enabledEl = document.getElementById("cfg-telegram-enabled");
+  if (enabledEl) enabledEl.checked = Boolean(scannerCfg.telegram_enabled);
+  const tokenInput = document.getElementById("cfg-telegram-bot-token");
+  if (tokenInput) tokenInput.value = "";
+  const clearTokenEl = document.getElementById("cfg-clear-telegram-token");
+  if (clearTokenEl) clearTokenEl.checked = false;
+  const statusEl = document.getElementById("cfg-telegram-token-status");
+  if (statusEl) {
+    statusEl.textContent = scannerCfg.has_telegram_bot_token
+      ? `Bot Token tersimpan (${scannerCfg.telegram_bot_token_masked || "••••••••"}). Kosongkan input jika tidak ingin mengubah.`
+      : "Belum ada Bot Token tersimpan.";
+  }
+  const chatEl = document.getElementById("cfg-telegram-chat-id");
+  if (chatEl) chatEl.value = scannerCfg.telegram_chat_id || "";
+  const nsEl = document.getElementById("cfg-tg-notify-new-setup");
+  if (nsEl) nsEl.checked = scannerCfg.telegram_notify_new_setup !== false;
+  const ehEl = document.getElementById("cfg-tg-notify-entry-hit");
+  if (ehEl) ehEl.checked = scannerCfg.telegram_notify_entry_hit !== false;
+  const tp50El = document.getElementById("cfg-tg-notify-tp50-bep");
+  if (tp50El) tp50El.checked = scannerCfg.telegram_notify_tp50_bep !== false;
+  const tpslEl = document.getElementById("cfg-tg-notify-tp-sl");
+  if (tpslEl) tpslEl.checked = scannerCfg.telegram_notify_tp_sl !== false;
+  syncTelegramDetailsVisibility();
 }
 
 function escapeHtml(raw) {
@@ -4317,6 +4394,39 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   const autoUseAiEl = document.getElementById("cfg-auto-use-ai");
   if (autoUseAiEl) autoUseAiEl.checked = scannerCfg.auto_use_ai_ranking !== false;
   setGroupedNumberValue("cfg-auto-min-vol", "cfg-auto-min-vol-hint", scannerCfg.auto_pair_min_volume ?? 2000000, false);
+  const apPoolEl = document.getElementById("cfg-autopilot-pool-size");
+  if (apPoolEl) apPoolEl.value = scannerCfg.autopilot_pool_size ?? 40;
+  const apMaxPicksEl = document.getElementById("cfg-autopilot-max-picks");
+  if (apMaxPicksEl) apMaxPicksEl.value = scannerCfg.autopilot_max_picks ?? 8;
+  const apAdaptBtcEl = document.getElementById("cfg-autopilot-auto-adapt-btc");
+  if (apAdaptBtcEl) apAdaptBtcEl.checked = scannerCfg.autopilot_auto_adapt_btc !== false;
+  const apTriageModelEl = document.getElementById("cfg-autopilot-triage-model");
+  if (apTriageModelEl) {
+    const savedTriage = String(scannerCfg.autopilot_triage_model_id || "").trim();
+    const modelOpts = (state.aiModels || []).map((m) => {
+      const label = `${m.name || m.model_id} (${m.provider})`;
+      return `<option value="${escapeHtml(m.model_id)}">${escapeHtml(label)}</option>`;
+    });
+    if (savedTriage && !(state.aiModels || []).some((m) => m.model_id === savedTriage)) {
+      modelOpts.push(`<option value="${escapeHtml(savedTriage)}">${escapeHtml(savedTriage)}</option>`);
+    }
+    apTriageModelEl.innerHTML =
+      `<option value="">Gunakan Model Aktif (1 Model — Tetap Hemat Token)</option>` + modelOpts.join("");
+    apTriageModelEl.value = savedTriage;
+  }
+  const evPollEl = document.getElementById("cfg-event-poll-sec");
+  if (evPollEl) evPollEl.value = scannerCfg.event_radar_poll_seconds ?? 20;
+  const evMaxEl = document.getElementById("cfg-event-max-pairs");
+  if (evMaxEl) evMaxEl.value = scannerCfg.event_max_pairs_per_trigger ?? 5;
+  const evBurstEl = document.getElementById("cfg-event-price-burst");
+  if (evBurstEl) evBurstEl.value = scannerCfg.event_price_burst_pct ?? 1.2;
+  const evOiEl = document.getElementById("cfg-event-oi-spike");
+  if (evOiEl) evOiEl.value = scannerCfg.event_oi_spike_pct ?? 1.5;
+  const evBtcEl = document.getElementById("cfg-event-btc-shock");
+  if (evBtcEl) evBtcEl.value = scannerCfg.event_btc_shock_pct ?? 0.8;
+  const evCdEl = document.getElementById("cfg-event-cooldown-min");
+  if (evCdEl) evCdEl.value = scannerCfg.event_cooldown_minutes ?? 30;
+  syncTelegramFieldsUI(scannerCfg);
   document.getElementById("cfg-min-confidence").value = scannerCfg.min_confidence;
   const slCooldownEl = document.getElementById("cfg-sl-cooldown-minutes");
   if (slCooldownEl) slCooldownEl.value = scannerCfg.sl_cooldown_minutes ?? 90;
@@ -4560,9 +4670,16 @@ function syncPairSelectionModeUI() {
   const mode = getSelectedPairMode();
   const isCustom = mode === "CUSTOM";
   const isTopN = mode === "TOP_N";
-  document.getElementById("cfg-top-n-wrapper")?.classList.toggle("hidden", isCustom);
+  const isAuto = mode === "AUTO";
+  const isAutopilot = mode === "AI_AUTOPILOT";
+  const isEventDriven = mode === "AI_EVENT_DRIVEN";
+  document.getElementById("cfg-top-n-wrapper")?.classList.toggle("hidden", isCustom || isAutopilot || isEventDriven);
   document.getElementById("cfg-custom-pairs-wrapper")?.classList.toggle("hidden", !isCustom);
-  document.getElementById("cfg-auto-pairs-wrapper")?.classList.toggle("hidden", mode !== "AUTO");
+  document.getElementById("cfg-auto-pairs-wrapper")?.classList.toggle("hidden", !(isAuto || isAutopilot || isEventDriven));
+  document.getElementById("cfg-auto-use-ai-row")?.classList.toggle("hidden", !isAuto);
+  document.getElementById("cfg-autopilot-wrapper")?.classList.toggle("hidden", !isAutopilot);
+  document.getElementById("cfg-event-radar-wrapper")?.classList.toggle("hidden", !isEventDriven);
+  syncScanIntervalState();
 
   // Min/Max 24h Quote Volume only apply to TOP_N mode
   const minVolInput = document.getElementById("cfg-min-vol");
@@ -4577,11 +4694,19 @@ function syncPairSelectionModeUI() {
   if (wrapMaxVol) wrapMaxVol.classList.toggle("is-field-disabled", !isTopN);
 
   if (noticeEl) {
-    if (mode === "AUTO") {
+    if (isEventDriven) {
+      noticeEl.innerHTML =
+        "Mode <strong>AI Event Radar</strong> aktif: Auto/Manual &amp; Scan Interval dinonaktifkan otomatis — radar memantau anomali (Price Burst / OI Spike / BTC Shock) 24/7 dengan 0 token AI saat sepi, lalu langsung scan pair terpicu. Likuiditas diatur lewat <strong>Batas Minimal Likuiditas 24h</strong>.";
+      noticeEl.classList.remove("hidden");
+    } else if (isAutopilot) {
+      noticeEl.innerHTML =
+        "Mode <strong>AI Hunter + Autopilot</strong> aktif: Stage-1 menyapu pool luas (0 token AI) &rarr; Stage-2 AI triage memetakan tiap pair ke <strong>1 strategi terbaik</strong> &rarr; Stage-3 analisa mendalam hanya pada kandidat terpilih. Likuiditas diatur lewat <strong>Batas Minimal Likuiditas 24h</strong> di panel kiri.";
+      noticeEl.classList.remove("hidden");
+    } else if (isAuto) {
       noticeEl.innerHTML =
         "Mode <strong>Auto Opportunity</strong> aktif: <em>Min/Max 24h Vol</em> dinonaktifkan (likuiditas diatur lewat <strong>Batas Minimal Likuiditas 24h</strong> di panel kiri). Filter ATR% &amp; Risk Guard tetap berlaku.";
       noticeEl.classList.remove("hidden");
-    } else if (mode === "CUSTOM") {
+    } else if (isCustom) {
       noticeEl.innerHTML =
         "Mode <strong>Pilih Pair Manual</strong> aktif: <em>Min/Max 24h Vol</em> dinonaktifkan (hanya memindai pair pilihan Anda). Filter ATR% &amp; Risk Guard tetap berlaku.";
       noticeEl.classList.remove("hidden");
@@ -4884,6 +5009,22 @@ async function saveScannerSettings() {
     top_n_pairs: parseNumField("cfg-top-n-pairs"),
     auto_pair_min_volume: parseGroupedInt(document.getElementById("cfg-auto-min-vol")?.value, 2000000),
     auto_use_ai_ranking: document.getElementById("cfg-auto-use-ai")?.checked ?? true,
+    autopilot_pool_size: parseNumField("cfg-autopilot-pool-size") ?? 40,
+    autopilot_max_picks: parseNumField("cfg-autopilot-max-picks") ?? 8,
+    autopilot_auto_adapt_btc: document.getElementById("cfg-autopilot-auto-adapt-btc")?.checked ?? true,
+    autopilot_triage_model_id: (document.getElementById("cfg-autopilot-triage-model")?.value || "").trim(),
+    event_radar_poll_seconds: parseNumField("cfg-event-poll-sec") ?? 20,
+    event_max_pairs_per_trigger: parseNumField("cfg-event-max-pairs") ?? 5,
+    event_price_burst_pct: parseNumField("cfg-event-price-burst") ?? 1.2,
+    event_oi_spike_pct: parseNumField("cfg-event-oi-spike") ?? 1.5,
+    event_btc_shock_pct: parseNumField("cfg-event-btc-shock") ?? 0.8,
+    event_cooldown_minutes: parseNumField("cfg-event-cooldown-min") ?? 30,
+    telegram_enabled: document.getElementById("cfg-telegram-enabled")?.checked ?? false,
+    telegram_chat_id: (document.getElementById("cfg-telegram-chat-id")?.value || "").trim(),
+    telegram_notify_new_setup: document.getElementById("cfg-tg-notify-new-setup")?.checked ?? true,
+    telegram_notify_entry_hit: document.getElementById("cfg-tg-notify-entry-hit")?.checked ?? true,
+    telegram_notify_tp50_bep: document.getElementById("cfg-tg-notify-tp50-bep")?.checked ?? true,
+    telegram_notify_tp_sl: document.getElementById("cfg-tg-notify-tp-sl")?.checked ?? true,
     active_strategies: activeStrategies,
     mexc_base_url: document.getElementById("cfg-mexc-base-url").value.trim(),
     mexc_proxy_url: document.getElementById("cfg-mexc-proxy-url").value.trim(),
@@ -4918,6 +5059,12 @@ async function saveScannerSettings() {
   } else if (newMexcSecret) {
     payload.mexc_api_secret = newMexcSecret;
   }
+  const newTgToken = document.getElementById("cfg-telegram-bot-token")?.value?.trim() || "";
+  if (document.getElementById("cfg-clear-telegram-token")?.checked) {
+    payload.clear_telegram_bot_token = true;
+  } else if (newTgToken) {
+    payload.telegram_bot_token = newTgToken;
+  }
 
   try {
     const saved = await apiRequest("/api/scanner/settings", {
@@ -4927,6 +5074,7 @@ async function saveScannerSettings() {
     state.scannerSettings = saved;
     state.bepSuggestTpPct = saved.bep_suggest_tp_pct ?? 50;
     syncMexcCredentialFieldsUI(saved);
+    syncTelegramFieldsUI(saved);
     loadMexcAccountStatus();
     loadHealthAndStatus();
     loadSetups({ silentSound: true });
@@ -4947,9 +5095,13 @@ async function saveScannerSettings() {
     }
     const pairInfo = saved.pair_selection_mode === "CUSTOM"
       ? `${(saved.selected_pairs || []).length} Custom Pairs`
-      : saved.pair_selection_mode === "AUTO"
-        ? `Auto Opportunity (${saved.top_n_pairs} pair)`
-        : `Top ${saved.top_n_pairs}`;
+      : saved.pair_selection_mode === "AI_EVENT_DRIVEN"
+        ? `AI Event Radar (Poll ${saved.event_radar_poll_seconds ?? 20}s • Burst ${saved.event_price_burst_pct ?? 1.2}%)`
+        : saved.pair_selection_mode === "AI_AUTOPILOT"
+        ? `AI Hunter + Autopilot (Pool ${saved.autopilot_pool_size ?? 40} → Maks ${saved.autopilot_max_picks ?? 8})`
+        : saved.pair_selection_mode === "AUTO"
+          ? `Auto Opportunity (${saved.top_n_pairs} pair)`
+          : `Top ${saved.top_n_pairs}`;
     showToast(`Tersimpan: ${saved.scan_mode} • ${pairInfo} • ${saved.mexc_base_url}`);
     await Promise.all([loadStrategies(), loadAIModalData(false), loadHealthAndStatus(), loadAnalytics(), loadBtcMarketMover()]);
   } catch (err) {
@@ -5931,9 +6083,13 @@ function wireEvents() {
       pairModeEl.innerHTML =
         pairMode === "CUSTOM"
           ? `<span class="badge badge-open">Custom Pairs (Pilih Manual)</span>`
-          : pairMode === "AUTO"
-            ? `<span class="badge badge-open">Auto Opportunity</span>`
-            : `<span class="badge badge-neutral">Top N by Volume</span>`;
+          : pairMode === "AI_EVENT_DRIVEN"
+            ? `<span class="badge badge-open">AI Event Radar</span>`
+            : pairMode === "AI_AUTOPILOT"
+            ? `<span class="badge badge-open">AI Hunter + Autopilot</span>`
+            : pairMode === "AUTO"
+              ? `<span class="badge badge-open">Auto Opportunity</span>`
+              : `<span class="badge badge-neutral">Top N by Volume</span>`;
     }
     if (pairsDetailEl) {
       if (pairMode === "CUSTOM") {
@@ -5946,6 +6102,15 @@ function wireEvents() {
         } else {
           pairsDetailEl.innerHTML = `<span class="badge badge-hit-sl">Belum ada pair dipilih di Settings</span>`;
         }
+      } else if (pairMode === "AI_EVENT_DRIVEN") {
+        const autoMin = `$${Number(scannerCfg.auto_pair_min_volume || 0).toLocaleString("en-US")}`;
+        pairsDetailEl.innerHTML = `<span class="badge badge-neutral">Scan instan maks ${scannerCfg.event_max_pairs_per_trigger ?? 5} pair anomali</span> <span class="subtitle-sm">Min vol: ${autoMin} • Burst ≥${scannerCfg.event_price_burst_pct ?? 1.2}% / OI ≥${scannerCfg.event_oi_spike_pct ?? 1.5}%</span>`;
+      } else if (pairMode === "AI_AUTOPILOT") {
+        const autoMin = `$${Number(scannerCfg.auto_pair_min_volume || 0).toLocaleString("en-US")}`;
+        const triageLbl = scannerCfg.autopilot_triage_model_id
+          ? ` • Triage: ${escapeHtml(scannerCfg.autopilot_triage_model_id)}`
+          : " • 1 Model";
+        pairsDetailEl.innerHTML = `<span class="badge badge-neutral">Sapu ${scannerCfg.autopilot_pool_size ?? 40} pair &rarr; Maks ${scannerCfg.autopilot_max_picks ?? 8} routed</span> <span class="subtitle-sm">Min vol: ${autoMin}${triageLbl}</span>`;
       } else if (pairMode === "AUTO") {
         const autoMin = `$${Number(scannerCfg.auto_pair_min_volume || 0).toLocaleString("en-US")}`;
         pairsDetailEl.innerHTML = `<span class="badge badge-neutral">Top ${scannerCfg.top_n_pairs ?? "-"} skor peluang</span> <span class="subtitle-sm">Min likuiditas 24h: ${autoMin}</span>`;
@@ -6077,6 +6242,27 @@ function wireEvents() {
     });
   });
   document.getElementById("btn-save-scanner-settings").addEventListener("click", saveScannerSettings);
+  document.getElementById("cfg-telegram-enabled")?.addEventListener("change", syncTelegramDetailsVisibility);
+  document.getElementById("btn-test-telegram")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btn-test-telegram");
+    if (btn) btn.disabled = true;
+    try {
+      const botToken = document.getElementById("cfg-telegram-bot-token")?.value?.trim() || "";
+      const chatId = document.getElementById("cfg-telegram-chat-id")?.value?.trim() || "";
+      const res = await apiRequest("/api/telegram/test", {
+        method: "POST",
+        body: JSON.stringify({
+          bot_token: botToken || null,
+          chat_id: chatId || null,
+        }),
+      });
+      showToast(res.message || "OK", !res.success);
+    } catch (err) {
+      showToast(err.message || "Gagal test Telegram", true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
   bindPairPickerEvents();
   document.querySelectorAll('input[name="scan_mode"]').forEach((radio) => {
     radio.addEventListener("change", syncScanIntervalState);

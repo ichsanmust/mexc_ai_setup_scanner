@@ -117,6 +117,92 @@ def resolve_active_llm_config(db: Session | None = None) -> dict[str, str]:
     }
 
 
+def resolve_llm_config_for_model(
+    db: Session | None = None,
+    model_id_override: Optional[str] = None,
+) -> dict[str, str]:
+    """Resolve LLM config for a specific model_id (for AI Autopilot triage tiering), or active model if empty."""
+    clean_override = str(model_id_override or "").strip()
+    if not clean_override:
+        return resolve_active_llm_config(db)
+
+    base_cfg = resolve_active_llm_config(db)
+    setting_map = _get_setting_map(db)
+    matched: AIModel | None = None
+    if db is not None:
+        all_models = db.query(AIModel).order_by(AIModel.id.asc()).all()
+        low = clean_override.lower()
+        for row in all_models:
+            if (row.model_id or "").strip().lower() == low:
+                matched = row
+                break
+
+    if matched is None:
+        return {
+            **base_cfg,
+            "model_id": clean_override,
+            "model_name": clean_override,
+        }
+
+    provider = (matched.provider or base_cfg["provider"] or "commandcode").strip().lower()
+    if provider not in {"commandcode", "openrouter", "custom"}:
+        provider = base_cfg["provider"]
+
+    api_format = "openai_chat"
+    if provider == "openrouter":
+        base_url = (
+            setting_map.get("openrouter_base_url")
+            or settings.openrouter_base_url
+            or DEFAULT_OPENROUTER_BASE_URL
+        ).strip()
+        api_key = (
+            setting_map.get("openrouter_api_key")
+            or settings.openrouter_api_key
+            or (settings.llm_api_key if settings.llm_provider == "openrouter" else "")
+        ).strip()
+    elif provider == "custom":
+        base_url = (
+            setting_map.get("custom_llm_base_url")
+            or settings.custom_llm_base_url
+            or settings.llm_base_url
+        ).strip()
+        api_key = (
+            setting_map.get("custom_llm_api_key")
+            or settings.custom_llm_api_key
+            or settings.llm_api_key
+        ).strip()
+    else:
+        base_url = (
+            setting_map.get("commandcode_base_url")
+            or settings.commandcode_base_url
+            or DEFAULT_COMMANDCODE_BASE_URL
+        ).strip()
+        api_key = (
+            setting_map.get("commandcode_api_key")
+            or settings.commandcode_api_key
+            or (settings.llm_api_key if settings.llm_provider == "commandcode" else "")
+        ).strip()
+        api_format = normalize_commandcode_api_format(
+            setting_map.get("commandcode_api_format")
+            or settings.commandcode_api_format
+            or DEFAULT_COMMANDCODE_API_FORMAT
+        )
+
+    if not api_key and settings.llm_api_key:
+        api_key = settings.llm_api_key.strip()
+    if not api_key or not base_url:
+        return base_cfg
+
+    return {
+        "provider": provider,
+        "base_url": base_url,
+        "api_format": api_format,
+        "api_key": api_key,
+        "model_id": matched.model_id.strip(),
+        "model_name": matched.name or matched.model_id.strip(),
+    }
+
+
 def load_strategy_prompt(strategy: str, db: Session | None = None) -> str:
     """Load system prompt text from DB `strategies` table first, falling back to prompts/ file."""
     strat_key = strategy.strip().upper()
@@ -1209,6 +1295,271 @@ async def rank_pairs_with_ai(
     if not picks:
         raise RuntimeError("Ranking pair AI tidak menghasilkan simbol valid dari kandidat.")
     return picks, raw
+
+
+AI_AUTOPILOT_TRIAGE_SYSTEM_PROMPT = (
+    "Anda adalah AI Hunter & Strategy Router untuk MEXC USDT-M Perpetual Futures.\n"
+    "Tugas Anda dalam 1 tahap triage cepat:\n"
+    "1. Tinjau ringkasan teknikal Stage-1 (LTF) dari pool kandidat pair dan konteks BTC_USDT.\n"
+    "2. Pilih maksimal `max_picks` pair yang PALING MATANG untuk dianalisa mendalam (Stage-3).\n"
+    "3. Petakan SETIAP pair terpilih ke TEPAT 1 strategi paling cocok dari daftar strategi yang tersedia "
+    "(agar tidak boros token menjalankan semua strategi di setiap pair).\n"
+    "Panduan Routing:\n"
+    "- Tren EMA selaras + ADX >= 20 + dekat EMA21/S&R -> utamakan strategi TREND/PULLBACK.\n"
+    "- Kompresi rendah (compression <= 0.55) DENGAN vol_ratio >= 1.0 atau volume spike >= 1.5x dekat S&R -> utamakan strategi BREAKOUT/MOMENTUM (jangan pilih BREAKOUT jika vol_ratio < 0.95).\n"
+    "- Liquidity sweep (swept_low/swept_high=true) atau market RANGING dekat S&R -> utamakan strategi SCALP/MEAN_REVERSION/SWEEP.\n"
+    "- Selaraskan dengan konteks BTC: saat BTC trending kuat, utamakan pair searah bias BTC & RS searah; "
+    "hindari pair choppy (chop14 >= 64 tanpa sweep/squeeze) atau terlalu overextended.\n"
+    "- Jika kandidat tidak layak, boleh mengembalikan jumlah lebih sedikit dari max_picks (bahkan list kosong).\n"
+    "Kembalikan HANYA JSON valid tanpa markdown atau teks tambahan."
+)
+
+
+def _recover_routes_from_truncated_json(text: str) -> list[dict[str, Any]]:
+    """Salvage complete route objects `{"symbol": ..., "strategy": ...}` from truncated JSON."""
+    decoder = json.JSONDecoder()
+    recovered: list[dict[str, Any]] = []
+    idx = 0
+    n = len(text)
+    while idx < n:
+        pos = text.find("{", idx)
+        if pos == -1:
+            break
+        try:
+            obj, end = decoder.raw_decode(text, pos)
+        except ValueError:
+            idx = pos + 1
+            continue
+        if isinstance(obj, dict) and "symbol" in obj and "strategy" in obj:
+            recovered.append(obj)
+            idx = end
+        else:
+            idx = pos + 1
+    return recovered
+
+
+async def triage_and_route_pairs_with_ai(
+    candidates: list[dict[str, Any]],
+    strategies: list[dict[str, Any]],
+    max_picks: int,
+    llm_config: dict[str, str],
+    btc_context: Optional[dict[str, Any]] = None,
+    risk_profile: str = "CONSERVATIVE",
+    client: Optional[httpx.AsyncClient] = None,
+    timeout_seconds: Optional[int] = None,
+    max_tokens: Optional[int] = None,
+) -> tuple[list[dict[str, str]], dict[str, Any]]:
+    """Stage-2 AI Hunter + Autopilot batch triage: pick top pairs and route each to 1 best strategy.
+
+    Returns ([{"symbol", "strategy", "bias", "reason"}, ...], raw_response).
+    """
+    api_key = llm_config.get("api_key", "").strip()
+    base_url = llm_config.get("base_url", "").strip()
+    model_id = llm_config.get("model_id", "").strip()
+    provider = llm_config.get("provider", "commandcode").strip()
+    api_format = llm_config.get("api_format")
+    if not api_key:
+        raise RuntimeError(f"API Key untuk provider '{provider}' belum diisi.")
+    if not base_url:
+        raise RuntimeError(f"Base URL untuk provider '{provider}' belum diisi.")
+    if not candidates or not strategies:
+        return [], {}
+
+    allowed_symbols = {str(c.get("symbol") or "").strip().upper() for c in candidates if c.get("symbol")}
+    allowed_strategies = {
+        str(s.get("name") or "").strip().upper(): str(s.get("name") or "").strip().upper()
+        for s in strategies
+        if s.get("name")
+    }
+    if not allowed_symbols or not allowed_strategies:
+        return [], {}
+
+    pick_limit = max(1, min(int(max_picks), len(allowed_symbols)))
+    strat_catalog = [
+        {
+            "name": str(s.get("name") or "").strip().upper(),
+            "style": s.get("trade_style") or "INTRADAY",
+            "tf": f"{s.get('htf', '-')}/{s.get('ltf', '-')}",
+            "desc": str(s.get("description") or "")[:120],
+        }
+        for s in strategies
+        if s.get("name")
+    ]
+    btc_section = (
+        f"Konteks BTC_USDT Live: {json.dumps(btc_context, ensure_ascii=False)}\n"
+        if btc_context
+        else "Konteks BTC_USDT tidak tersedia; nilai kandidat dari struktur teknikal masing-masing.\n"
+    )
+    user_message = (
+        f"Pilih maksimal {pick_limit} pair paling matang (urut dari prioritas tertinggi) "
+        f"dan petakan masing-masing ke TEPAT 1 strategi dari daftar STRATEGI TERSEDIA.\n"
+        f"Mode Risiko: {(risk_profile or 'CONSERVATIVE').strip().upper()}.\n"
+        f"{btc_section}"
+        f"STRATEGI TERSEDIA:\n{json.dumps(strat_catalog, ensure_ascii=False)}\n\n"
+        f"Kembalikan HANYA JSON kompak:\n"
+        f'{{"routes":[{{"symbol":"<SYMBOL>","strategy":"<STRATEGY_NAME>","bias":"LONG|SHORT","reason":"<alasan singkat maks 90 karakter>"}}]}}\n\n'
+        f"KANDIDAT STAGE-1 ({len(candidates)} pair):\n"
+        f"{json.dumps(candidates, ensure_ascii=False)}"
+    )
+
+    configured_max = int(max_tokens if max_tokens is not None else settings.llm_max_tokens)
+    needed_max = max(1500, pick_limit * 140 + 800)
+    effective_max_tokens = min(8192, max(configured_max, needed_max))
+    triage_messages = [
+        {"role": "system", "content": AI_AUTOPILOT_TRIAGE_SYSTEM_PROMPT},
+        {"role": "user", "content": user_message},
+    ]
+
+    own_client = False
+    if client is None:
+        client = httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds or settings.llm_timeout_seconds))
+        own_client = True
+
+    async def _call_triage(
+        msgs: list[dict[str, str]],
+        req_max_tokens: int,
+        force_plain: bool = False,
+        max_retries: int = 3,
+    ) -> dict[str, Any]:
+        last_err = ""
+        for attempt in range(max_retries):
+            ep_url, req_headers, req_plain, eff_fmt = _build_llm_request(
+                provider=provider,
+                base_url=base_url,
+                api_key=api_key,
+                model_id=model_id,
+                messages=msgs,
+                max_tokens=req_max_tokens,
+                temperature=0.15,
+                api_format=api_format,
+                response_format=None,
+            )
+            if force_plain or eff_fmt == "anthropic_messages":
+                resp = await _post_llm_with_temp_fallback(client, ep_url, req_headers, req_plain)
+            else:
+                _, _, payload_obj, _ = _build_llm_request(
+                    provider=provider,
+                    base_url=base_url,
+                    api_key=api_key,
+                    model_id=model_id,
+                    messages=msgs,
+                    max_tokens=req_max_tokens,
+                    temperature=0.15,
+                    api_format=api_format,
+                    response_format={"type": "json_object"},
+                )
+                resp = await _post_llm_with_temp_fallback(client, ep_url, req_headers, payload_obj)
+                if resp.status_code in (400, 422):
+                    resp = await _post_llm_with_temp_fallback(client, ep_url, req_headers, req_plain)
+
+            if resp.status_code in (429, 502, 503, 504):
+                last_err = resp.text[:300]
+                if attempt < max_retries - 1:
+                    wait_s = (2 ** attempt) * 1.2 + random.uniform(0.3, 1.0)
+                    log.warning(
+                        "AI Autopilot triage HTTP %s (%s) [attempt %s/%s], retrying in %.1fs...",
+                        resp.status_code,
+                        model_id,
+                        attempt + 1,
+                        max_retries,
+                        wait_s,
+                    )
+                    await asyncio.sleep(wait_s)
+                    continue
+            if resp.is_error:
+                raise RuntimeError(f"HTTP {resp.status_code} ({model_id}): {resp.text[:300]}")
+            raw_resp = resp.json()
+            err_msg = _is_llm_body_error(raw_resp)
+            if err_msg:
+                if ("rate_limit" in err_msg.lower() or "429" in err_msg) and attempt < max_retries - 1:
+                    last_err = err_msg
+                    await asyncio.sleep((2 ** attempt) * 1.2 + random.uniform(0.3, 1.0))
+                    continue
+                raise RuntimeError(f"LLM API error: {err_msg}")
+            return raw_resp
+        raise RuntimeError(f"AI Autopilot triage rate-limited ({model_id}): {last_err}")
+
+    try:
+        raw = await _call_triage(triage_messages, effective_max_tokens)
+        content, reasoning, finish_reason = _extract_choice_fields(raw)
+        text = content or reasoning
+
+        # Retry once with higher max_tokens & plain mode if empty (e.g. thinking model exhausted max_tokens)
+        if not text:
+            retry_max = min(8192, max(effective_max_tokens * 2, 4096))
+            log.warning(
+                "AI Autopilot triage model '%s' returned empty content (finish_reason=%s, keys=%s); "
+                "retrying once with max_tokens=%s",
+                model_id,
+                finish_reason or "unknown",
+                list(raw.keys())[:8] if isinstance(raw, dict) else type(raw).__name__,
+                retry_max,
+            )
+            retry_messages = [
+                triage_messages[0],
+                {
+                    "role": "user",
+                    "content": (
+                        f"{triage_messages[1]['content']}\n\n"
+                        "PENTING: Berpikir singkat saja dan langsung tulis JSON valid `{\"routes\":[...]}` "
+                        "pada output utama tanpa teks tambahan."
+                    ),
+                },
+            ]
+            raw = await _call_triage(retry_messages, retry_max, force_plain=True)
+            content, reasoning, finish_reason = _extract_choice_fields(raw)
+            text = content or reasoning
+
+        if not text:
+            reason_hint = f" (finish_reason={finish_reason})" if finish_reason else ""
+            raise RuntimeError(
+                f"Model '{model_id}' mengembalikan content kosong untuk AI Autopilot triage{reason_hint}."
+            )
+        try:
+            parsed = json.loads(_extract_json_content(text))
+        except ValueError as exc:
+            recovered = _recover_routes_from_truncated_json(text)
+            if recovered:
+                log.warning(
+                    "AI Autopilot triage JSON truncated (%s); recovered %s complete routes.",
+                    exc,
+                    len(recovered),
+                )
+                parsed = {"routes": recovered}
+            else:
+                raise RuntimeError(f"Triage AI Autopilot bukan JSON valid: {exc}") from exc
+    finally:
+        if own_client:
+            await client.aclose()
+
+    raw_routes = parsed.get("routes") if isinstance(parsed, dict) else parsed
+    if not isinstance(raw_routes, list):
+        raise RuntimeError("Triage AI Autopilot tidak memuat daftar 'routes'.")
+
+    routes: list[dict[str, str]] = []
+    seen_syms: set[str] = set()
+    for item in raw_routes:
+        if not isinstance(item, dict):
+            continue
+        sym = str(item.get("symbol") or "").strip().upper()
+        strat = str(item.get("strategy") or "").strip().upper()
+        if sym not in allowed_symbols or sym in seen_syms:
+            continue
+        if strat not in allowed_strategies:
+            continue
+        seen_syms.add(sym)
+        raw_bias = str(item.get("bias") or "").strip().upper()
+        bias = raw_bias if raw_bias in {"LONG", "SHORT"} else "NEUTRAL"
+        reason = str(item.get("reason") or "").strip()[:180]
+        routes.append({
+            "symbol": sym,
+            "strategy": allowed_strategies[strat],
+            "bias": bias,
+            "reason": reason,
+        })
+        if len(routes) >= pick_limit:
+            break
+    return routes, raw
 
 
 async def test_llm_connection(

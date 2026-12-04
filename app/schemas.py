@@ -421,11 +421,29 @@ class ScannerSettingsOut(BaseModel):
     mexc_max_leverage: int = 20
     auto_scan_enabled: bool
     scan_mode: Literal["AUTO", "MANUAL"]
-    pair_selection_mode: Literal["TOP_N", "CUSTOM", "AUTO"] = "TOP_N"
+    pair_selection_mode: Literal["TOP_N", "CUSTOM", "AUTO", "AI_AUTOPILOT", "AI_EVENT_DRIVEN"] = "TOP_N"
     selected_pairs: list[str] = []
     top_n_pairs: int
     auto_pair_min_volume: float = 2_000_000.0
     auto_use_ai_ranking: bool = True
+    autopilot_pool_size: int = 40
+    autopilot_max_picks: int = 8
+    autopilot_auto_adapt_btc: bool = True
+    autopilot_triage_model_id: str = ""
+    event_radar_poll_seconds: int = 20
+    event_price_burst_pct: float = 1.2
+    event_oi_spike_pct: float = 1.5
+    event_btc_shock_pct: float = 0.8
+    event_cooldown_minutes: int = 30
+    event_max_pairs_per_trigger: int = 5
+    telegram_enabled: bool = False
+    telegram_bot_token_masked: str = ""
+    has_telegram_bot_token: bool = False
+    telegram_chat_id: str = ""
+    telegram_notify_new_setup: bool = True
+    telegram_notify_entry_hit: bool = True
+    telegram_notify_tp50_bep: bool = True
+    telegram_notify_tp_sl: bool = True
     scan_interval_minutes: int
     tracker_mode: Literal["LIVE", "INTERVAL"] = "LIVE"
     tracker_interval_seconds: int
@@ -462,10 +480,28 @@ class ScannerSettingsUpdate(BaseModel):
     mexc_max_margin_usdt: Optional[float] = Field(default=None, ge=1.0, le=1000000.0)
     mexc_max_leverage: Optional[int] = Field(default=None, ge=1, le=200)
     auto_scan_enabled: Optional[bool] = None
-    pair_selection_mode: Optional[Literal["TOP_N", "CUSTOM", "AUTO"]] = None
+    pair_selection_mode: Optional[Literal["TOP_N", "CUSTOM", "AUTO", "AI_AUTOPILOT", "AI_EVENT_DRIVEN"]] = None
     selected_pairs: Optional[list[str]] = None
     auto_pair_min_volume: Optional[float] = Field(default=None, ge=0.0)
     auto_use_ai_ranking: Optional[bool] = None
+    autopilot_pool_size: Optional[int] = Field(default=None, ge=10, le=100)
+    autopilot_max_picks: Optional[int] = Field(default=None, ge=1, le=30)
+    autopilot_auto_adapt_btc: Optional[bool] = None
+    autopilot_triage_model_id: Optional[str] = Field(default=None, max_length=150)
+    event_radar_poll_seconds: Optional[int] = Field(default=None, ge=10, le=120)
+    event_price_burst_pct: Optional[float] = Field(default=None, ge=0.3, le=15.0)
+    event_oi_spike_pct: Optional[float] = Field(default=None, ge=0.3, le=25.0)
+    event_btc_shock_pct: Optional[float] = Field(default=None, ge=0.2, le=10.0)
+    event_cooldown_minutes: Optional[int] = Field(default=None, ge=5, le=240)
+    event_max_pairs_per_trigger: Optional[int] = Field(default=None, ge=1, le=15)
+    telegram_enabled: Optional[bool] = None
+    telegram_bot_token: Optional[str] = Field(default=None, max_length=256)
+    clear_telegram_bot_token: Optional[bool] = None
+    telegram_chat_id: Optional[str] = Field(default=None, max_length=128)
+    telegram_notify_new_setup: Optional[bool] = None
+    telegram_notify_entry_hit: Optional[bool] = None
+    telegram_notify_tp50_bep: Optional[bool] = None
+    telegram_notify_tp_sl: Optional[bool] = None
     top_n_pairs: Optional[int] = Field(default=None, ge=1, le=100)
     scan_interval_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
     tracker_mode: Optional[Literal["LIVE", "INTERVAL"]] = None
@@ -483,6 +519,20 @@ class ScannerSettingsUpdate(BaseModel):
     sl_cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
     max_active_same_direction: Optional[int] = Field(default=None, ge=0, le=50)
     ai_critic_enabled: Optional[bool] = None
+
+
+class TelegramTestRequest(BaseModel):
+    """Optional override credentials for testing Telegram Bot delivery."""
+
+    bot_token: Optional[str] = Field(default=None, max_length=256)
+    chat_id: Optional[str] = Field(default=None, max_length=128)
+
+
+class TelegramTestResponse(BaseModel):
+    """Result of Telegram Bot test message."""
+
+    success: bool
+    message: str
 
 
 class StrategyCreate(BaseModel):

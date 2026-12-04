@@ -20,24 +20,30 @@ from ..ai.analyzer import (
     load_strategy_prompts_map,
     rank_pairs_with_ai,
     resolve_active_llm_config,
+    resolve_llm_config_for_model,
+    triage_and_route_pairs_with_ai,
 )
 from ..config import STRATEGY_MIN_RR, settings
 from ..database import SessionLocal
 from ..models import ScanEvaluation, ScanRun, Strategy, TradeSetup, utcnow
 from ..scanner.features import (
+    fallback_route_hunter_candidates,
     prefilter_and_build_snapshot,
     prescreen_for_strategy,
+    score_hunter_candidate,
     summarize_orderbook,
     summarize_timeframe,
 )
 from ..scanner.mexc_public import INTERVAL_SECONDS_MAP, MexcPublicClient
 from ..web.ws_manager import ws_manager
+from .event_radar import event_radar
 from .market_mover import (
     analyze_btc_market_mover,
     build_btc_strategy_advisor,
     load_btc_context_for_ranking,
 )
 from .runtime_settings import resolve_runtime_settings
+from .telegram_notifier import notify_new_setup, schedule_telegram_notification
 from .validator import validate_and_guard_setup
 
 log = logging.getLogger(__name__)
@@ -215,6 +221,8 @@ class ScanPipeline:
         self,
         strategies: Optional[list[str]] = None,
         top_n: Optional[int] = None,
+        event_pairs: Optional[list[dict[str, Any]]] = None,
+        event_meta: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """Execute a complete scan cycle safely under an async lock."""
         if self._lock.locked():
@@ -243,6 +251,10 @@ class ScanPipeline:
                 "min_24h_quote_volume": rt_cfg["min_24h_quote_volume"],
                 "max_24h_quote_volume": rt_cfg["max_24h_quote_volume"],
                 "auto_pair_min_volume": rt_cfg["auto_pair_min_volume"],
+                "autopilot_pool_size": rt_cfg.get("autopilot_pool_size", settings.autopilot_pool_size),
+                "autopilot_max_picks": rt_cfg.get("autopilot_max_picks", settings.autopilot_max_picks),
+                "autopilot_auto_adapt_btc": rt_cfg.get("autopilot_auto_adapt_btc", settings.autopilot_auto_adapt_btc),
+                "autopilot_triage_model_id": rt_cfg.get("autopilot_triage_model_id", ""),
                 "min_atr_pct": rt_cfg["min_atr_pct"],
                 "max_atr_pct": rt_cfg["max_atr_pct"],
                 "min_confidence": rt_cfg["min_confidence"],
@@ -298,6 +310,8 @@ class ScanPipeline:
                     llm_cfg=llm_cfg,
                     rt_cfg=rt_cfg,
                     strategy_profiles=strategy_profiles,
+                    event_pairs=event_pairs,
+                    event_meta=event_meta,
                 )
                 scan_run.status = "COMPLETED"
                 scan_run.finished_at = utcnow()
@@ -410,6 +424,8 @@ class ScanPipeline:
         llm_cfg: dict[str, str],
         rt_cfg: dict[str, Any],
         strategy_profiles: dict[str, dict[str, Any]] | None = None,
+        event_pairs: Optional[list[dict[str, Any]]] = None,
+        event_meta: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """Run one scan cycle as a streaming pipeline.
 
@@ -446,14 +462,236 @@ class ScanPipeline:
         unique_intervals = list(interval_limits.items())
 
         invalid_custom: list[dict[str, str]] = []
+        routed_strategies_by_symbol: dict[str, list[str]] = {}
+        event_triggers_by_symbol: dict[str, list[str]] = {}
+        autopilot_record: dict[str, Any] | None = None
+        event_radar_record: dict[str, Any] | None = None
+        btc_candles_by_iv: dict[str, list[dict[str, Any]]] = {}
+        btc_market_mover_summary: dict[str, Any] | None = None
+        btc_already_fetched = False
+
         async with MexcPublicClient(
             base_url=rt_cfg["mexc_base_url"],
             proxy_url=rt_cfg["mexc_proxy_url"],
             max_concurrency=rt_cfg["mexc_max_concurrency"],
         ) as mexc:
-            # ---- Stage 1: pair selection (TOP_N by volume, or CUSTOM manual list) ----
+            # ---- Stage 1: pair selection (TOP_N, AUTO, AI_AUTOPILOT, AI_EVENT_DRIVEN, or CUSTOM) ----
             t = time.perf_counter()
-            if rt_cfg.get("pair_selection_mode") == "CUSTOM":
+            if event_pairs is not None or rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN":
+                # --- AI Event-Driven Radar: analyze only anomaly-triggered pairs with 1 best strategy/pair ---
+                max_event_pairs = max(1, min(15, int(rt_cfg.get("event_max_pairs_per_trigger", settings.event_max_pairs_per_trigger))))
+                trigger_source = "AUTO_RADAR" if event_pairs is not None else "MANUAL_SCAN"
+                btc_shock_info = (event_meta or {}).get("btc_shock")
+                if event_pairs is not None:
+                    triggered_pairs = list(event_pairs)[:max_event_pairs]
+                    total_contracts = int((event_meta or {}).get("total_contracts") or len(triggered_pairs))
+                else:
+                    # Manual Scan Now in AI_EVENT_DRIVEN mode: run instant radar snapshot or fallback to top movers
+                    contracts, tickers = await asyncio.gather(
+                        mexc.get_active_usdt_contracts(),
+                        mexc.get_all_tickers(),
+                    )
+                    total_contracts = len(contracts)
+                    snap_eval = event_radar.evaluate_tickers(
+                        contracts,
+                        tickers,
+                        rt_cfg,
+                        ignore_cooldown=True,
+                    )
+                    btc_shock_info = snap_eval.get("btc_shock")
+                    triggered_pairs = list(snap_eval.get("triggered") or [])
+                    if not triggered_pairs:
+                        _, fallback_pairs = await mexc.get_auto_pairs(
+                            top_n=max_event_pairs,
+                            min_quote_volume=rt_cfg["auto_pair_min_volume"],
+                        )
+                        triggered_pairs = [
+                            {**p, "anomaly_score": p.get("auto_score", 0.0), "triggers": ["manual_radar_fallback"]}
+                            for p in fallback_pairs
+                        ]
+
+                if not triggered_pairs:
+                    raise ValueError("AI Event Radar tidak menemukan pair aktif yang memenuhi batas likuiditas saat ini.")
+
+                for tp_item in triggered_pairs:
+                    event_triggers_by_symbol[tp_item["symbol"]] = list(tp_item.get("triggers") or [])
+
+                # Fetch live BTC context upfront
+                stage1_iv = "Min15"
+                stage1_limit = 120
+                btc_req_intervals = dict(interval_limits)
+                btc_req_intervals[stage1_iv] = max(btc_req_intervals.get(stage1_iv, 0), stage1_limit)
+                btc_iv_items = list(btc_req_intervals.items())
+                try:
+                    btc_fetched = await asyncio.gather(
+                        *(mexc.get_kline("BTC_USDT", interval=iv, limit=lim) for iv, lim in btc_iv_items)
+                    )
+                    btc_candles_by_iv = {iv: candles for (iv, _), candles in zip(btc_iv_items, btc_fetched)}
+                    btc_already_fetched = True
+                except Exception as exc:
+                    log.debug("Event Radar could not fetch BTC_USDT context klines: %s", exc)
+
+                btc_return_1h_ev: float | None = None
+                if btc_candles_by_iv.get(stage1_iv) and len(btc_candles_by_iv[stage1_iv]) >= 35:
+                    try:
+                        btc_return_1h_ev = summarize_timeframe(btc_candles_by_iv[stage1_iv], stage1_iv).get("return_1h_pct")
+                    except Exception:
+                        btc_return_1h_ev = None
+
+                db_strats_ev = db.query(Strategy).order_by(Strategy.id.asc()).all()
+                if btc_candles_by_iv:
+                    try:
+                        btc_analysis = analyze_btc_market_mover(btc_candles_by_iv, ticker=None)
+                        btc_advisor = build_btc_strategy_advisor(btc_analysis, rt_cfg, db_strats_ev)
+                        btc_market_mover_summary = {
+                            "last_price": btc_analysis.get("last_price"),
+                            "change_24h_pct": btc_analysis.get("change_24h_pct"),
+                            "overall_regime": btc_analysis.get("overall_regime"),
+                            "overall_bias": btc_analysis.get("overall_bias"),
+                            "volatility_state": btc_analysis.get("volatility_state"),
+                            "alignment": btc_advisor.get("alignment"),
+                            "current_conclusion": btc_advisor.get("current_summary", {}).get("conclusion"),
+                            "suggested_strategies": btc_advisor.get("suggested_settings", {}).get("active_strategies"),
+                            "suggested_risk_profile": btc_advisor.get("suggested_settings", {}).get("risk_profile"),
+                            "suggested_styles": btc_advisor.get("suggested_settings", {}).get("recommended_styles"),
+                            "headline": btc_advisor.get("suggested_settings", {}).get("headline"),
+                        }
+                    except Exception as exc:
+                        log.debug("Event Radar could not compute BTC Market Mover summary: %s", exc)
+
+                # Score triggered pairs on Min15 and route each to 1 best strategy
+                self._set_progress(
+                    scan_run.id,
+                    stage="EVENT_RADAR_ROUTE",
+                    stage_label=f"AI Event Radar: routing {len(triggered_pairs)} pair terpicu",
+                    percent=20,
+                    detail=", ".join(p["symbol"] for p in triggered_pairs),
+                )
+
+                async def _score_ev_pair(pair_item: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+                    p_sym = pair_item["symbol"]
+                    try:
+                        if p_sym == "BTC_USDT" and btc_candles_by_iv.get(stage1_iv):
+                            s1_candles = btc_candles_by_iv[stage1_iv]
+                        else:
+                            s1_candles = await mexc.get_kline(p_sym, interval=stage1_iv, limit=stage1_limit)
+                        if not s1_candles or len(s1_candles) < 35:
+                            return None
+                        s1_sum = summarize_timeframe(s1_candles, stage1_iv)
+                        oi_info = self._compute_and_record_oi_delta(
+                            p_sym, float((pair_item.get("ticker") or {}).get("holdVol") or 0.0)
+                        )
+                        _, _, compact = score_hunter_candidate(
+                            p_sym,
+                            s1_sum,
+                            pair_item.get("ticker") or {},
+                            rule_score=float(pair_item.get("anomaly_score") or pair_item.get("auto_score") or 50.0),
+                            btc_return_1h=btc_return_1h_ev,
+                            oi_delta_pct=(
+                                pair_item.get("oi_chg_pct")
+                                if pair_item.get("oi_chg_pct") is not None
+                                else (oi_info.get("oi_delta_pct") if isinstance(oi_info, dict) else None)
+                            ),
+                        )
+                        compact["radar_triggers"] = list(pair_item.get("triggers") or [])
+                        return pair_item, compact
+                    except Exception as exc:
+                        log.debug("Event Radar Stage-1 skipped %s: %s", p_sym, exc)
+                        return None
+
+                ev_scored_raw = await asyncio.gather(*(_score_ev_pair(p) for p in triggered_pairs))
+                ev_scored = [item for item in ev_scored_raw if item is not None]
+                ev_profiles = [c for _, c in ev_scored]
+
+                triage_llm_cfg = resolve_llm_config_for_model(db, rt_cfg.get("autopilot_triage_model_id"))
+                strat_desc_map = {r.name.strip().upper(): (r.description or "") for r in db_strats_ev}
+                strategy_catalog = [
+                    {
+                        "name": s,
+                        "trade_style": profiles.get(s, {}).get("trade_style", "INTRADAY"),
+                        "htf": profiles.get(s, {}).get("htf", settings.htf_interval),
+                        "ltf": profiles.get(s, {}).get("ltf", settings.ltf_interval),
+                        "description": strat_desc_map.get(s.strip().upper(), ""),
+                    }
+                    for s in strategies
+                ]
+                ev_triage_used_ai = False
+                ev_triage_error: str | None = None
+                ev_routes: list[dict[str, str]] = []
+                if ev_profiles:
+                    if len(strategies) == 1:
+                        ev_routes = [
+                            {
+                                "symbol": c["symbol"],
+                                "strategy": strategies[0],
+                                "bias": "SHORT" if c.get("ema_bias") == "BEARISH_ALIGNED" else "LONG",
+                                "reason": "1 strategi aktif",
+                            }
+                            for c in ev_profiles
+                        ]
+                    else:
+                        try:
+                            ev_routes, _ = await triage_and_route_pairs_with_ai(
+                                ev_profiles,
+                                strategies=strategy_catalog,
+                                max_picks=len(ev_profiles),
+                                llm_config=triage_llm_cfg,
+                                btc_context=btc_market_mover_summary,
+                                risk_profile=rt_cfg["risk_profile"],
+                                timeout_seconds=rt_cfg["llm_timeout_seconds"],
+                                max_tokens=rt_cfg["llm_max_tokens"],
+                            )
+                            ev_triage_used_ai = True
+                        except Exception as exc:
+                            log.warning("Event Radar AI routing failed on scan #%s: %s", scan_run.id, exc)
+                            ev_triage_error = str(exc)[:300]
+                            ev_routes = fallback_route_hunter_candidates(ev_profiles, strategies, len(ev_profiles))
+
+                ev_pair_by_sym = {p["symbol"]: p for p, _ in ev_scored}
+                top_pairs = []
+                ev_route_records: list[dict[str, Any]] = []
+                for r in ev_routes:
+                    sym = r["symbol"]
+                    if sym not in ev_pair_by_sym:
+                        continue
+                    p_copy = dict(ev_pair_by_sym[sym])
+                    p_copy["routed_strategy"] = r["strategy"]
+                    p_copy["ai_reason"] = r.get("reason") or ""
+                    top_pairs.append(p_copy)
+                    routed_strategies_by_symbol[sym] = [r["strategy"]]
+                    ev_route_records.append(
+                        {
+                            "symbol": sym,
+                            "strategy": r["strategy"],
+                            "bias": r.get("bias") or "NEUTRAL",
+                            "reason": r.get("reason") or "",
+                            "triggers": event_triggers_by_symbol.get(sym, []),
+                            "anomaly_score": p_copy.get("anomaly_score"),
+                        }
+                    )
+
+                event_radar_record = {
+                    "trigger_source": trigger_source,
+                    "btc_shock": btc_shock_info,
+                    "triggered_count": len(triggered_pairs),
+                    "routed_count": len(ev_route_records),
+                    "triage_used_ai": ev_triage_used_ai,
+                    "triage_error": ev_triage_error,
+                    "triage_model": triage_llm_cfg["model_id"],
+                    "routes": ev_route_records,
+                }
+                scan_run.settings_snapshot = {
+                    **(scan_run.settings_snapshot or {}),
+                    "event_radar": event_radar_record,
+                }
+                log.info(
+                    "AI Event Radar scan #%s (%s): triggered=%s -> routed=%s",
+                    scan_run.id,
+                    trigger_source,
+                    [p["symbol"] for p in triggered_pairs],
+                    [(r["symbol"], r["strategy"]) for r in ev_route_records],
+                )
+            elif rt_cfg.get("pair_selection_mode") == "CUSTOM":
                 selected_syms = rt_cfg.get("selected_pairs") or []
                 if not selected_syms:
                     raise ValueError("Mode Custom Pairs aktif, tetapi belum ada pair yang dipilih di Settings.")
@@ -467,6 +705,212 @@ class ScanPipeline:
                         "Semua pair custom tidak valid atau tidak aktif di MEXC: "
                         + ", ".join(i["symbol"] for i in invalid_custom)
                     )
+            elif rt_cfg.get("pair_selection_mode") == "AI_AUTOPILOT":
+                # --- AI Hunter (Wide Net) + AI Autopilot (Regime-Aware Strategy Router) ---
+                pool_size = max(10, min(100, int(rt_cfg.get("autopilot_pool_size", settings.autopilot_pool_size))))
+                max_picks = max(1, min(30, int(rt_cfg.get("autopilot_max_picks", settings.autopilot_max_picks))))
+                auto_adapt_btc = bool(rt_cfg.get("autopilot_auto_adapt_btc", True))
+                stage1_iv = "Min15"
+                stage1_limit = 120
+
+                # 1A. Fetch live BTC context upfront so Stage-1 has RS vs BTC and Stage-2 has BTC regime
+                self._set_progress(
+                    scan_run.id,
+                    stage="BTC_CONTEXT",
+                    stage_label="AI Autopilot: membaca regime BTC_USDT live",
+                    percent=8,
+                    detail="Mengambil kline BTC_USDT untuk konteks & relative strength...",
+                )
+                btc_req_intervals = dict(interval_limits)
+                btc_req_intervals[stage1_iv] = max(btc_req_intervals.get(stage1_iv, 0), stage1_limit)
+                btc_iv_items = list(btc_req_intervals.items())
+                try:
+                    btc_fetched = await asyncio.gather(
+                        *(mexc.get_kline("BTC_USDT", interval=iv, limit=lim) for iv, lim in btc_iv_items)
+                    )
+                    btc_candles_by_iv = {iv: candles for (iv, _), candles in zip(btc_iv_items, btc_fetched)}
+                    btc_already_fetched = True
+                except Exception as exc:
+                    log.debug("AI Autopilot could not fetch BTC_USDT context klines: %s", exc)
+
+                btc_return_1h: float | None = None
+                if btc_candles_by_iv.get(stage1_iv) and len(btc_candles_by_iv[stage1_iv]) >= 35:
+                    try:
+                        btc_s1 = summarize_timeframe(btc_candles_by_iv[stage1_iv], stage1_iv)
+                        btc_return_1h = btc_s1.get("return_1h_pct")
+                    except Exception:
+                        btc_return_1h = None
+
+                db_strats_all = db.query(Strategy).order_by(Strategy.id.asc()).all()
+                if btc_candles_by_iv:
+                    try:
+                        btc_analysis = analyze_btc_market_mover(btc_candles_by_iv, ticker=None)
+                        btc_advisor = build_btc_strategy_advisor(btc_analysis, rt_cfg, db_strats_all)
+                        btc_market_mover_summary = {
+                            "last_price": btc_analysis.get("last_price"),
+                            "change_24h_pct": btc_analysis.get("change_24h_pct"),
+                            "overall_regime": btc_analysis.get("overall_regime"),
+                            "overall_bias": btc_analysis.get("overall_bias"),
+                            "volatility_state": btc_analysis.get("volatility_state"),
+                            "alignment": btc_advisor.get("alignment"),
+                            "current_conclusion": btc_advisor.get("current_summary", {}).get("conclusion"),
+                            "suggested_strategies": btc_advisor.get("suggested_settings", {}).get("active_strategies"),
+                            "suggested_risk_profile": btc_advisor.get("suggested_settings", {}).get("risk_profile"),
+                            "suggested_styles": btc_advisor.get("suggested_settings", {}).get("recommended_styles"),
+                            "headline": btc_advisor.get("suggested_settings", {}).get("headline"),
+                        }
+                    except Exception as exc:
+                        log.debug("AI Autopilot could not compute BTC Market Mover summary: %s", exc)
+
+                # 1B. Stage-1 Wide-Net: fetch liquid pool and run fast 1-TF technical scoring (0 LLM tokens)
+                self._set_progress(
+                    scan_run.id,
+                    stage="HUNTER_STAGE1",
+                    stage_label=f"AI Hunter Stage-1: sapu {pool_size} pair ({stage1_iv})",
+                    percent=14,
+                    detail="Menghitung skor teknikal cepat (0 token AI)...",
+                )
+                total_contracts, pool_pairs = await mexc.get_auto_pairs(
+                    top_n=pool_size,
+                    min_quote_volume=rt_cfg["auto_pair_min_volume"],
+                )
+                if not pool_pairs:
+                    raise ValueError(
+                        "Mode AI Hunter + Autopilot tidak menemukan pair yang memenuhi batas likuiditas saat ini."
+                    )
+
+                async def _score_one_stage1(pair_item: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+                    p_sym = pair_item["symbol"]
+                    try:
+                        if p_sym == "BTC_USDT" and btc_candles_by_iv.get(stage1_iv):
+                            s1_candles = btc_candles_by_iv[stage1_iv]
+                        else:
+                            s1_candles = await mexc.get_kline(p_sym, interval=stage1_iv, limit=stage1_limit)
+                        if not s1_candles or len(s1_candles) < 35:
+                            return None
+                        s1_sum = summarize_timeframe(s1_candles, stage1_iv)
+                        oi_info = self._compute_and_record_oi_delta(
+                            p_sym, float((pair_item.get("ticker") or {}).get("holdVol") or 0.0)
+                        )
+                        _, _, compact = score_hunter_candidate(
+                            p_sym,
+                            s1_sum,
+                            pair_item.get("ticker") or {},
+                            rule_score=float(pair_item.get("auto_score") or 0.0),
+                            btc_return_1h=btc_return_1h,
+                            oi_delta_pct=(oi_info.get("oi_delta_pct") if isinstance(oi_info, dict) else None),
+                        )
+                        return pair_item, compact
+                    except Exception as exc:
+                        log.debug("AI Hunter Stage-1 skipped %s: %s", p_sym, exc)
+                        return None
+
+                s1_results = await asyncio.gather(*(_score_one_stage1(p) for p in pool_pairs))
+                scored_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = [
+                    item for item in s1_results if item is not None
+                ]
+                scored_pairs.sort(key=lambda x: float(x[1].get("hunter_score") or 0.0), reverse=True)
+                triage_pool = scored_pairs[: min(25, len(scored_pairs))]
+                triage_profiles = [c for _, c in triage_pool]
+
+                # 1C. Stage-2 AI Batch Triage & Strategy Router (1 single compact LLM call)
+                triage_llm_cfg = resolve_llm_config_for_model(db, rt_cfg.get("autopilot_triage_model_id"))
+                self._set_progress(
+                    scan_run.id,
+                    stage="AUTOPILOT_TRIAGE",
+                    stage_label=f"AI Autopilot Stage-2: triage & routing ({len(triage_profiles)} kandidat)",
+                    percent=28,
+                    detail=f"Memetakan Top {max_picks} pair ke strategi terbaik via {triage_llm_cfg['model_id']}...",
+                )
+                strat_desc_map = {r.name.strip().upper(): (r.description or "") for r in db_strats_all}
+                strategy_catalog = [
+                    {
+                        "name": s,
+                        "trade_style": profiles.get(s, {}).get("trade_style", "INTRADAY"),
+                        "htf": profiles.get(s, {}).get("htf", settings.htf_interval),
+                        "ltf": profiles.get(s, {}).get("ltf", settings.ltf_interval),
+                        "description": strat_desc_map.get(s.strip().upper(), ""),
+                    }
+                    for s in strategies
+                ]
+                triage_used_ai = False
+                triage_error: str | None = None
+                routes: list[dict[str, str]] = []
+                if triage_profiles:
+                    try:
+                        routes, _raw_triage = await triage_and_route_pairs_with_ai(
+                            triage_profiles,
+                            strategies=strategy_catalog,
+                            max_picks=max_picks,
+                            llm_config=triage_llm_cfg,
+                            btc_context=(btc_market_mover_summary if auto_adapt_btc else None),
+                            risk_profile=rt_cfg["risk_profile"],
+                            timeout_seconds=rt_cfg["llm_timeout_seconds"],
+                            max_tokens=rt_cfg["llm_max_tokens"],
+                        )
+                        triage_used_ai = True
+                    except Exception as exc:
+                        log.warning("AI Autopilot triage failed on scan #%s, using deterministic router: %s", scan_run.id, exc)
+                        triage_error = str(exc)[:300]
+                        warnings.append(f"Triage AI Autopilot gagal ({triage_error[:140]}); memakai router aturan otomatis.")
+                        routes = fallback_route_hunter_candidates(triage_profiles, strategies, max_picks)
+
+                pair_by_sym = {p["symbol"]: p for p, _ in scored_pairs}
+                score_by_sym = {c["symbol"]: c for _, c in scored_pairs}
+                top_pairs = []
+                route_records: list[dict[str, Any]] = []
+                for r in routes:
+                    sym = r["symbol"]
+                    if sym not in pair_by_sym:
+                        continue
+                    p_copy = dict(pair_by_sym[sym])
+                    p_copy["ai_reason"] = r.get("reason") or ""
+                    p_copy["routed_strategy"] = r["strategy"]
+                    p_copy["routed_bias"] = r.get("bias") or "NEUTRAL"
+                    top_pairs.append(p_copy)
+                    routed_strategies_by_symbol[sym] = [r["strategy"]]
+                    route_records.append({
+                        "symbol": sym,
+                        "strategy": r["strategy"],
+                        "bias": r.get("bias") or "NEUTRAL",
+                        "reason": r.get("reason") or "",
+                        "hunter_score": (score_by_sym.get(sym) or {}).get("hunter_score"),
+                        "tags": (score_by_sym.get(sym) or {}).get("tags") or [],
+                    })
+
+                naive_calls = len(pool_pairs) * len(strategies)
+                routed_calls = len(route_records) + (1 if triage_used_ai else 0)
+                autopilot_record = {
+                    "pool_requested": pool_size,
+                    "pool_fetched": len(pool_pairs),
+                    "stage1_scored": len(scored_pairs),
+                    "triage_candidates_sent": len(triage_profiles),
+                    "max_picks": max_picks,
+                    "triage_used_ai": triage_used_ai,
+                    "triage_error": triage_error,
+                    "triage_provider": triage_llm_cfg["provider"],
+                    "triage_model": triage_llm_cfg["model_id"],
+                    "deep_model": llm_cfg["model_id"],
+                    "btc_auto_adapt": auto_adapt_btc,
+                    "btc_regime": (btc_market_mover_summary or {}).get("overall_regime"),
+                    "btc_bias": (btc_market_mover_summary or {}).get("overall_bias"),
+                    "routes": route_records,
+                    "estimated_calls_saved": max(0, naive_calls - routed_calls),
+                }
+                scan_run.settings_snapshot = {
+                    **(scan_run.settings_snapshot or {}),
+                    "ai_autopilot": autopilot_record,
+                }
+                log.info(
+                    "AI Autopilot scan #%s: pool=%s -> scored=%s -> routed=%s (triage_ai=%s, model=%s, est_saved=%s calls)",
+                    scan_run.id,
+                    len(pool_pairs),
+                    len(scored_pairs),
+                    len(route_records),
+                    triage_used_ai,
+                    triage_llm_cfg["model_id"],
+                    autopilot_record["estimated_calls_saved"],
+                )
             elif rt_cfg.get("pair_selection_mode") == "AUTO":
                 btc_context_for_ranking = load_btc_context_for_ranking(db)
                 pool_size = max(top_n * 3, top_n) if rt_cfg["auto_use_ai_ranking"] else top_n
@@ -541,48 +985,47 @@ class ScanPipeline:
 
             # ---- Stage 2: BTC_USDT market context (fetched once, reused if BTC is also in top pairs) ----
             t = time.perf_counter()
-            btc_candles_by_iv: dict[str, list[dict[str, Any]]] = {}
-            btc_ticker: dict[str, Any] | None = None
-            for pair in top_pairs:
-                if pair.get("symbol") == "BTC_USDT":
-                    btc_ticker = pair.get("ticker")
-                    break
-            self._set_progress(
-                scan_run.id,
-                stage="BTC_CONTEXT",
-                stage_label="Menganalisis konteks BTC_USDT",
-                percent=10,
-                detail="Membaca struktur HTF/LTF BTC_USDT...",
-            )
-            try:
-                btc_fetched = await asyncio.gather(
-                    *(mexc.get_kline("BTC_USDT", interval=iv, limit=lim) for iv, lim in unique_intervals)
+            if not btc_already_fetched:
+                btc_ticker: dict[str, Any] | None = None
+                for pair in top_pairs:
+                    if pair.get("symbol") == "BTC_USDT":
+                        btc_ticker = pair.get("ticker")
+                        break
+                self._set_progress(
+                    scan_run.id,
+                    stage="BTC_CONTEXT",
+                    stage_label="Menganalisis konteks BTC_USDT",
+                    percent=10,
+                    detail="Membaca struktur HTF/LTF BTC_USDT...",
                 )
-                btc_candles_by_iv = {iv: candles for (iv, _), candles in zip(unique_intervals, btc_fetched)}
-            except Exception as exc:
-                log.debug("Could not fetch BTC_USDT context klines: %s", exc)
-
-            btc_market_mover_summary: dict[str, Any] | None = None
-            if btc_candles_by_iv:
                 try:
-                    btc_analysis = analyze_btc_market_mover(btc_candles_by_iv, ticker=btc_ticker)
-                    db_strats = db.query(Strategy).order_by(Strategy.id.asc()).all()
-                    btc_advisor = build_btc_strategy_advisor(btc_analysis, rt_cfg, db_strats)
-                    btc_market_mover_summary = {
-                        "last_price": btc_analysis.get("last_price"),
-                        "change_24h_pct": btc_analysis.get("change_24h_pct"),
-                        "overall_regime": btc_analysis.get("overall_regime"),
-                        "overall_bias": btc_analysis.get("overall_bias"),
-                        "volatility_state": btc_analysis.get("volatility_state"),
-                        "alignment": btc_advisor.get("alignment"),
-                        "current_conclusion": btc_advisor.get("current_summary", {}).get("conclusion"),
-                        "suggested_strategies": btc_advisor.get("suggested_settings", {}).get("active_strategies"),
-                        "suggested_risk_profile": btc_advisor.get("suggested_settings", {}).get("risk_profile"),
-                        "suggested_styles": btc_advisor.get("suggested_settings", {}).get("recommended_styles"),
-                        "headline": btc_advisor.get("suggested_settings", {}).get("headline"),
-                    }
+                    btc_fetched = await asyncio.gather(
+                        *(mexc.get_kline("BTC_USDT", interval=iv, limit=lim) for iv, lim in unique_intervals)
+                    )
+                    btc_candles_by_iv = {iv: candles for (iv, _), candles in zip(unique_intervals, btc_fetched)}
                 except Exception as exc:
-                    log.debug("Could not compute BTC Market Mover summary: %s", exc)
+                    log.debug("Could not fetch BTC_USDT context klines: %s", exc)
+
+                if btc_candles_by_iv:
+                    try:
+                        btc_analysis = analyze_btc_market_mover(btc_candles_by_iv, ticker=btc_ticker)
+                        db_strats = db.query(Strategy).order_by(Strategy.id.asc()).all()
+                        btc_advisor = build_btc_strategy_advisor(btc_analysis, rt_cfg, db_strats)
+                        btc_market_mover_summary = {
+                            "last_price": btc_analysis.get("last_price"),
+                            "change_24h_pct": btc_analysis.get("change_24h_pct"),
+                            "overall_regime": btc_analysis.get("overall_regime"),
+                            "overall_bias": btc_analysis.get("overall_bias"),
+                            "volatility_state": btc_analysis.get("volatility_state"),
+                            "alignment": btc_advisor.get("alignment"),
+                            "current_conclusion": btc_advisor.get("current_summary", {}).get("conclusion"),
+                            "suggested_strategies": btc_advisor.get("suggested_settings", {}).get("active_strategies"),
+                            "suggested_risk_profile": btc_advisor.get("suggested_settings", {}).get("risk_profile"),
+                            "suggested_styles": btc_advisor.get("suggested_settings", {}).get("recommended_styles"),
+                            "headline": btc_advisor.get("suggested_settings", {}).get("headline"),
+                        }
+                    except Exception as exc:
+                        log.debug("Could not compute BTC Market Mover summary: %s", exc)
             timings["btc_context_s"] = round(time.perf_counter() - t, 3)
 
             # ---- Stage 3: streaming fetch -> prefilter -> prescreen -> AI ----
@@ -742,6 +1185,27 @@ class ScanPipeline:
                                 "decision": normalized.decision,
                             },
                         )
+                        schedule_telegram_notification(
+                            notify_new_setup(
+                                rt_cfg,
+                                {
+                                    "symbol": normalized.symbol or snap.get("symbol"),
+                                    "strategy_used": normalized.strategy_used or strat,
+                                    "decision": normalized.decision,
+                                    "entry_type": normalized.entry_type,
+                                    "entry_price": float(normalized.entry_price),
+                                    "stop_loss": float(normalized.stop_loss),
+                                    "take_profit": float(normalized.take_profit),
+                                    "risk_reward_ratio": float(normalized.risk_reward_ratio),
+                                    "confidence": normalized.confidence,
+                                    "rationale": normalized.rationale,
+                                    "pair_selection_mode": rt_cfg.get("pair_selection_mode"),
+                                    "event_triggers": event_triggers_by_symbol.get(
+                                        normalized.symbol or snap.get("symbol") or "", []
+                                    ),
+                                },
+                            )
+                        )
 
                 uncommitted += 1
                 if uncommitted >= commit_batch_size:
@@ -824,14 +1288,32 @@ class ScanPipeline:
             async def fetch_and_screen_pair(pair: dict[str, Any]) -> None:
                 nonlocal kline_done, enqueued, prefilter_cpu_s, prescreen_skipped
                 sym = pair["symbol"]
+                pair_strategies = routed_strategies_by_symbol.get(sym) or strategies
+                if routed_strategies_by_symbol:
+                    pair_iv_limits: dict[str, int] = {}
+                    for p_strat in pair_strategies:
+                        p_prof = profiles.get(p_strat) or {
+                            "htf": settings.htf_interval,
+                            "ltf": settings.ltf_interval,
+                            "kline_limit": settings.kline_limit,
+                        }
+                        for iv in (p_prof["htf"], p_prof["ltf"]):
+                            pair_iv_limits[iv] = max(pair_iv_limits.get(iv, 0), int(p_prof["kline_limit"]))
+                        m_iv = _MACRO_TF_MAP.get(p_prof["htf"])
+                        if m_iv:
+                            pair_iv_limits[m_iv] = max(pair_iv_limits.get(m_iv, 0), 120)
+                    pair_intervals = list(pair_iv_limits.items())
+                else:
+                    pair_intervals = unique_intervals
+
                 try:
                     if sym == "BTC_USDT" and btc_candles_by_iv:
                         candles_by_iv = btc_candles_by_iv
                     else:
                         fetched = await asyncio.gather(
-                            *(mexc.get_kline(sym, interval=iv, limit=lim) for iv, lim in unique_intervals)
+                            *(mexc.get_kline(sym, interval=iv, limit=lim) for iv, lim in pair_intervals)
                         )
-                        candles_by_iv = {iv: c for (iv, _), c in zip(unique_intervals, fetched)}
+                        candles_by_iv = {iv: c for (iv, _), c in zip(pair_intervals, fetched)}
                 except Exception as exc:
                     log.warning("Failed fetching kline pair %s: %s", sym, exc)
                     kline_done += 1
@@ -853,7 +1335,7 @@ class ScanPipeline:
                 oi_delta_info = self._compute_and_record_oi_delta(
                     sym, float((pair.get("ticker") or {}).get("holdVol") or 0.0)
                 )
-                for strat in strategies:
+                for strat in pair_strategies:
                     prof = profiles[strat]
                     tf_key = (prof["htf"], prof["ltf"])
                     if tf_key not in btc_context_cache:
@@ -1018,6 +1500,8 @@ class ScanPipeline:
             "stage_timings": timings,
             "warning": scan_run.error_message,
             "btc_market_mover": btc_market_mover_summary,
+            "ai_autopilot": autopilot_record,
+            "event_radar": event_radar_record,
         }
 
 
