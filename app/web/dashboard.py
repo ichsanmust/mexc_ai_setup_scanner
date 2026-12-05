@@ -809,24 +809,46 @@ PUBLIC_API_PATHS = {
 }
 
 
+def _authenticate_bearer_sync(auth_header: Optional[str]) -> Optional[tuple[int, str]]:
+    """Run synchronous DB bearer token verification in a worker thread so it never blocks the event loop."""
+    db = SessionLocal()
+    try:
+        user = resolve_user_from_bearer(db, auth_header)
+        if not user:
+            return None
+        return (user.id, user.username)
+    finally:
+        db.close()
+
+
+def _authenticate_ws_token_sync(raw_token: Optional[str]) -> Optional[tuple[int, str]]:
+    """Run synchronous DB WS token verification in a worker thread."""
+    db = SessionLocal()
+    try:
+        user = resolve_user_from_token(db, raw_token)
+        if not user:
+            return None
+        return (user.id, user.username)
+    finally:
+        db.close()
+
+
 @app.middleware("http")
 async def require_bearer_auth(request: Request, call_next):
     """Protect all /api/* routes (except public auth/health endpoints) with Bearer JWT."""
     path = request.url.path
     if request.method != "OPTIONS" and path.startswith("/api/") and path not in PUBLIC_API_PATHS:
-        db = SessionLocal()
-        try:
-            user = resolve_user_from_bearer(db, request.headers.get("Authorization"))
-            if not user:
-                return JSONResponse(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    content={"detail": "Unauthorized. Silakan login terlebih dahulu."},
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-            request.state.current_user_id = user.id
-            request.state.current_username = user.username
-        finally:
-            db.close()
+        auth_user = await asyncio.to_thread(
+            _authenticate_bearer_sync,
+            request.headers.get("Authorization"),
+        )
+        if not auth_user:
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"detail": "Unauthorized. Silakan login terlebih dahulu."},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        request.state.current_user_id, request.state.current_username = auth_user
     return await call_next(request)
 
 
@@ -930,15 +952,11 @@ async def websocket_events(websocket: WebSocket, token: Optional[str] = Query(de
         if len(parts) == 2 and parts[0].lower() == "bearer":
             raw_token = parts[1].strip()
 
-    db = SessionLocal()
-    try:
-        user = resolve_user_from_token(db, raw_token)
-    finally:
-        db.close()
-
-    if not user:
+    auth_user = await asyncio.to_thread(_authenticate_ws_token_sync, raw_token)
+    if not auth_user:
         await websocket.close(code=4401, reason="Unauthorized")
         return
+    _, ws_username = auth_user
 
     await ws_manager.connect(websocket)
     try:
@@ -946,7 +964,7 @@ async def websocket_events(websocket: WebSocket, token: Optional[str] = Query(de
             websocket,
             "connected",
             {
-                "username": user.username,
+                "username": ws_username,
                 "scanner_running": scan_pipeline.is_running,
                 "current_run_id": scan_pipeline.current_run_id,
                 "progress": scan_pipeline.current_progress,
@@ -1392,6 +1410,7 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
 async def test_telegram_notification(body: TelegramTestRequest, db: Session = Depends(get_db)):
     """Send a test Telegram message using provided credentials or saved DB credentials."""
     rt_cfg = resolve_runtime_settings(db)
+    db.close()
     token = (body.bot_token or "").strip() or str(rt_cfg.get("telegram_bot_token") or "").strip()
     chat_id = (body.chat_id or "").strip() or str(rt_cfg.get("telegram_chat_id") or "").strip()
     if not token or not chat_id:
@@ -1407,6 +1426,7 @@ async def test_telegram_notification(body: TelegramTestRequest, db: Session = De
 async def list_mexc_pairs(db: Session = Depends(get_db)):
     """Fetch active USDT-M futures pairs from MEXC sorted by 24h quote volume."""
     rt_cfg = resolve_runtime_settings(db)
+    db.close()
     try:
         async with MexcPublicClient(
             base_url=rt_cfg["mexc_base_url"],
@@ -1453,6 +1473,7 @@ async def list_mexc_pairs(db: Session = Depends(get_db)):
 async def get_mexc_account_status(db: Session = Depends(get_db)):
     """Check MEXC Futures private API connectivity, USDT balance, and active safety caps."""
     rt_cfg = resolve_runtime_settings(db)
+    db.close()
     base_url = str(rt_cfg["mexc_base_url"])
     client = _build_mexc_private_client(rt_cfg)
 
@@ -1526,6 +1547,15 @@ async def preview_setup_order(
         )
 
     rt_cfg = resolve_runtime_settings(db)
+    setup_symbol = setup.symbol
+    setup_decision = setup.decision
+    setup_status = setup.status
+    setup_entry_price = setup.entry_price
+    setup_manual_entry_price = setup.manual_entry_price
+    setup_stop_loss = setup.stop_loss
+    setup_take_profit = setup.take_profit
+    setup_features_snapshot = setup.features_snapshot
+    db.close()
     client = _build_mexc_private_client(rt_cfg)
 
     available_balance: float | None = None
@@ -1536,10 +1566,10 @@ async def preview_setup_order(
         async with client:
             if client.is_configured:
                 results = await asyncio.gather(
-                    client.get_contract_detail(setup.symbol),
-                    client.get_ticker(setup.symbol),
+                    client.get_contract_detail(setup_symbol),
+                    client.get_ticker(setup_symbol),
                     client.get_usdt_asset(),
-                    client.get_open_positions(setup.symbol),
+                    client.get_open_positions(setup_symbol),
                     return_exceptions=True,
                 )
                 detail_res, ticker_res, usdt_res, pos_res = results
@@ -1561,8 +1591,8 @@ async def preview_setup_order(
                     existing_positions = pos_res
             else:
                 contract_detail, ticker = await asyncio.gather(
-                    client.get_contract_detail(setup.symbol),
-                    client.get_ticker(setup.symbol),
+                    client.get_contract_detail(setup_symbol),
+                    client.get_ticker(setup_symbol),
                 )
                 private_warning = "MEXC API Key belum diatur di Settings (preview berjalan tanpa cek saldo & posisi)."
     except MexcPrivateError as exc:
@@ -1570,21 +1600,21 @@ async def preview_setup_order(
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Gagal memuat data kontrak/harga MEXC untuk {setup.symbol}: {exc}",
+            detail=f"Gagal memuat data kontrak/harga MEXC untuk {setup_symbol}: {exc}",
         ) from exc
 
     last_price = float(ticker.get("lastPrice") or 0.0)
     planned_entry = float(
         payload.entry_price_override
         if payload.entry_price_override is not None
-        else (setup.manual_entry_price if setup.manual_entry_price is not None else setup.entry_price)
+        else (setup_manual_entry_price if setup_manual_entry_price is not None else setup_entry_price)
     )
-    planned_sl = float(payload.stop_loss_override if payload.stop_loss_override is not None else setup.stop_loss)
-    planned_tp = float(payload.take_profit_override if payload.take_profit_override is not None else setup.take_profit)
+    planned_sl = float(payload.stop_loss_override if payload.stop_loss_override is not None else setup_stop_loss)
+    planned_tp = float(payload.take_profit_override if payload.take_profit_override is not None else setup_take_profit)
 
     atr14_ltf: float | None = None
-    if isinstance(setup.features_snapshot, dict):
-        ltf_snap = setup.features_snapshot.get("ltf_15m")
+    if isinstance(setup_features_snapshot, dict):
+        ltf_snap = setup_features_snapshot.get("ltf_15m")
         if isinstance(ltf_snap, dict) and ltf_snap.get("atr14"):
             try:
                 atr14_ltf = float(ltf_snap["atr14"])
@@ -1592,9 +1622,9 @@ async def preview_setup_order(
                 atr14_ltf = None
 
     preview = compute_order_preview(
-        symbol=setup.symbol,
-        decision=setup.decision,
-        setup_status=setup.status,
+        symbol=setup_symbol,
+        decision=setup_decision,
+        setup_status=setup_status,
         setup_entry_price=planned_entry,
         setup_stop_loss=planned_sl,
         setup_take_profit=planned_tp,
@@ -1617,8 +1647,8 @@ async def preview_setup_order(
         preview.warnings.append(private_warning)
 
     return OrderPreviewOut(
-        setup_id=setup.id,
-        setup_status=setup.status,
+        setup_id=setup_id,
+        setup_status=setup_status,
         trading_enabled=bool(rt_cfg["mexc_trading_enabled"]),
         **preview.__dict__,
     )
@@ -2647,6 +2677,7 @@ async def trigger_tracker_now(db: Session = Depends(get_db)):
     """Manually evaluate all OPEN setups against live MEXC prices."""
     global _last_tracker_error
     rt_cfg = resolve_runtime_settings(db)
+    db.rollback()
     try:
         async with tracker_sync_lock:
             async with MexcPublicClient(
@@ -2815,7 +2846,7 @@ def _apply_created_date_filter(
 
 
 @app.get("/api/setups", response_model=SetupListResponse)
-async def list_setups(
+def list_setups(
     status_filter: Optional[str] = Query(default=None, alias="status"),
     strategy: Optional[str] = Query(default=None),
     scan_run_ids: Optional[str] = Query(default=None),
@@ -3305,6 +3336,7 @@ async def get_symbol_chart_data(
     """Fetch public MEXC kline candles and compute EMA 21/50/200 overlays for charting."""
     clean_symbol = symbol.strip().upper()
     rt_cfg = resolve_runtime_settings(db)
+    db.close()
     try:
         async with MexcPublicClient(
             base_url=rt_cfg["mexc_base_url"],
@@ -3908,6 +3940,7 @@ async def test_ai_provider_connection(
     """Test live connectivity to active (or overridden) LLM provider & model."""
     resolved = resolve_active_llm_config(db)
     setting_rows = {r.key: (r.value or "") for r in db.query(AppSetting).all()}
+    db.close()
 
     provider = (body.provider if body and body.provider else resolved["provider"]).strip()
     model_id = (body.model_id if body and body.model_id else resolved["model_id"]).strip()

@@ -15,7 +15,10 @@ def build_engine(database_url: str):
         engine_kwargs["connect_args"] = {"check_same_thread": False}
     else:
         engine_kwargs["pool_pre_ping"] = True
-        engine_kwargs["pool_recycle"] = 3600
+        engine_kwargs["pool_recycle"] = settings.db_pool_recycle
+        engine_kwargs["pool_size"] = settings.db_pool_size
+        engine_kwargs["max_overflow"] = settings.db_max_overflow
+        engine_kwargs["pool_timeout"] = settings.db_pool_timeout
     return create_engine(database_url, **engine_kwargs)
 
 

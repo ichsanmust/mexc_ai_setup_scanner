@@ -45,6 +45,10 @@ class Settings(BaseSettings):
 
     # MySQL / Database
     database_url: str = "mysql+pymysql://root:password@127.0.0.1:3306/mexc_scanner?charset=utf8mb4"
+    db_pool_size: int = 15
+    db_max_overflow: int = 25
+    db_pool_timeout: int = 30
+    db_pool_recycle: int = 1800
 
     # LLM Initial Seed & Fallback
     llm_provider: str = "commandcode"

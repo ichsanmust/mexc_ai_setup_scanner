@@ -233,75 +233,77 @@ class ScanPipeline:
             self._cancel_requested = False
             self._active_task = asyncio.current_task()
             db = SessionLocal()
-            rt_cfg = resolve_runtime_settings(db)
-            target_strategies = strategies or rt_cfg["active_strategies"]
-            llm_cfg = resolve_active_llm_config(db)
-            effective_top_n = top_n or rt_cfg["top_n_pairs"]
-            strategy_profiles = _resolve_strategy_profiles(db, list(target_strategies))
-
-            settings_snapshot = {
-                "scan_mode": rt_cfg["scan_mode"],
-                "pair_selection_mode": rt_cfg["pair_selection_mode"],
-                "selected_pairs": list(rt_cfg["selected_pairs"]),
-                "active_strategies": list(target_strategies),
-                "strategy_timeframes": strategy_profiles,
-                "top_n_pairs": effective_top_n,
-                "scan_interval_minutes": rt_cfg["scan_interval_minutes"],
-                "tracker_interval_seconds": rt_cfg["tracker_interval_seconds"],
-                "min_24h_quote_volume": rt_cfg["min_24h_quote_volume"],
-                "max_24h_quote_volume": rt_cfg["max_24h_quote_volume"],
-                "auto_pair_min_volume": rt_cfg["auto_pair_min_volume"],
-                "autopilot_pool_size": rt_cfg.get("autopilot_pool_size", settings.autopilot_pool_size),
-                "autopilot_max_picks": rt_cfg.get("autopilot_max_picks", settings.autopilot_max_picks),
-                "autopilot_auto_adapt_btc": rt_cfg.get("autopilot_auto_adapt_btc", settings.autopilot_auto_adapt_btc),
-                "autopilot_triage_model_id": rt_cfg.get("autopilot_triage_model_id", ""),
-                "min_atr_pct": rt_cfg["min_atr_pct"],
-                "max_atr_pct": rt_cfg["max_atr_pct"],
-                "min_confidence": rt_cfg["min_confidence"],
-                "risk_profile": rt_cfg["risk_profile"],
-                "sl_cooldown_minutes": rt_cfg["sl_cooldown_minutes"],
-                "max_active_same_direction": rt_cfg["max_active_same_direction"],
-                "ai_critic_enabled": rt_cfg["ai_critic_enabled"],
-                "prescreen_enabled": bool(settings.prescreen_enabled),
-                "mexc_base_url": rt_cfg["mexc_base_url"],
-                "llm_provider": llm_cfg["provider"],
-                "llm_model": llm_cfg["model_id"],
-                "llm_timeout_seconds": rt_cfg["llm_timeout_seconds"],
-                "llm_max_concurrency": rt_cfg["llm_max_concurrency"],
-                "llm_max_tokens": rt_cfg["llm_max_tokens"],
-            }
-
-            scan_run = ScanRun(
-                strategy=",".join(target_strategies)[:80],
-                llm_provider=llm_cfg["provider"],
-                llm_model=llm_cfg["model_id"],
-                settings_snapshot=settings_snapshot,
-                status="RUNNING",
-                started_at=utcnow(),
-            )
-            db.add(scan_run)
-            db.commit()
-            db.refresh(scan_run)
-            self.current_run_id = scan_run.id
-            await ws_manager.broadcast(
-                "scan_status",
-                {
-                    "is_running": True,
-                    "scan_run_id": scan_run.id,
-                    "status": "RUNNING",
-                    "setups_created_count": 0,
-                    "error_message": None,
-                },
-            )
-            self._set_progress(
-                scan_run.id,
-                stage="FETCH_PAIRS",
-                stage_label="Mengambil daftar pair MEXC",
-                percent=5,
-                detail="Menghubungi API publik MEXC Futures...",
-            )
-
+            scan_run: Optional[ScanRun] = None
+            rt_cfg: dict[str, Any] = {}
             try:
+                rt_cfg = resolve_runtime_settings(db)
+                target_strategies = strategies or rt_cfg["active_strategies"]
+                llm_cfg = resolve_active_llm_config(db)
+                effective_top_n = top_n or rt_cfg["top_n_pairs"]
+                strategy_profiles = _resolve_strategy_profiles(db, list(target_strategies))
+
+                settings_snapshot = {
+                    "scan_mode": rt_cfg["scan_mode"],
+                    "pair_selection_mode": rt_cfg["pair_selection_mode"],
+                    "selected_pairs": list(rt_cfg["selected_pairs"]),
+                    "active_strategies": list(target_strategies),
+                    "strategy_timeframes": strategy_profiles,
+                    "top_n_pairs": effective_top_n,
+                    "scan_interval_minutes": rt_cfg["scan_interval_minutes"],
+                    "tracker_interval_seconds": rt_cfg["tracker_interval_seconds"],
+                    "min_24h_quote_volume": rt_cfg["min_24h_quote_volume"],
+                    "max_24h_quote_volume": rt_cfg["max_24h_quote_volume"],
+                    "auto_pair_min_volume": rt_cfg["auto_pair_min_volume"],
+                    "autopilot_pool_size": rt_cfg.get("autopilot_pool_size", settings.autopilot_pool_size),
+                    "autopilot_max_picks": rt_cfg.get("autopilot_max_picks", settings.autopilot_max_picks),
+                    "autopilot_auto_adapt_btc": rt_cfg.get("autopilot_auto_adapt_btc", settings.autopilot_auto_adapt_btc),
+                    "autopilot_triage_model_id": rt_cfg.get("autopilot_triage_model_id", ""),
+                    "min_atr_pct": rt_cfg["min_atr_pct"],
+                    "max_atr_pct": rt_cfg["max_atr_pct"],
+                    "min_confidence": rt_cfg["min_confidence"],
+                    "risk_profile": rt_cfg["risk_profile"],
+                    "sl_cooldown_minutes": rt_cfg["sl_cooldown_minutes"],
+                    "max_active_same_direction": rt_cfg["max_active_same_direction"],
+                    "ai_critic_enabled": rt_cfg["ai_critic_enabled"],
+                    "prescreen_enabled": bool(settings.prescreen_enabled),
+                    "mexc_base_url": rt_cfg["mexc_base_url"],
+                    "llm_provider": llm_cfg["provider"],
+                    "llm_model": llm_cfg["model_id"],
+                    "llm_timeout_seconds": rt_cfg["llm_timeout_seconds"],
+                    "llm_max_concurrency": rt_cfg["llm_max_concurrency"],
+                    "llm_max_tokens": rt_cfg["llm_max_tokens"],
+                }
+
+                scan_run = ScanRun(
+                    strategy=",".join(target_strategies)[:80],
+                    llm_provider=llm_cfg["provider"],
+                    llm_model=llm_cfg["model_id"],
+                    settings_snapshot=settings_snapshot,
+                    status="RUNNING",
+                    started_at=utcnow(),
+                )
+                db.add(scan_run)
+                db.commit()
+                db.refresh(scan_run)
+                self.current_run_id = scan_run.id
+                await ws_manager.broadcast(
+                    "scan_status",
+                    {
+                        "is_running": True,
+                        "scan_run_id": scan_run.id,
+                        "status": "RUNNING",
+                        "setups_created_count": 0,
+                        "error_message": None,
+                    },
+                )
+                self._set_progress(
+                    scan_run.id,
+                    stage="FETCH_PAIRS",
+                    stage_label="Mengambil daftar pair MEXC",
+                    percent=5,
+                    detail="Menghubungi API publik MEXC Futures...",
+                )
+
                 summary = await self._execute_cycle(
                     db=db,
                     scan_run=scan_run,
@@ -329,15 +331,17 @@ class ScanPipeline:
                 )
                 return summary
             except asyncio.CancelledError:
-                log.warning("Scan cycle #%s cancelled.", scan_run.id)
+                run_id = scan_run.id if scan_run is not None else None
+                log.warning("Scan cycle #%s cancelled.", run_id)
                 db.rollback()
-                scan_run = db.get(ScanRun, scan_run.id) or scan_run
-                scan_run.status = "CANCELLED"
-                scan_run.error_message = "Scan dihentikan oleh user."
-                scan_run.finished_at = utcnow()
-                db.commit()
+                if scan_run is not None:
+                    scan_run = db.get(ScanRun, scan_run.id) or scan_run
+                    scan_run.status = "CANCELLED"
+                    scan_run.error_message = "Scan dihentikan oleh user."
+                    scan_run.finished_at = utcnow()
+                    db.commit()
                 summary = {
-                    "scan_run_id": scan_run.id,
+                    "scan_run_id": run_id,
                     "status": "CANCELLED",
                     "error": None,
                 }
@@ -346,27 +350,30 @@ class ScanPipeline:
                     "scan_status",
                     {
                         "is_running": False,
-                        "scan_run_id": scan_run.id,
+                        "scan_run_id": run_id,
                         "status": "CANCELLED",
-                        "setups_created_count": int(scan_run.setups_created_count or 0),
-                        "error_message": scan_run.error_message,
+                        "setups_created_count": int(scan_run.setups_created_count or 0) if scan_run is not None else 0,
+                        "error_message": scan_run.error_message if scan_run is not None else "Scan dihentikan oleh user.",
                     },
                 )
                 if self._cancel_requested:
                     return summary
                 raise
             except httpx.ConnectError as exc:
+                run_id = scan_run.id if scan_run is not None else None
+                mexc_base_url = rt_cfg.get("mexc_base_url", settings.mexc_base_url)
                 msg = (
-                    f"Koneksi ke MEXC ({rt_cfg['mexc_base_url']}) gagal: {exc}. "
+                    f"Koneksi ke MEXC ({mexc_base_url}) gagal: {exc}. "
                     "Pastikan jaringan/VPN dapat mengakses endpoint MEXC atau atur MEXC Proxy URL di Settings."
                 )
-                log.error("Scan cycle #%s failed: %s", scan_run.id, msg)
-                scan_run.status = "FAILED"
-                scan_run.error_message = msg[:2000]
-                scan_run.finished_at = utcnow()
-                db.commit()
+                log.error("Scan cycle #%s failed: %s", run_id, msg)
+                if scan_run is not None:
+                    scan_run.status = "FAILED"
+                    scan_run.error_message = msg[:2000]
+                    scan_run.finished_at = utcnow()
+                    db.commit()
                 summary = {
-                    "scan_run_id": scan_run.id,
+                    "scan_run_id": run_id,
                     "status": "FAILED",
                     "error": msg,
                 }
@@ -375,23 +382,25 @@ class ScanPipeline:
                     "scan_status",
                     {
                         "is_running": False,
-                        "scan_run_id": scan_run.id,
+                        "scan_run_id": run_id,
                         "status": "FAILED",
-                        "setups_created_count": int(scan_run.setups_created_count or 0),
-                        "error_message": scan_run.error_message,
+                        "setups_created_count": int(scan_run.setups_created_count or 0) if scan_run is not None else 0,
+                        "error_message": msg[:2000],
                     },
                 )
                 return summary
             except Exception as exc:
-                log.exception("Scan cycle #%s failed: %s", scan_run.id, exc)
+                run_id = scan_run.id if scan_run is not None else None
+                log.exception("Scan cycle #%s failed: %s", run_id, exc)
                 db.rollback()
-                scan_run = db.get(ScanRun, scan_run.id) or scan_run
-                scan_run.status = "FAILED"
-                scan_run.error_message = str(exc)[:2000]
-                scan_run.finished_at = utcnow()
-                db.commit()
+                if scan_run is not None:
+                    scan_run = db.get(ScanRun, scan_run.id) or scan_run
+                    scan_run.status = "FAILED"
+                    scan_run.error_message = str(exc)[:2000]
+                    scan_run.finished_at = utcnow()
+                    db.commit()
                 summary = {
-                    "scan_run_id": scan_run.id,
+                    "scan_run_id": run_id,
                     "status": "FAILED",
                     "error": str(exc),
                 }
@@ -400,10 +409,10 @@ class ScanPipeline:
                     "scan_status",
                     {
                         "is_running": False,
-                        "scan_run_id": scan_run.id,
+                        "scan_run_id": run_id,
                         "status": "FAILED",
-                        "setups_created_count": int(scan_run.setups_created_count or 0),
-                        "error_message": scan_run.error_message,
+                        "setups_created_count": int(scan_run.setups_created_count or 0) if scan_run is not None else 0,
+                        "error_message": str(exc)[:2000],
                     },
                 )
                 return summary
