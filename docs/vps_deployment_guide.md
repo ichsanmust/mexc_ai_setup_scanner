@@ -185,11 +185,11 @@ User=scanner
 Group=scanner
 WorkingDirectory=/opt/mexc-ai-setup-scanner
 EnvironmentFile=/opt/mexc-ai-setup-scanner/.env
-ExecStart=/opt/mexc-ai-setup-scanner/.venv/bin/uvicorn app.web.dashboard:app --host 127.0.0.1 --port 8001 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1
+ExecStart=/opt/mexc-ai-setup-scanner/.venv/bin/uvicorn app.web.dashboard:app --host 127.0.0.1 --port 8001 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1 --timeout-graceful-shutdown 5
 Restart=always
 RestartSec=5
 KillSignal=SIGTERM
-TimeoutStopSec=30
+TimeoutStopSec=15
 
 # Hardening dasar
 NoNewPrivileges=true
@@ -380,3 +380,4 @@ Tambahkan baris berikut (backup otomatis tiap pukul 03:00, hapus backup lebih da
 | `Can't connect to MySQL server` | Service MySQL mati atau user host salah | Cek `sudo systemctl status mysql` dan pastikan `DATABASE_URL` memakai `127.0.0.1` sesuai user `'mexc_user'@'127.0.0.1'`. |
 | MEXC API `403` / timeout | Region VPS diblokir MEXC | Pindah ke VPS region **Singapura / Tokyo / Hong Kong** atau isi `MEXC Proxy URL` di Settings. |
 | Telegram `Forbidden: the bot can't send messages to the bot` | Chat ID diisi ID bot, bukan User ID Anda | Ganti Chat ID dengan User ID pribadi dari `@userinfobot` atau ID grup (`-100...`), dan pastikan sudah klik **Start** di chat bot. |
+| `HTTP 502` lama saat restart & log `State 'stop-sigterm' timed out` | Uvicorn menunggu koneksi WebSocket (`/ws`) browser tertutup tanpa batas waktu | Tambahkan `--timeout-graceful-shutdown 5` pada `ExecStart` dan `TimeoutStopSec=15` di `mexc-scanner.service`, lalu jalankan `sudo systemctl daemon-reload && sudo systemctl restart mexc-scanner`. |
