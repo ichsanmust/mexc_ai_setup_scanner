@@ -481,6 +481,7 @@ class ScannerSettingsOut(BaseModel):
     min_confidence: int
     risk_profile: Literal["CONSERVATIVE", "MODERATE", "AGGRESSIVE"] = "CONSERVATIVE"
     sl_cooldown_minutes: int = 90
+    sl_sr_buffer_atr: float = 0.4
     max_active_same_direction: int = 5
     ai_critic_enabled: bool = False
 
@@ -541,6 +542,7 @@ class ScannerSettingsUpdate(BaseModel):
     min_confidence: Optional[int] = Field(default=None, ge=0, le=100)
     risk_profile: Optional[Literal["CONSERVATIVE", "MODERATE", "AGGRESSIVE"]] = None
     sl_cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
+    sl_sr_buffer_atr: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     max_active_same_direction: Optional[int] = Field(default=None, ge=0, le=50)
     ai_critic_enabled: Optional[bool] = None
 

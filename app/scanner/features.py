@@ -472,14 +472,42 @@ def _build_level_candidates(
             return None
         return round(abs(tp - entry) / risk, 2)
 
-    long_sl_tight = round(float(ltf_summary["recent_swing_low"]) - atr_tight * ltf_atr, 8)
-    long_sl_swing = round(float(ltf_summary["recent_swing_low"]) - atr_swing * ltf_atr, 8)
+    # Anchor SL candidates to the outermost nearby structural level (swing, nearest S/R, and recent candle wicks)
+    # so the ATR buffer clears actual resistance/support instead of landing right on top of it.
+    recent_candles = ltf_summary.get("recent_candles") or []
+    recent_tail = recent_candles[-3:] if isinstance(recent_candles, list) else []
+
+    long_anchor = float(ltf_summary["recent_swing_low"])
+    short_anchor = float(ltf_summary["recent_swing_high"])
+    if ltf_atr > 0 and ref > 0:
+        max_anchor_dist = 2.5 * ltf_atr
+        long_candidates_raw = [ltf_summary.get("nearest_support")]
+        short_candidates_raw = [ltf_summary.get("nearest_resistance")]
+        for c in recent_tail:
+            if isinstance(c, dict):
+                long_candidates_raw.append(c.get("low"))
+                short_candidates_raw.append(c.get("high"))
+        for raw_lvl in long_candidates_raw:
+            if raw_lvl is None:
+                continue
+            lvl = float(raw_lvl)
+            if 0 < lvl < ref and (ref - lvl) <= max_anchor_dist and lvl < long_anchor:
+                long_anchor = lvl
+        for raw_lvl in short_candidates_raw:
+            if raw_lvl is None:
+                continue
+            lvl = float(raw_lvl)
+            if lvl > ref and (lvl - ref) <= max_anchor_dist and lvl > short_anchor:
+                short_anchor = lvl
+
+    long_sl_tight = round(max(1e-8, long_anchor - atr_tight * ltf_atr), 8)
+    long_sl_swing = round(max(1e-8, long_anchor - atr_swing * ltf_atr), 8)
     long_tp_1 = round(float(ltf_summary["nearest_resistance"]), 8)
     long_tp_2 = round(float(htf_summary["nearest_resistance"]), 8)
     long_tp_3 = round(ref + 3.0 * htf_atr, 8) if htf_atr > 0 else long_tp_2
 
-    short_sl_tight = round(float(ltf_summary["recent_swing_high"]) + atr_tight * ltf_atr, 8)
-    short_sl_swing = round(float(ltf_summary["recent_swing_high"]) + atr_swing * ltf_atr, 8)
+    short_sl_tight = round(short_anchor + atr_tight * ltf_atr, 8)
+    short_sl_swing = round(short_anchor + atr_swing * ltf_atr, 8)
     short_tp_1 = round(float(ltf_summary["nearest_support"]), 8)
     short_tp_2 = round(float(htf_summary["nearest_support"]), 8)
     short_tp_3 = round(max(1e-8, ref - 3.0 * htf_atr), 8) if htf_atr > 0 else short_tp_2

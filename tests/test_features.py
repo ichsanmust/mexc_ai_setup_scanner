@@ -390,3 +390,29 @@ def test_session_context_orderbook_summary_and_oi_delta():
     assert pipe._compute_and_record_oi_delta("ETH_USDT", 1000.0, now_s=1000.0) is None
     delta = pipe._compute_and_record_oi_delta("ETH_USDT", 1050.0, now_s=1900.0)
     assert delta == {"oi_delta_pct": 5.0, "oi_delta_minutes": 15.0}
+
+
+def test_level_candidates_anchor_clears_nearest_sr_and_recent_wicks():
+    from app.scanner.features import _build_level_candidates
+
+    htf = {"atr14": 2.0, "nearest_resistance": 106.0, "nearest_support": 94.0}
+    ltf = {
+        "close": 100.0,
+        "ema21": 100.0,
+        "atr14": 1.0,
+        "recent_swing_high": 100.5,
+        "recent_swing_low": 99.5,
+        "nearest_resistance": 101.2,
+        "nearest_support": 98.8,
+        "recent_candles": [
+            {"high": 100.4, "low": 99.6},
+            {"high": 101.3, "low": 98.7},
+        ],
+    }
+    lc = _build_level_candidates(htf, ltf, last_price=100.0, is_scalp=False)
+    # SHORT anchor uses max(100.5, 101.2, 101.3) = 101.3 -> tight +0.5 ATR = 101.8, swing +1.0 ATR = 102.3
+    assert lc["short"]["sl_candidates"]["swing_tight"] == 101.8
+    assert lc["short"]["sl_candidates"]["swing_swing"] == 102.3
+    # LONG anchor uses min(99.5, 98.8, 98.7) = 98.7 -> tight -0.5 ATR = 98.2, swing -1.0 ATR = 97.7
+    assert lc["long"]["sl_candidates"]["swing_tight"] == 98.2
+    assert lc["long"]["sl_candidates"]["swing_swing"] == 97.7

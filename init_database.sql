@@ -291,6 +291,7 @@ INSERT IGNORE INTO `app_settings` (`key`, `value`, `description`) VALUES
 ('min_confidence', '75', 'Minimal confidence AI untuk lolos Risk Guard'),
 ('risk_profile', 'CONSERVATIVE', 'Profil risiko AI & R:R: CONSERVATIVE, MODERATE, atau AGGRESSIVE'),
 ('sl_cooldown_minutes', '90', 'Jeda cooldown per simbol (menit) setelah HIT_SL/CLOSED_MANUAL_CL (0 = nonaktif)'),
+('sl_sr_buffer_atr', '0.4', 'Auto-pad buffer SL (kelipatan ATR14 LTF, 0-2.0) di luar S/R atau ujung wick jika SL dari AI menempel terlalu mepet (0 = nonaktif)'),
 ('max_active_same_direction', '5', 'Batas maksimal jumlah simbol aktif searah LONG/SHORT bersamaan (0 = tanpa batas)'),
 ('ai_critic_enabled', 'false', 'Aktifkan verifikasi AI tahap ke-2 (Devil''s Advocate / Critic) khusus kandidat yang lolos LONG/SHORT');
 

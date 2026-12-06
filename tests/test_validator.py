@@ -385,3 +385,88 @@ def test_validator_enforces_sl_cooldown_and_directional_exposure_cap(db_session)
     )
     ok_short, _, _ = validate_and_guard_setup(d_short, db=db)
     assert ok_short is True
+
+
+def test_validator_auto_pads_sl_hugging_sr_and_respects_setting(db_session):
+    db, _, _ = db_session
+    from app.models import AppSetting
+
+    short_snap = {
+        "market_ticker": {"last_price": 100.0},
+        "htf_1h": {"ema_bias": "BEARISH_ALIGNED", "nearest_resistance": 105.0},
+        "ltf_15m": {
+            "close": 100.0,
+            "atr14": 1.0,
+            "dss": 60.0,
+            "volume_ratio": 1.4,
+            "nearest_resistance": 101.0,
+            "recent_swing_high": 100.6,
+            "recent_candles": [{"high": 100.9, "low": 99.7}],
+        },
+    }
+
+    # 1. SHORT SL sitting right on nearest_resistance (101.0) -> auto-padded to 101.4 (+0.4x ATR)
+    d_short_tight = _make_decision(
+        symbol="WIF_USDT",
+        decision="SHORT",
+        entry_price=100.0,
+        stop_loss=101.0,
+        take_profit=97.0,
+    )
+    ok, norm, reason = validate_and_guard_setup(d_short_tight, snapshot=short_snap)
+    assert ok is True, reason
+    assert norm.stop_loss == 101.4
+    assert "SL auto-pad" in norm.rationale
+
+    # 2. SHORT SL already safe above resistance + buffer (101.5 >= 101.4) -> left untouched
+    d_short_safe = _make_decision(
+        symbol="WIF_USDT",
+        decision="SHORT",
+        entry_price=100.0,
+        stop_loss=101.5,
+        take_profit=96.0,
+    )
+    ok_safe, norm_safe, reason_safe = validate_and_guard_setup(d_short_safe, snapshot=short_snap)
+    assert ok_safe is True, reason_safe
+    assert norm_safe.stop_loss == 101.5
+    assert "SL auto-pad" not in norm_safe.rationale
+
+    # 3. LONG SL sitting right on nearest_support (99.0) -> auto-padded to 98.6 (-0.4x ATR)
+    long_snap = {
+        "market_ticker": {"last_price": 100.0},
+        "htf_1h": {"ema_bias": "BULLISH_ALIGNED", "nearest_support": 95.0},
+        "ltf_15m": {
+            "close": 100.0,
+            "atr14": 1.0,
+            "dss": 40.0,
+            "volume_ratio": 1.4,
+            "nearest_support": 99.0,
+            "recent_swing_low": 99.4,
+            "recent_candles": [{"high": 100.3, "low": 99.1}],
+        },
+    }
+    d_long_tight = _make_decision(
+        symbol="SUI_USDT",
+        decision="LONG",
+        entry_price=100.0,
+        stop_loss=99.0,
+        take_profit=103.0,
+    )
+    ok_l, norm_l, reason_l = validate_and_guard_setup(d_long_tight, snapshot=long_snap)
+    assert ok_l is True, reason_l
+    assert norm_l.stop_loss == 98.6
+    assert "SL auto-pad" in norm_l.rationale
+
+    # 4. Disabled when sl_sr_buffer_atr=0 -> SL stays untouched at 101.0
+    ok_off, norm_off, _ = validate_and_guard_setup(
+        d_short_tight, snapshot=short_snap, sl_sr_buffer_atr_override=0.0
+    )
+    assert ok_off is True
+    assert norm_off.stop_loss == 101.0
+
+    # 5. Respects DB AppSetting sl_sr_buffer_atr (0.5 -> 101.5)
+    db.add(AppSetting(key="sl_sr_buffer_atr", value="0.5", description="test sl buffer"))
+    db.commit()
+    ok_db, norm_db, reason_db = validate_and_guard_setup(d_short_tight, db=db, snapshot=short_snap)
+    assert ok_db is True, reason_db
+    assert norm_db.stop_loss == 101.5

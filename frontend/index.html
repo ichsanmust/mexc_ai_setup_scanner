@@ -1117,6 +1117,13 @@
                   <input id="cfg-sl-cooldown-minutes" type="number" min="0" max="1440" value="90" />
                 </div>
                 <div>
+                  <label for="cfg-sl-sr-buffer-atr">
+                    SL S/R Wick Buffer (x ATR)
+                    <button type="button" class="info-btn" data-info-title="SL S/R Wick Buffer (Auto-Pad)" data-info="Otomatis menggeser SL sedikit ke luar garis S/R atau ujung wick terdekat (dalam kelipatan ATR14 LTF, 0–2.0) HANYA jika SL dari AI menempel terlalu mepet di S/R agar tidak mudah tersapu wick. Jika SL sudah aman di luar buffer, tidak diubah. Isi 0 untuk nonaktif.">i</button>
+                  </label>
+                  <input id="cfg-sl-sr-buffer-atr" type="number" step="0.05" min="0" max="2" value="0.4" />
+                </div>
+                <div>
                   <label for="cfg-max-active-same-dir">
                     Maks Pair Aktif Searah
                     <button type="button" class="info-btn" data-info-title="Maks Pair Aktif Searah" data-info="Batas maksimal jumlah simbol berbeda yang aktif bersamaan pada arah yang sama (LONG atau SHORT) untuk mencegah risiko terkorelasi BTC. Isi 0 untuk tanpa batas.">i</button>

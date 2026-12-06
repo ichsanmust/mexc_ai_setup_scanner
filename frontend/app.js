@@ -4498,6 +4498,8 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   document.getElementById("cfg-min-confidence").value = scannerCfg.min_confidence;
   const slCooldownEl = document.getElementById("cfg-sl-cooldown-minutes");
   if (slCooldownEl) slCooldownEl.value = scannerCfg.sl_cooldown_minutes ?? 90;
+  const slSrBufEl = document.getElementById("cfg-sl-sr-buffer-atr");
+  if (slSrBufEl) slSrBufEl.value = scannerCfg.sl_sr_buffer_atr ?? 0.4;
   const maxSameDirEl = document.getElementById("cfg-max-active-same-dir");
   if (maxSameDirEl) maxSameDirEl.value = scannerCfg.max_active_same_direction ?? 5;
   const aiCriticEl = document.getElementById("cfg-ai-critic-enabled");
@@ -5128,6 +5130,7 @@ async function saveScannerSettings() {
     min_confidence: parseNumField("cfg-min-confidence"),
     risk_profile: document.getElementById("cfg-risk-profile")?.value || "CONSERVATIVE",
     sl_cooldown_minutes: parseNumField("cfg-sl-cooldown-minutes"),
+    sl_sr_buffer_atr: parseNumField("cfg-sl-sr-buffer-atr"),
     max_active_same_direction: parseNumField("cfg-max-active-same-dir"),
     ai_critic_enabled: document.getElementById("cfg-ai-critic-enabled")?.checked ?? false,
     min_atr_pct: parseNumField("cfg-min-atr"),

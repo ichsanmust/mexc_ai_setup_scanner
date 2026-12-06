@@ -1396,6 +1396,8 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
         _upsert_setting(db, "risk_profile", body.risk_profile.strip().upper())
     if body.sl_cooldown_minutes is not None:
         _upsert_setting(db, "sl_cooldown_minutes", str(body.sl_cooldown_minutes))
+    if body.sl_sr_buffer_atr is not None:
+        _upsert_setting(db, "sl_sr_buffer_atr", str(body.sl_sr_buffer_atr))
     if body.max_active_same_direction is not None:
         _upsert_setting(db, "max_active_same_direction", str(body.max_active_same_direction))
     if body.ai_critic_enabled is not None:

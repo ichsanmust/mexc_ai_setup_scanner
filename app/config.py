@@ -127,6 +127,7 @@ class Settings(BaseSettings):
     risk_profile: str = "CONSERVATIVE"
     prescreen_enabled: bool = True
     sl_cooldown_minutes: int = 90
+    sl_sr_buffer_atr: float = 0.4
     max_active_same_direction: int = 5
     ai_critic_enabled: bool = False
 

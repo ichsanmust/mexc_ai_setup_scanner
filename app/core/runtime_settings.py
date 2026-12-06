@@ -40,6 +40,7 @@ RUNTIME_SETTING_KEYS = [
     "min_confidence",
     "risk_profile",
     "sl_cooldown_minutes",
+    "sl_sr_buffer_atr",
     "max_active_same_direction",
     "ai_critic_enabled",
     "auto_pair_min_volume",
@@ -276,6 +277,9 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         "risk_profile": _parse_risk_profile(rows.get("risk_profile"), settings.risk_profile),
         "sl_cooldown_minutes": _parse_int(
             rows.get("sl_cooldown_minutes"), settings.sl_cooldown_minutes, 0, 1440
+        ),
+        "sl_sr_buffer_atr": _parse_float(
+            rows.get("sl_sr_buffer_atr"), settings.sl_sr_buffer_atr, 0.0, 2.0
         ),
         "max_active_same_direction": _parse_int(
             rows.get("max_active_same_direction"), settings.max_active_same_direction, 0, 50

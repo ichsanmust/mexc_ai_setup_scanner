@@ -58,6 +58,110 @@ def _clear_execution_levels(decision: AISetupDecision) -> AISetupDecision:
     )
 
 
+def _auto_pad_sl_around_sr(
+    decision: str,
+    entry: float,
+    sl: float,
+    atr14: float,
+    snap_ltf: dict,
+    snap_htf: dict,
+    buffer_atr: float,
+) -> tuple[float, bool, float]:
+    """Conditionally nudge SL past nearby S/R or swing wicks when SL sits in the wick-hunt zone.
+
+    If SL already has >= buffer_atr * atr14 clearance beyond all nearby structural levels,
+    it is left completely untouched. Returns (adjusted_sl, was_padded, anchor_level).
+    """
+    if buffer_atr <= 0 or atr14 <= 0:
+        return sl, False, 0.0
+
+    buf = buffer_atr * atr14
+    look_beyond = 0.5 * atr14
+    max_nudge = max(0.8, buffer_atr * 1.5) * atr14
+
+    recent_candles = snap_ltf.get("recent_candles") or []
+    recent_tail = recent_candles[-3:] if isinstance(recent_candles, list) else []
+
+    raw_levels: list[object] = []
+    if decision == "SHORT":
+        raw_levels.extend([
+            snap_ltf.get("nearest_resistance"),
+            snap_ltf.get("recent_swing_high"),
+            snap_ltf.get("prior_swing_high"),
+            snap_ltf.get("pdh"),
+            snap_htf.get("nearest_resistance"),
+        ])
+        for c in recent_tail:
+            if isinstance(c, dict):
+                raw_levels.append(c.get("high"))
+
+        threatened: list[float] = []
+        for raw in raw_levels:
+            if raw is None:
+                continue
+            try:
+                lvl = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(lvl) or lvl <= entry:
+                continue
+            # SL sits inside or too close above this resistance/high (vulnerable to wick sweep)
+            if sl < lvl + buf and lvl <= sl + look_beyond:
+                threatened.append(lvl)
+
+        if not threatened:
+            return sl, False, 0.0
+
+        anchor = max(threatened)
+        target_sl = min(anchor + buf, sl + max_nudge)
+        # Keep within validator's 5.0x ATR upper bound
+        target_sl = min(target_sl, entry + 4.95 * atr14)
+        target_sl = round(target_sl, 8)
+        if target_sl > sl:
+            return target_sl, True, anchor
+        return sl, False, 0.0
+
+    if decision == "LONG":
+        raw_levels.extend([
+            snap_ltf.get("nearest_support"),
+            snap_ltf.get("recent_swing_low"),
+            snap_ltf.get("prior_swing_low"),
+            snap_ltf.get("pdl"),
+            snap_htf.get("nearest_support"),
+        ])
+        for c in recent_tail:
+            if isinstance(c, dict):
+                raw_levels.append(c.get("low"))
+
+        threatened = []
+        for raw in raw_levels:
+            if raw is None:
+                continue
+            try:
+                lvl = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(lvl) or lvl <= 0 or lvl >= entry:
+                continue
+            # SL sits inside or too close below this support/low (vulnerable to wick sweep)
+            if sl > lvl - buf and lvl >= sl - look_beyond:
+                threatened.append(lvl)
+
+        if not threatened:
+            return sl, False, 0.0
+
+        anchor = min(threatened)
+        target_sl = max(1e-8, anchor - buf, sl - max_nudge)
+        # Keep within validator's 5.0x ATR upper bound
+        target_sl = max(target_sl, max(1e-8, entry - 4.95 * atr14))
+        target_sl = round(target_sl, 8)
+        if target_sl < sl:
+            return target_sl, True, anchor
+        return sl, False, 0.0
+
+    return sl, False, 0.0
+
+
 def validate_and_guard_setup(
     ai_decision: AISetupDecision,
     db: Optional[Session] = None,
@@ -65,6 +169,7 @@ def validate_and_guard_setup(
     snapshot: Optional[dict] = None,
     risk_profile: Optional[str] = None,
     min_rr_override: Optional[float] = None,
+    sl_sr_buffer_atr_override: Optional[float] = None,
 ) -> tuple[bool, AISetupDecision, str]:
     """Validate confidence, price geometry, ATR/direction bounds, R:R ratio, and OPEN conflicts."""
     rt_cfg = resolve_runtime_settings(db) if db is not None else None
@@ -257,6 +362,36 @@ def validate_and_guard_setup(
     if risk <= 0:
         return False, _clear_execution_levels(ai_decision), "Zero risk distance between entry and stop_loss"
 
+    # Compute pre-pad R:R so good setups aren't rejected solely due to small wick-buffer padding
+    if snapshot is not None:
+        fee_buf = entry * 0.0004
+        pre_pad_rr = round(max(0.0, reward - fee_buf) / (risk + fee_buf), 4)
+    else:
+        pre_pad_rr = round(reward / risk, 4)
+
+    orig_sl = sl
+    sl_padded = False
+    sl_pad_anchor = 0.0
+    if snapshot is not None and atr14 > 0:
+        if sl_sr_buffer_atr_override is not None:
+            eff_sl_sr_buf = max(0.0, min(2.0, float(sl_sr_buffer_atr_override)))
+        elif rt_cfg is not None:
+            eff_sl_sr_buf = float(rt_cfg.get("sl_sr_buffer_atr", settings.sl_sr_buffer_atr))
+        else:
+            eff_sl_sr_buf = float(settings.sl_sr_buffer_atr)
+
+        sl, sl_padded, sl_pad_anchor = _auto_pad_sl_around_sr(
+            decision=ai_decision.decision,
+            entry=entry,
+            sl=sl,
+            atr14=atr14,
+            snap_ltf=snap_ltf,
+            snap_htf=snap_htf,
+            buffer_atr=eff_sl_sr_buf,
+        )
+        if sl_padded:
+            risk = abs(entry - sl)
+
     if atr14 > 0:
         sl_atr_mult = risk / atr14
         if sl_atr_mult < 0.35:
@@ -291,14 +426,23 @@ def validate_and_guard_setup(
         min_rr = max(1.3, round(min_rr - 0.2, 2))
     elif eff_risk_profile == "AGGRESSIVE":
         min_rr = max(1.2, round(min_rr - 0.3, 2))
-    if actual_rr < min_rr:
+
+    # Small grace margin when SL was auto-padded on a setup that already met min_rr beforehand
+    eff_min_rr = max(1.2, round(min_rr - 0.2, 2)) if (sl_padded and pre_pad_rr >= min_rr) else min_rr
+    if actual_rr < eff_min_rr:
         return (
             False,
             _clear_execution_levels(ai_decision),
-            f"Calculated R:R {actual_rr:.2f} < minimum {min_rr:.2f} for {ai_decision.strategy_used}",
+            f"Calculated R:R {actual_rr:.2f} < minimum {eff_min_rr:.2f} for {ai_decision.strategy_used}",
         )
 
-    updates: dict = {"entry_price": entry, "risk_reward_ratio": actual_rr}
+    updates: dict = {"entry_price": entry, "stop_loss": sl, "risk_reward_ratio": actual_rr}
+    if sl_padded:
+        orig_str = f"{orig_sl:.8f}".rstrip("0").rstrip(".")
+        new_str = f"{sl:.8f}".rstrip("0").rstrip(".")
+        anchor_str = f"{sl_pad_anchor:.8f}".rstrip("0").rstrip(".")
+        pad_note = f" [SL auto-pad +{eff_sl_sr_buf:g}x ATR: {orig_str} -> {new_str} di luar S/R {anchor_str}]"
+        updates["rationale"] = f"{(ai_decision.rationale or '').rstrip()}{pad_note}".strip()
     if ai_decision.entry_type == "NONE":
         updates["entry_type"] = "LIMIT"
     raw_invalidation = (ai_decision.invalidation_reason or "").strip()
