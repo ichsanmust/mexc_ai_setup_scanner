@@ -91,6 +91,87 @@ def _compact_tf(summary: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def detect_btc_intraday_reversal(
+    btc_ltf: dict[str, Any] | None,
+    btc_htf: dict[str, Any] | None = None,
+    *,
+    live_price: Optional[float] = None,
+    pct_threshold: float = 1.0,
+) -> dict[str, Any]:
+    """Detect sharp BTC intraday reversal / impulse (UP or DOWN) from LTF (15m) + live price.
+
+    Pure deterministic math (0 LLM tokens). Used by:
+    - Background BTC Reversal Radar (Telegram + dashboard banner)
+    - Invalidation checker (both Auto & AI context)
+    - Validator BTC Intraday Gate (prevents new trend/pullback setups against a live BTC flip)
+    """
+    thr = max(0.3, min(5.0, float(pct_threshold or 1.0)))
+    if not isinstance(btc_ltf, dict) or not btc_ltf:
+        return {
+            "direction": None,
+            "move_pct": 0.0,
+            "return_1h_pct": 0.0,
+            "btc_price": 0.0,
+            "ltf_ema_bias": "",
+            "ltf_slope_pct": 0.0,
+            "htf_ema_bias": "",
+            "reason": "",
+        }
+
+    ltf_close = float(btc_ltf.get("close") or 0.0)
+    ref_price = float(live_price) if (live_price is not None and float(live_price) > 0) else ltf_close
+    return_1h_pct = float(btc_ltf.get("return_1h_pct") or 0.0)
+    live_bar_pct = ((ref_price - ltf_close) / ltf_close * 100.0) if (ltf_close > 0 and ref_price > 0) else 0.0
+    eff_move_pct = live_bar_pct if abs(live_bar_pct) > abs(return_1h_pct) else return_1h_pct
+
+    ltf_ema_bias = str(btc_ltf.get("ema_bias") or "").strip().upper()
+    ltf_slope = float(btc_ltf.get("ema21_slope_pct") or 0.0)
+    ltf_ema50 = float(btc_ltf.get("ema50") or 0.0)
+    ltf_vol_ratio = float(btc_ltf.get("volume_ratio") or 0.0)
+    htf_ema_bias = str((btc_htf or {}).get("ema_bias") or "").strip().upper()
+
+    direction: Optional[str] = None
+    reasons: list[str] = []
+
+    if eff_move_pct >= thr:
+        direction = "UP"
+        reasons.append(f"lonjakan cepat {eff_move_pct:+.2f}% (>= +{thr:g}%)")
+    elif (
+        ltf_ema_bias == "BULLISH_ALIGNED"
+        and ltf_slope >= 0.08
+        and (ltf_ema50 <= 0 or ref_price > ltf_ema50)
+        and (eff_move_pct >= thr * 0.5 or ltf_vol_ratio >= 1.3)
+    ):
+        direction = "UP"
+        reasons.append(
+            f"struktur 15m BULLISH_ALIGNED (slope {ltf_slope:+.2f}%, gerak {eff_move_pct:+.2f}%)"
+        )
+    elif eff_move_pct <= -thr:
+        direction = "DOWN"
+        reasons.append(f"penurunan cepat {eff_move_pct:+.2f}% (<= -{thr:g}%)")
+    elif (
+        ltf_ema_bias == "BEARISH_ALIGNED"
+        and ltf_slope <= -0.08
+        and (ltf_ema50 <= 0 or ref_price < ltf_ema50)
+        and (eff_move_pct <= -thr * 0.5 or ltf_vol_ratio >= 1.3)
+    ):
+        direction = "DOWN"
+        reasons.append(
+            f"struktur 15m BEARISH_ALIGNED (slope {ltf_slope:+.2f}%, gerak {eff_move_pct:+.2f}%)"
+        )
+
+    return {
+        "direction": direction,
+        "move_pct": round(eff_move_pct, 2),
+        "return_1h_pct": round(return_1h_pct, 2),
+        "btc_price": round(ref_price, 2),
+        "ltf_ema_bias": ltf_ema_bias,
+        "ltf_slope_pct": round(ltf_slope, 3),
+        "htf_ema_bias": htf_ema_bias,
+        "reason": "; ".join(reasons),
+    }
+
+
 def _evaluate_style(
     style_key: str,
     label: str,

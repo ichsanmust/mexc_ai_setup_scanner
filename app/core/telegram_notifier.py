@@ -236,6 +236,49 @@ async def notify_mexc_position_closed(
     return ok
 
 
+async def notify_btc_reversal(
+    rt_cfg: dict[str, Any],
+    *,
+    direction: str,
+    btc_price: float,
+    move_pct: float,
+    reason: str,
+    affected_setups: list[dict[str, Any]],
+    client: Optional[httpx.AsyncClient] = None,
+) -> bool:
+    """Notify Telegram when BTC intraday reversal threatens active opposing setups."""
+    if not rt_cfg.get("telegram_enabled"):
+        return False
+    token = str(rt_cfg.get("telegram_bot_token") or "").strip()
+    chat_id = str(rt_cfg.get("telegram_chat_id") or "").strip()
+    if not token or not chat_id:
+        return False
+
+    rev_dir = str(direction or "").upper()
+    opposing_dir = "SHORT" if rev_dir == "UP" else "LONG"
+    icon = "🚨📈" if rev_dir == "UP" else "🚨📉"
+    arrow_txt = "NAIK (Reversal UP)" if rev_dir == "UP" else "TURUN (Reversal DOWN)"
+
+    lines = [
+        f"{icon} <b>PERINGATAN BTC BALIK ARAH {arrow_txt}</b>",
+        f"BTC_USDT: <code>{_fmt_price(btc_price)}</code> ({move_pct:+.2f}%)",
+        f"Sinyal: {html_escape(reason or '-')}",
+    ]
+    if affected_setups:
+        syms = ", ".join(
+            f"<code>{html_escape(str(s.get('symbol') or '-'))}</code> ({html_escape(str(s.get('status') or '-'))})"
+            for s in affected_setups[:8]
+        )
+        extra = f" +{len(affected_setups) - 8} lainnya" if len(affected_setups) > 8 else ""
+        lines.append(f"⚠️ <b>{len(affected_setups)} setup {opposing_dir} aktif berlawanan:</b> {syms}{extra}")
+        lines.append(
+            f"Saran: pertimbangkan batalkan limit {opposing_dir} yang masih OPEN, atau ketatkan SL / evaluasi posisi aktif."
+        )
+
+    ok, _ = await send_telegram_message(token, chat_id, "\n".join(lines), client=client)
+    return ok
+
+
 def schedule_telegram_notification(coro: Coroutine[Any, Any, Any]) -> None:
     """Fire-and-forget a Telegram coroutine on the running event loop without blocking callers."""
     try:

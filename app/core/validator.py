@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..config import STRATEGY_MIN_RR, settings
 from ..models import Strategy, TradeSetup, utcnow
 from ..schemas import AISetupDecision
+from .market_mover import detect_btc_intraday_reversal
 from .runtime_settings import resolve_runtime_settings
 
 
@@ -279,6 +280,39 @@ def validate_and_guard_setup(
                     False,
                     _clear_execution_levels(ai_decision),
                     f"Hard filter BTC: {strat_key} melarang SHORT saat BTC HTF & LTF BULLISH_ALIGNED",
+                )
+
+        # F5 / BTC Intraday Reversal Gate: prevent trend/pullback/breakout altcoin setups against a live BTC flip
+        btc_guard_on = bool(
+            rt_cfg.get("btc_reversal_guard_enabled", settings.btc_reversal_guard_enabled)
+            if rt_cfg is not None
+            else settings.btc_reversal_guard_enabled
+        )
+        if (
+            btc_guard_on
+            and isinstance(snap_btc, dict)
+            and snap_btc.get("ltf")
+            and (ai_decision.symbol or "").strip().upper() != "BTC_USDT"
+            and strat_key not in {"SWING_CONTRARIAN_SQUEEZE", "SCALP_LIQUIDITY_SWEEP_REVERSAL", "MEAN_REVERSION_SCALP"}
+        ):
+            btc_thr = float(
+                rt_cfg.get("btc_reversal_pct_threshold", settings.btc_reversal_pct_threshold)
+                if rt_cfg is not None
+                else settings.btc_reversal_pct_threshold
+            )
+            btc_rev = detect_btc_intraday_reversal(
+                snap_btc.get("ltf"),
+                snap_btc.get("htf"),
+                pct_threshold=btc_thr,
+            )
+            rev_dir = btc_rev.get("direction")
+            if (ai_decision.decision == "SHORT" and rev_dir == "UP") or (
+                ai_decision.decision == "LONG" and rev_dir == "DOWN"
+            ):
+                return (
+                    False,
+                    _clear_execution_levels(ai_decision),
+                    f"BTC Intraday Gate: {strat_key} menahan {ai_decision.decision} saat BTC berbalik {rev_dir} ({btc_rev.get('reason')})",
                 )
 
     # Cross-check AI checklist consistency when provided

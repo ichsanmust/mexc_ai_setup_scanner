@@ -198,3 +198,46 @@ def test_evaluate_style_recognizes_hh_hl_and_lh_ll_structure():
     res_dn = _evaluate_style("INTRADAY", "Intraday", bear_htf, bear_ltf)
     assert res_dn["regime"] == "TRENDING_DOWN"
     assert res_dn["bias"] == "BEARISH"
+
+
+def test_detect_btc_intraday_reversal_impulse_and_structure():
+    from app.core.market_mover import detect_btc_intraday_reversal
+
+    # 1. Strong upward impulse (+1.4% in 1h) -> UP
+    rev_up = detect_btc_intraday_reversal(
+        {"close": 44000.0, "return_1h_pct": 1.4, "ema_bias": "MIXED", "ema21_slope_pct": 0.05},
+        {"ema_bias": "BEARISH_ALIGNED"},
+        pct_threshold=1.0,
+    )
+    assert rev_up["direction"] == "UP"
+    assert rev_up["move_pct"] == 1.4
+
+    # 2. Strong live bar surge (+1.2% above last 15m close) -> UP even before candle close
+    rev_live = detect_btc_intraday_reversal(
+        {"close": 43000.0, "return_1h_pct": 0.2, "ema_bias": "BEARISH_ALIGNED", "ema21_slope_pct": -0.02},
+        live_price=43550.0,
+        pct_threshold=1.0,
+    )
+    assert rev_live["direction"] == "UP"
+    assert rev_live["move_pct"] > 1.2
+
+    # 3. 15m bearish structure flip with volume -> DOWN
+    rev_dn = detect_btc_intraday_reversal(
+        {
+            "close": 45000.0,
+            "ema50": 45200.0,
+            "return_1h_pct": -0.6,
+            "ema_bias": "BEARISH_ALIGNED",
+            "ema21_slope_pct": -0.12,
+            "volume_ratio": 1.5,
+        },
+        pct_threshold=1.0,
+    )
+    assert rev_dn["direction"] == "DOWN"
+
+    # 4. Quiet ranging market -> None
+    rev_none = detect_btc_intraday_reversal(
+        {"close": 44000.0, "return_1h_pct": 0.15, "ema_bias": "FLAT_RANGING", "ema21_slope_pct": 0.01},
+        pct_threshold=1.0,
+    )
+    assert rev_none["direction"] is None

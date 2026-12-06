@@ -43,6 +43,9 @@ RUNTIME_SETTING_KEYS = [
     "sl_sr_buffer_atr",
     "max_active_same_direction",
     "ai_critic_enabled",
+    "btc_reversal_guard_enabled",
+    "btc_reversal_pct_threshold",
+    "btc_mover_auto_interval_minutes",
     "auto_pair_min_volume",
     "auto_use_ai_ranking",
     "autopilot_pool_size",
@@ -285,4 +288,13 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
             rows.get("max_active_same_direction"), settings.max_active_same_direction, 0, 50
         ),
         "ai_critic_enabled": _parse_bool(rows.get("ai_critic_enabled"), settings.ai_critic_enabled),
+        "btc_reversal_guard_enabled": _parse_bool(
+            rows.get("btc_reversal_guard_enabled"), settings.btc_reversal_guard_enabled
+        ),
+        "btc_reversal_pct_threshold": _parse_float(
+            rows.get("btc_reversal_pct_threshold"), settings.btc_reversal_pct_threshold, 0.3, 5.0
+        ),
+        "btc_mover_auto_interval_minutes": _parse_int(
+            rows.get("btc_mover_auto_interval_minutes"), settings.btc_mover_auto_interval_minutes, 0, 240
+        ),
     }

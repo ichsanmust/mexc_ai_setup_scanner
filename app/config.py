@@ -130,6 +130,9 @@ class Settings(BaseSettings):
     sl_sr_buffer_atr: float = 0.4
     max_active_same_direction: int = 5
     ai_critic_enabled: bool = False
+    btc_reversal_guard_enabled: bool = True
+    btc_reversal_pct_threshold: float = 1.0
+    btc_mover_auto_interval_minutes: int = 15
 
     # Web Server & Auth
     app_host: str = "0.0.0.0"

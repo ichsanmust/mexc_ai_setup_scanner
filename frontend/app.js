@@ -300,6 +300,37 @@ function hideErrorBanner() {
   document.getElementById("system-error-banner").classList.add("hidden");
 }
 
+function showBtcReversalBanner(alert) {
+  const banner = document.getElementById("btc-reversal-banner");
+  if (!banner || !alert) return;
+  const dir = String(alert.direction || "").toUpperCase();
+  const opp = String(alert.opposing_decision || (dir === "UP" ? "SHORT" : "LONG")).toUpperCase();
+  const move = Number(alert.move_pct || 0);
+  const moveStr = `${move >= 0 ? "+" : ""}${move.toFixed(2)}%`;
+  const priceStr = alert.btc_price ? `$${Number(alert.btc_price).toLocaleString("en-US")}` : "-";
+  const syms = Array.isArray(alert.affected_symbols) && alert.affected_symbols.length
+    ? alert.affected_symbols.join(", ")
+    : "-";
+  const count = Number(alert.affected_count || 0);
+  const titleEl = document.getElementById("btc-reversal-banner-title");
+  const msgEl = document.getElementById("btc-reversal-banner-msg");
+  if (titleEl) {
+    titleEl.textContent = dir === "UP"
+      ? `⚠️ BTC Balik Arah NAIK (${priceStr}, ${moveStr})`
+      : `⚠️ BTC Balik Arah TURUN (${priceStr}, ${moveStr})`;
+  }
+  if (msgEl) {
+    msgEl.textContent =
+      `Ada ${count} setup ${opp} aktif berlawanan (${syms}). Sinyal: ${alert.reason || "-"}. ` +
+      `Pertimbangkan batalkan limit ${opp} yang masih OPEN atau amankan posisi aktif.`;
+  }
+  banner.classList.remove("hidden");
+}
+
+function hideBtcReversalBanner() {
+  document.getElementById("btc-reversal-banner")?.classList.add("hidden");
+}
+
 function showToast(msg, isError = false) {
   const el = document.getElementById("toast");
   el.textContent = msg;
@@ -591,6 +622,9 @@ async function loadHealthAndStatus() {
   ]);
   if (scannerStatus && scannerStatus.bep_suggest_tp_pct !== undefined) {
     state.bepSuggestTpPct = scannerStatus.bep_suggest_tp_pct;
+  }
+  if (scannerStatus && scannerStatus.last_btc_reversal_alert) {
+    showBtcReversalBanner(scannerStatus.last_btc_reversal_alert);
   }
 
   const pill = document.getElementById("active-llm-pill");
@@ -4504,6 +4538,12 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   if (maxSameDirEl) maxSameDirEl.value = scannerCfg.max_active_same_direction ?? 5;
   const aiCriticEl = document.getElementById("cfg-ai-critic-enabled");
   if (aiCriticEl) aiCriticEl.checked = Boolean(scannerCfg.ai_critic_enabled);
+  const btcGuardEl = document.getElementById("cfg-btc-reversal-guard-enabled");
+  if (btcGuardEl) btcGuardEl.checked = scannerCfg.btc_reversal_guard_enabled !== false;
+  const btcThrEl = document.getElementById("cfg-btc-reversal-pct-threshold");
+  if (btcThrEl) btcThrEl.value = scannerCfg.btc_reversal_pct_threshold ?? 1.0;
+  const btcMoverIntEl = document.getElementById("cfg-btc-mover-auto-interval");
+  if (btcMoverIntEl) btcMoverIntEl.value = scannerCfg.btc_mover_auto_interval_minutes ?? 15;
   const riskSel = document.getElementById("cfg-risk-profile");
   if (riskSel) {
     riskSel.value = scannerCfg.risk_profile || "CONSERVATIVE";
@@ -5133,6 +5173,9 @@ async function saveScannerSettings() {
     sl_sr_buffer_atr: parseNumField("cfg-sl-sr-buffer-atr"),
     max_active_same_direction: parseNumField("cfg-max-active-same-dir"),
     ai_critic_enabled: document.getElementById("cfg-ai-critic-enabled")?.checked ?? false,
+    btc_reversal_guard_enabled: document.getElementById("cfg-btc-reversal-guard-enabled")?.checked ?? true,
+    btc_reversal_pct_threshold: parseNumField("cfg-btc-reversal-pct-threshold"),
+    btc_mover_auto_interval_minutes: parseNumField("cfg-btc-mover-auto-interval"),
     min_atr_pct: parseNumField("cfg-min-atr"),
     max_atr_pct: parseNumField("cfg-max-atr"),
   };
@@ -6056,6 +6099,7 @@ function wireEvents() {
   }
 
   document.getElementById("btn-dismiss-error").addEventListener("click", hideErrorBanner);
+  document.getElementById("btn-dismiss-btc-reversal")?.addEventListener("click", hideBtcReversalBanner);
 
   const btnScanBtc = document.getElementById("btn-scan-btc-mover");
   if (btnScanBtc) btnScanBtc.addEventListener("click", triggerBtcMarketMoverScan);
@@ -6863,6 +6907,13 @@ function handleAppWsEvent(msg) {
 
   if (type === "btc_market_mover_updated") {
     loadBtcMarketMover().catch(() => {});
+    return;
+  }
+
+  if (type === "btc_reversal_alert") {
+    showBtcReversalBanner(data);
+    playNotificationSound("new_setup");
+    scheduleDebouncedSetupsRefresh();
   }
 }
 
@@ -7343,6 +7394,9 @@ function renderBtcMarketMover(report) {
         <h4>Sugesti Settingan (${escapeHtml((sug.recommended_styles || []).join(" / ") || "ALL")})</h4>
         <p>${escapeHtml(sug.headline || "-")}</p>
         ${diffsHtml}
+        <div class="subtitle-sm" style="margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(59, 130, 246, 0.10); border: 1px solid rgba(59, 130, 246, 0.30); color: var(--text);">
+          <strong>Tips Mode AI Event Radar / AI Autopilot:</strong> Sebaiknya <strong>aktifkan semua strategi</strong> (termasuk strategi Trend &amp; Reversal/Squeeze), karena AI otomatis memilih <strong>1 strategi terbaik</strong> untuk setiap pair — bukan menjalankan iterasi semua strategi satu per satu — sehingga tetap hemat token sekaligus siap menangkap sinyal saat market berbalik arah.
+        </div>
       </div>
     </div>`;
 }

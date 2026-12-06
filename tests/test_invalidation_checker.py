@@ -78,3 +78,33 @@ def test_deterministic_valid_when_structure_holds():
     )
     assert status == "VALID"
     assert "SHORT" in detail
+
+
+def test_deterministic_warning_on_opposing_btc_intraday_reversal():
+    short_setup = _make_setup(
+        symbol="SOL_USDT",
+        status="ENTRY_HIT",
+        decision="SHORT",
+        entry_price=Decimal("100.0"),
+        stop_loss=Decimal("105.0"),
+        take_profit=Decimal("90.0"),
+    )
+    status_w, detail_w = evaluate_setup_invalidation_deterministic(
+        short_setup,
+        htf_summary={"interval": "Min60", "ema_bias": "BEARISH_ALIGNED"},
+        ltf_summary={"interval": "Min15", "close": 100.5, "ema50": 101.0, "ema_bias": "BEARISH_ALIGNED"},
+        live_price=100.5,
+        btc_reversal={"direction": "UP", "move_pct": 1.35, "reason": "lonjakan cepat +1.35%"},
+    )
+    assert status_w == "WARNING"
+    assert "BTC Reversal UP" in detail_w
+
+    # Same-direction BTC reversal (DOWN for SHORT) does NOT trigger warning
+    status_ok, _ = evaluate_setup_invalidation_deterministic(
+        short_setup,
+        htf_summary={"interval": "Min60", "ema_bias": "BEARISH_ALIGNED"},
+        ltf_summary={"interval": "Min15", "close": 99.0, "ema50": 101.0, "ema_bias": "BEARISH_ALIGNED"},
+        live_price=99.0,
+        btc_reversal={"direction": "DOWN", "move_pct": -1.4, "reason": "penurunan cepat -1.40%"},
+    )
+    assert status_ok == "VALID"

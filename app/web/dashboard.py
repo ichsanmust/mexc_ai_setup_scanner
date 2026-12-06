@@ -35,7 +35,11 @@ from ..core.auth import (
 )
 from ..core.event_radar import event_radar
 from ..core.invalidation_checker import check_setups_invalidation, evaluate_setup_invalidation_with_ai
-from ..core.market_mover import load_latest_btc_market_mover, scan_btc_market_mover
+from ..core.market_mover import (
+    detect_btc_intraday_reversal,
+    load_latest_btc_market_mover,
+    scan_btc_market_mover,
+)
 from ..core.order_sizing import (
     compute_order_preview,
     compute_partial_close_vol,
@@ -45,11 +49,11 @@ from ..core.order_sizing import (
 from ..core.pipeline import scan_pipeline
 from ..core.runtime_settings import parse_selected_pairs, resolve_runtime_settings
 from ..core.secrets_crypto import encrypt_secret
-from ..core.telegram_notifier import notify_mexc_position_closed, test_telegram_connection
+from ..core.telegram_notifier import notify_btc_reversal, notify_mexc_position_closed, test_telegram_connection
 from ..core.tracker import check_open_setups, ensure_created_history, tracker_sync_lock
 from ..database import Base, SessionLocal, engine, get_db
 from ..models import AIModel, AppSetting, OrderExecution, ScanEvaluation, ScanRun, Strategy, TradeSetup, User, utcnow
-from ..scanner.features import compute_indicators_df
+from ..scanner.features import compute_indicators_df, summarize_timeframe
 from ..scanner.mexc_private import MexcPrivateClient, MexcPrivateError, mask_api_key
 from ..scanner.mexc_public import INTERVAL_SECONDS_MAP, MexcPublicClient
 from ..scanner.mexc_ws_private import mexc_private_ws_client
@@ -271,6 +275,157 @@ def _setup_to_out(
         scan_run_settings=scan_cfg,
         latest_order=latest_order,
     )
+
+
+_last_btc_reversal_alert: Optional[dict[str, Any]] = None
+_last_btc_reversal_alert_mono: float = 0.0
+_last_btc_reversal_dir: Optional[str] = None
+
+
+async def _btc_radar_and_mover_loop() -> None:
+    """Hybrid background loop: periodic BTC Market Mover refresh + 24/7 BTC Intraday Reversal Radar (0 LLM tokens)."""
+    global _last_btc_reversal_alert, _last_btc_reversal_alert_mono, _last_btc_reversal_dir
+    last_mover_scan_mono = 0.0
+    await asyncio.sleep(15)
+    while True:
+        try:
+            db = SessionLocal()
+            try:
+                rt_cfg = resolve_runtime_settings(db)
+            finally:
+                db.close()
+
+            guard_enabled = bool(rt_cfg.get("btc_reversal_guard_enabled", True))
+            pct_thr = float(rt_cfg.get("btc_reversal_pct_threshold", 1.0))
+            mover_interval_min = int(rt_cfg.get("btc_mover_auto_interval_minutes", 15))
+            now_mono = time.monotonic()
+
+            # 1. Periodic BTC Market Mover refresh (0 LLM tokens)
+            if mover_interval_min > 0 and (
+                last_mover_scan_mono == 0.0 or (now_mono - last_mover_scan_mono) >= mover_interval_min * 60
+            ):
+                db_m = SessionLocal()
+                try:
+                    await scan_btc_market_mover(db_m, rt_cfg=rt_cfg)
+                    last_mover_scan_mono = time.monotonic()
+                    await ws_manager.broadcast("btc_market_mover_updated", {"has_data": True, "source": "auto"})
+                except Exception as exc:
+                    log.warning("Auto BTC Market Mover refresh failed: %s", exc)
+                finally:
+                    db_m.close()
+
+            # 2. BTC Intraday Reversal Radar (all scan modes, 1 pair only)
+            if guard_enabled:
+                async with MexcPublicClient(
+                    base_url=rt_cfg["mexc_base_url"],
+                    proxy_url=rt_cfg["mexc_proxy_url"],
+                    max_concurrency=rt_cfg["mexc_max_concurrency"],
+                ) as mexc:
+                    btc_ltf_raw, btc_htf_raw, tickers = await asyncio.gather(
+                        mexc.get_kline("BTC_USDT", interval="Min15", limit=120),
+                        mexc.get_kline("BTC_USDT", interval="Min60", limit=120),
+                        mexc.get_all_tickers(),
+                    )
+                    btc_ticker = (tickers or {}).get("BTC_USDT") or {}
+                    btc_live = float(btc_ticker.get("lastPrice") or btc_ticker.get("fairPrice") or 0.0)
+                    btc_ltf = summarize_timeframe(btc_ltf_raw, "Min15") if btc_ltf_raw and len(btc_ltf_raw) >= 30 else {}
+                    btc_htf = summarize_timeframe(btc_htf_raw, "Min60") if btc_htf_raw and len(btc_htf_raw) >= 30 else {}
+
+                    rev = detect_btc_intraday_reversal(
+                        btc_ltf,
+                        btc_htf,
+                        live_price=btc_live if btc_live > 0 else None,
+                        pct_threshold=pct_thr,
+                    )
+                    rev_dir = rev.get("direction")
+                    if rev_dir in ("UP", "DOWN"):
+                        opposing_dec = "SHORT" if rev_dir == "UP" else "LONG"
+                        db_c = SessionLocal()
+                        try:
+                            opposing_rows = (
+                                db_c.query(TradeSetup)
+                                .filter(
+                                    TradeSetup.decision == opposing_dec,
+                                    TradeSetup.symbol != "BTC_USDT",
+                                    TradeSetup.status.in_(["OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN"]),
+                                )
+                                .order_by(TradeSetup.created_at.desc())
+                                .all()
+                            )
+                            affected = [
+                                {
+                                    "id": r.id,
+                                    "symbol": r.symbol,
+                                    "status": r.status,
+                                    "strategy_used": r.strategy_used,
+                                }
+                                for r in opposing_rows
+                            ]
+
+                            cooldown_ok = (
+                                _last_btc_reversal_dir != rev_dir
+                                or (now_mono - _last_btc_reversal_alert_mono) >= 1800.0
+                            )
+                            if affected and cooldown_ok:
+                                alert_payload = {
+                                    "direction": rev_dir,
+                                    "opposing_decision": opposing_dec,
+                                    "btc_price": rev["btc_price"],
+                                    "move_pct": rev["move_pct"],
+                                    "reason": rev["reason"],
+                                    "affected_count": len(affected),
+                                    "affected_symbols": [a["symbol"] for a in affected[:8]],
+                                    "detected_at": utcnow().isoformat(),
+                                }
+                                _last_btc_reversal_alert = alert_payload
+                                _last_btc_reversal_alert_mono = now_mono
+                                _last_btc_reversal_dir = rev_dir
+
+                                log.warning(
+                                    "BTC Intraday Reversal %s detected (%.2f%%, %s) — %s opposing %s setup(s): %s",
+                                    rev_dir,
+                                    rev["move_pct"],
+                                    rev["reason"],
+                                    len(affected),
+                                    opposing_dec,
+                                    [a["symbol"] for a in affected],
+                                )
+                                await ws_manager.broadcast("btc_reversal_alert", alert_payload)
+                                await notify_btc_reversal(
+                                    rt_cfg,
+                                    direction=rev_dir,
+                                    btc_price=rev["btc_price"],
+                                    move_pct=rev["move_pct"],
+                                    reason=rev["reason"],
+                                    affected_setups=affected,
+                                )
+
+                                # Refresh BTC Market Mover on anomaly (max once per 5 min)
+                                if (now_mono - last_mover_scan_mono) >= 300.0:
+                                    try:
+                                        await scan_btc_market_mover(db_c, rt_cfg=rt_cfg)
+                                        last_mover_scan_mono = time.monotonic()
+                                        await ws_manager.broadcast(
+                                            "btc_market_mover_updated",
+                                            {"has_data": True, "source": "btc_reversal"},
+                                        )
+                                    except Exception as exc:
+                                        log.warning("Anomaly BTC Market Mover refresh failed: %s", exc)
+
+                                # Immediately flag opposing active setups as WARNING via invalidation checker
+                                try:
+                                    await check_setups_invalidation(
+                                        db_c, mexc, setup_ids=[a["id"] for a in affected]
+                                    )
+                                except Exception as exc:
+                                    log.warning("BTC reversal invalidation trigger failed: %s", exc)
+                        finally:
+                            db_c.close()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("BTC radar & mover loop error: %s", exc)
+        await asyncio.sleep(60)
 
 
 async def _scheduler_scan_loop() -> None:
@@ -776,6 +931,7 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(_event_radar_loop()))
         tasks.append(asyncio.create_task(_scheduler_tracker_loop()))
         tasks.append(asyncio.create_task(_scheduler_invalidation_loop()))
+        tasks.append(asyncio.create_task(_btc_radar_and_mover_loop()))
         await _reconcile_realtime_trackers()
 
     yield
@@ -1042,6 +1198,11 @@ def get_scanner_status(db: Session = Depends(get_db)):
         "invalidation_check_enabled": rt_cfg["invalidation_check_enabled"],
         "invalidation_check_interval_seconds": rt_cfg["invalidation_check_interval_seconds"],
         "bep_suggest_tp_pct": rt_cfg["bep_suggest_tp_pct"],
+        "last_btc_reversal_alert": (
+            _last_btc_reversal_alert
+            if (_last_btc_reversal_alert is not None and (time.monotonic() - _last_btc_reversal_alert_mono) <= 2700.0)
+            else None
+        ),
         "mexc_base_url": rt_cfg["mexc_base_url"],
         "active_strategies": rt_cfg["active_strategies"],
         "active_provider": llm_cfg["provider"],
@@ -1402,6 +1563,14 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
         _upsert_setting(db, "max_active_same_direction", str(body.max_active_same_direction))
     if body.ai_critic_enabled is not None:
         _upsert_setting(db, "ai_critic_enabled", "true" if body.ai_critic_enabled else "false")
+    if body.btc_reversal_guard_enabled is not None:
+        _upsert_setting(
+            db, "btc_reversal_guard_enabled", "true" if body.btc_reversal_guard_enabled else "false"
+        )
+    if body.btc_reversal_pct_threshold is not None:
+        _upsert_setting(db, "btc_reversal_pct_threshold", str(body.btc_reversal_pct_threshold))
+    if body.btc_mover_auto_interval_minutes is not None:
+        _upsert_setting(db, "btc_mover_auto_interval_minutes", str(body.btc_mover_auto_interval_minutes))
 
     db.commit()
     await _reconcile_realtime_trackers()

@@ -187,6 +187,14 @@
       <button id="btn-dismiss-error" class="btn-icon" title="Tutup">&times;</button>
     </div>
 
+    <div id="btc-reversal-banner" class="error-banner hidden" role="alert" style="background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.55); color: var(--text);">
+      <div class="error-banner-content">
+        <strong id="btc-reversal-banner-title" style="color: #fbbf24;">Peringatan BTC Balik Arah</strong>
+        <p id="btc-reversal-banner-msg">-</p>
+      </div>
+      <button id="btn-dismiss-btc-reversal" class="btn-icon" title="Tutup">&times;</button>
+    </div>
+
     <section id="market-sessions-bar" class="market-sessions-bar" aria-label="Jam Bursa Saham Dunia (WIB)">
       <div class="market-sessions-clock">
         <span class="market-sessions-kicker">Bursa Dunia</span>
@@ -1139,6 +1147,31 @@
                     <button type="button" class="info-btn" data-info-title="AI Second-Opinion / Critic" data-info="Menjalankan verifikasi AI tahap ke-2 (Devil's Advocate) khusus pada kandidat yang sudah lolos LONG/SHORT untuk menyaring cacat fatal (dekat S/R makro, choppy, spread lebar, atau funding/OI berlawanan) sebelum disimpan.">i</button>
                   </span>
                 </label>
+              </div>
+              <div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border);">
+                <label class="checkbox-inline" style="margin-bottom: 8px;">
+                  <input id="cfg-btc-reversal-guard-enabled" type="checkbox" checked />
+                  <span>
+                    <strong>BTC Intraday Reversal Radar &amp; Gate (0 Token AI)</strong>
+                    <button type="button" class="info-btn" data-info-title="BTC Intraday Reversal Radar & Gate" data-info="Memantau BTC_USDT 15m di background (berlaku di semua mode scan). Saat BTC mendadak balik arah kuat: (1) kirim alert Telegram + banner dashboard jika ada posisi/setup berlawanan, (2) tandai WARNING di Invalidation Checker Auto & AI, dan (3) tahan sementara setup trend/pullback/breakout baru melawan arus balik BTC.">i</button>
+                  </span>
+                </label>
+                <div class="form-grid">
+                  <div>
+                    <label for="cfg-btc-reversal-pct-threshold">
+                      Ambang Balik Arah BTC (%)
+                      <button type="button" class="info-btn" data-info-title="Ambang Balik Arah BTC (%)" data-info="Besar pergerakan cepat BTC_USDT dalam 15m–1H (0.3–5.0%, default 1.0%) yang memicu peringatan BTC Intraday Reversal dan BTC Intraday Gate.">i</button>
+                    </label>
+                    <input id="cfg-btc-reversal-pct-threshold" type="number" step="0.1" min="0.3" max="5" value="1.0" />
+                  </div>
+                  <div>
+                    <label for="cfg-btc-mover-auto-interval">
+                      Auto-Refresh BTC Mover (Menit)
+                      <button type="button" class="info-btn" data-info-title="Auto-Refresh BTC Market Mover" data-info="Interval refresh otomatis laporan BTC Market Mover di background (0–240 menit, default 15 menit, 0 token AI). Selain berkala, laporan juga otomatis refresh saat terjadi anomali BTC Reversal. Isi 0 untuk manual saja.">i</button>
+                    </label>
+                    <input id="cfg-btc-mover-auto-interval" type="number" min="0" max="240" value="15" />
+                  </div>
+                </div>
               </div>
             </div>
 

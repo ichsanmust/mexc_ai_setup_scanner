@@ -20,6 +20,7 @@ from ..models import TradeSetup, utcnow
 from ..scanner.features import summarize_timeframe
 from ..scanner.mexc_public import MexcPublicClient
 from ..web.ws_manager import ws_manager
+from .market_mover import detect_btc_intraday_reversal
 from .runtime_settings import resolve_runtime_settings
 
 log = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ def evaluate_setup_invalidation_deterministic(
     htf_summary: dict[str, Any],
     ltf_summary: dict[str, Any],
     live_price: Optional[float] = None,
+    btc_reversal: Optional[dict[str, Any]] = None,
 ) -> tuple[str, str]:
     """Evaluate a single active setup deterministically against live HTF/LTF closed candles.
 
@@ -137,6 +139,25 @@ def evaluate_setup_invalidation_deterministic(
             f"Pantau level {_fmt_price_str(trigger_price)}.",
         )
 
+    # Rule 5 (Warning): Live BTC intraday reversal opposing altcoin setup direction
+    if (
+        isinstance(btc_reversal, dict)
+        and (setup.symbol or "").strip().upper() != "BTC_USDT"
+        and btc_reversal.get("direction") in ("UP", "DOWN")
+    ):
+        rev_dir = str(btc_reversal["direction"]).upper()
+        rev_reason = str(btc_reversal.get("reason") or f"{float(btc_reversal.get('move_pct') or 0.0):+.2f}%")
+        if not is_long and rev_dir == "UP":
+            return (
+                "WARNING",
+                f"Waspada BTC Reversal UP ({rev_reason}): BTC_USDT berbalik naik kuat melawan setup SHORT. {stage_hint}",
+            )
+        if is_long and rev_dir == "DOWN":
+            return (
+                "WARNING",
+                f"Waspada BTC Reversal DOWN ({rev_reason}): BTC_USDT berbalik turun kuat melawan setup LONG. {stage_hint}",
+            )
+
     return (
         "VALID",
         f"Struktur {htf_iv}/{ltf_iv} dan harga ({_fmt_price_str(ref_price)}) masih dalam batas aman untuk setup {decision}.",
@@ -180,6 +201,27 @@ async def check_setups_invalidation(
     now = utcnow()
     ai_grace_cutoff = now - timedelta(minutes=30)
 
+    # Fetch live BTC_USDT 15m/1h context ONCE per batch when BTC Reversal Guard is enabled
+    rt_cfg = resolve_runtime_settings(db)
+    btc_reversal: Optional[dict[str, Any]] = None
+    if rt_cfg.get("btc_reversal_guard_enabled", True) and any(
+        (s.symbol or "").strip().upper() != "BTC_USDT" for s in active_setups
+    ):
+        try:
+            btc_15m = await mexc.get_kline("BTC_USDT", interval="Min15", limit=120)
+            btc_60m = await mexc.get_kline("BTC_USDT", interval="Min60", limit=120)
+            btc_ltf_sum = summarize_timeframe(btc_15m, "Min15") if btc_15m and len(btc_15m) >= 30 else {}
+            btc_htf_sum = summarize_timeframe(btc_60m, "Min60") if btc_60m and len(btc_60m) >= 30 else {}
+            if btc_ltf_sum:
+                btc_reversal = detect_btc_intraday_reversal(
+                    btc_ltf_sum,
+                    btc_htf_sum,
+                    live_price=ticker_cache.get("BTC_USDT"),
+                    pct_threshold=float(rt_cfg.get("btc_reversal_pct_threshold", 1.0)),
+                )
+        except Exception as exc:
+            log.debug("Invalidation checker BTC context fetch failed (continuing without BTC check): %s", exc)
+
     for setup in active_setups:
         htf_iv, ltf_iv = _resolve_setup_timeframes(setup)
         try:
@@ -203,6 +245,7 @@ async def check_setups_invalidation(
                 htf_summary=htf_sum,
                 ltf_summary=ltf_sum,
                 live_price=ticker_cache.get(setup.symbol.upper()),
+                btc_reversal=btc_reversal,
             )
 
             # Respect recent on-demand AI verdict (<10m) unless deterministic rule sees hard INVALIDATED
@@ -302,13 +345,52 @@ async def evaluate_setup_invalidation_with_ai(
     ltf_sum = summarize_timeframe(ltf_candles, ltf_iv)
 
     live_price = float(ltf_sum.get("close") or 0.0)
+    btc_live_price: Optional[float] = None
     try:
         tickers = await mexc.get_all_tickers()
         ticker = tickers.get(setup.symbol) or tickers.get(setup.symbol.upper())
         if ticker and float(ticker.get("lastPrice") or ticker.get("fairPrice") or 0.0) > 0:
             live_price = float(ticker.get("lastPrice") or ticker.get("fairPrice"))
+        btc_t = tickers.get("BTC_USDT")
+        if btc_t and float(btc_t.get("lastPrice") or btc_t.get("fairPrice") or 0.0) > 0:
+            btc_live_price = float(btc_t.get("lastPrice") or btc_t.get("fairPrice"))
     except Exception:
         pass
+
+    # Include live BTC_USDT 15m/1h context so AI on-demand check also catches BTC intraday reversals
+    btc_context_payload: Optional[dict[str, Any]] = None
+    if (setup.symbol or "").strip().upper() != "BTC_USDT":
+        try:
+            btc_15m = await mexc.get_kline("BTC_USDT", interval="Min15", limit=120)
+            btc_60m = await mexc.get_kline("BTC_USDT", interval="Min60", limit=120)
+            btc_ltf_sum = summarize_timeframe(btc_15m, "Min15") if btc_15m and len(btc_15m) >= 30 else {}
+            btc_htf_sum = summarize_timeframe(btc_60m, "Min60") if btc_60m and len(btc_60m) >= 30 else {}
+            if btc_ltf_sum:
+                btc_rev = detect_btc_intraday_reversal(
+                    btc_ltf_sum,
+                    btc_htf_sum,
+                    live_price=btc_live_price,
+                    pct_threshold=float(rt_cfg.get("btc_reversal_pct_threshold", 1.0)),
+                )
+                btc_context_payload = {
+                    "symbol": "BTC_USDT",
+                    "live_price": btc_live_price or btc_ltf_sum.get("close"),
+                    "ltf_15m": {
+                        "close": btc_ltf_sum.get("close"),
+                        "ema_bias": btc_ltf_sum.get("ema_bias"),
+                        "ema21_slope_pct": btc_ltf_sum.get("ema21_slope_pct"),
+                        "return_1h_pct": btc_ltf_sum.get("return_1h_pct"),
+                        "rsi14": btc_ltf_sum.get("rsi14"),
+                        "structure_bias": btc_ltf_sum.get("structure_bias"),
+                    },
+                    "htf_1h": {
+                        "ema_bias": btc_htf_sum.get("ema_bias"),
+                        "structure_bias": btc_htf_sum.get("structure_bias"),
+                    } if btc_htf_sum else None,
+                    "reversal_signal": btc_rev,
+                }
+        except Exception as exc:
+            log.debug("AI invalidation check BTC context fetch failed: %s", exc)
 
     eff_entry = float(setup.manual_entry_price if setup.manual_entry_price is not None else setup.entry_price)
     context_payload = {
@@ -349,18 +431,21 @@ async def evaluate_setup_invalidation_with_ai(
                 "recent_candles": (ltf_sum.get("compact_candles_15") or [])[-10:],
             },
         },
+        "btc_context": btc_context_payload,
     }
 
     system_prompt = (
         "Anda adalah risk manager Crypto Futures yang objektif. "
         "Tugas Anda mengevaluasi apakah sebuah setup trading aktif masih VALID, mulai WASPADA (WARNING), "
-        "atau sudah INVALIDATED berdasarkan `invalidation_reason` asli dan kondisi market terbaru. "
+        "atau sudah INVALIDATED berdasarkan `invalidation_reason` asli, kondisi market pair terbaru, "
+        "dan konteks pembalikan arah BTC (`btc_context`) bila tersedia. "
         "Kembalikan HANYA JSON valid sesuai schema."
     )
     user_prompt = (
-        "Evaluasi validitas setup berikut berdasarkan `invalidation_reason` dan data market terbaru.\n"
-        "- VALID: kondisi invalidasi belum terpicu dan struktur masih mendukung setup.\n"
-        "- WARNING: struktur mulai melemah / harga mendekati area invalidasi / momentum berbalik sebagian.\n"
+        "Evaluasi validitas setup berikut berdasarkan `invalidation_reason`, data market terbaru, dan `btc_context`.\n"
+        "- VALID: kondisi invalidasi belum terpicu dan struktur pair maupun BTC masih mendukung setup.\n"
+        "- WARNING: struktur mulai melemah / harga mendekati area invalidasi / momentum berbalik sebagian / "
+        "`btc_context.reversal_signal.direction` berbalik kuat melawan arah setup (UP melawan SHORT, atau DOWN melawan LONG).\n"
         "- INVALIDATED: kondisi `invalidation_reason` sudah terpenuhi atau struktur utama sudah patah.\n"
         "Jawab ringkas dalam Bahasa Indonesia (maks 2 kalimat untuk summary).\n"
         'Kembalikan HANYA JSON valid tanpa teks tambahan:\n'

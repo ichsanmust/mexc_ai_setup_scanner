@@ -470,3 +470,58 @@ def test_validator_auto_pads_sl_hugging_sr_and_respects_setting(db_session):
     ok_db, norm_db, reason_db = validate_and_guard_setup(d_short_tight, db=db, snapshot=short_snap)
     assert ok_db is True, reason_db
     assert norm_db.stop_loss == 101.5
+
+
+def test_validator_btc_intraday_gate_blocks_opposing_trend_but_allows_contrarian(db_session):
+    db, _, _ = db_session
+    from app.models import AppSetting
+
+    btc_up_snap = {
+        "market_ticker": {"last_price": 100.0},
+        "htf_1h": {"ema_bias": "BEARISH_ALIGNED"},
+        "ltf_15m": {"close": 100.0, "atr14": 1.0, "dss": 60.0, "volume_ratio": 1.4},
+        "market_context": {
+            "btc": {
+                "htf": {"ema_bias": "BEARISH_ALIGNED"},
+                "ltf": {
+                    "close": 44500.0,
+                    "ema50": 44000.0,
+                    "ema_bias": "BULLISH_ALIGNED",
+                    "ema21_slope_pct": 0.14,
+                    "return_1h_pct": 1.45,
+                    "volume_ratio": 1.6,
+                },
+            }
+        },
+    }
+
+    # 1. Trend pullback SHORT on altcoin is blocked while BTC is surging UP
+    d_trend_short = _make_decision(
+        symbol="ETH_USDT",
+        strategy_used="TREND_PULLBACK",
+        decision="SHORT",
+        entry_price=100.0,
+        stop_loss=102.0,
+        take_profit=95.0,
+    )
+    ok_t, _, reason_t = validate_and_guard_setup(d_trend_short, db=db, snapshot=btc_up_snap)
+    assert ok_t is False
+    assert "BTC Intraday Gate" in reason_t
+
+    # 2. Contrarian squeeze LONG is allowed (and same-direction with BTC UP)
+    d_sq_long = _make_decision(
+        symbol="ETH_USDT",
+        strategy_used="SWING_CONTRARIAN_SQUEEZE",
+        decision="LONG",
+        entry_price=100.0,
+        stop_loss=98.0,
+        take_profit=106.0,
+    )
+    ok_sq, _, reason_sq = validate_and_guard_setup(d_sq_long, db=db, snapshot=btc_up_snap)
+    assert ok_sq is True, reason_sq
+
+    # 3. Disabling btc_reversal_guard_enabled in DB lets the trend SHORT pass
+    db.add(AppSetting(key="btc_reversal_guard_enabled", value="false", description="disable btc gate"))
+    db.commit()
+    ok_off, _, reason_off = validate_and_guard_setup(d_trend_short, db=db, snapshot=btc_up_snap)
+    assert ok_off is True, reason_off

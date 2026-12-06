@@ -293,7 +293,10 @@ INSERT IGNORE INTO `app_settings` (`key`, `value`, `description`) VALUES
 ('sl_cooldown_minutes', '90', 'Jeda cooldown per simbol (menit) setelah HIT_SL/CLOSED_MANUAL_CL (0 = nonaktif)'),
 ('sl_sr_buffer_atr', '0.4', 'Auto-pad buffer SL (kelipatan ATR14 LTF, 0-2.0) di luar S/R atau ujung wick jika SL dari AI menempel terlalu mepet (0 = nonaktif)'),
 ('max_active_same_direction', '5', 'Batas maksimal jumlah simbol aktif searah LONG/SHORT bersamaan (0 = tanpa batas)'),
-('ai_critic_enabled', 'false', 'Aktifkan verifikasi AI tahap ke-2 (Devil''s Advocate / Critic) khusus kandidat yang lolos LONG/SHORT');
+('ai_critic_enabled', 'false', 'Aktifkan verifikasi AI tahap ke-2 (Devil''s Advocate / Critic) khusus kandidat yang lolos LONG/SHORT'),
+('btc_reversal_guard_enabled', 'true', 'Aktifkan BTC Intraday Reversal Radar & Gate (alert Telegram/dashboard, WARNING invalidation Auto/AI, & tahan setup baru melawan balik arah BTC)'),
+('btc_reversal_pct_threshold', '1.0', 'Ambang pergerakan cepat BTC_USDT dalam 15m-1H (persen, 0.3-5.0) untuk memicu BTC Intraday Reversal Radar & Gate'),
+('btc_mover_auto_interval_minutes', '15', 'Interval refresh otomatis laporan BTC Market Mover di background dalam menit (0 = manual saja, 0 token AI)');
 
 -- Seed awal strategi bawaan & kustom (sinkron dengan database saat ini)
 -- Catatan Snapshot AI: Setiap strategi selalu memakai `suggested_htf`, `suggested_ltf`, `suggested_kline_limit`, & `suggested_expiry_hours` masing-masing,
