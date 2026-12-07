@@ -373,9 +373,17 @@ async def _btc_radar_and_mover_loop() -> None:
                             if affected and cooldown_ok:
                                 alert_payload = {
                                     "direction": rev_dir,
+                                    "trigger_type": rev.get("trigger_type"),
+                                    "pct_threshold": rev.get("pct_threshold"),
                                     "opposing_decision": opposing_dec,
                                     "btc_price": rev["btc_price"],
                                     "move_pct": rev["move_pct"],
+                                    "return_1h_pct": rev.get("return_1h_pct"),
+                                    "ltf_ema_bias": rev.get("ltf_ema_bias"),
+                                    "ltf_slope_pct": rev.get("ltf_slope_pct"),
+                                    "ltf_ema50": rev.get("ltf_ema50"),
+                                    "ltf_vol_ratio": rev.get("ltf_vol_ratio"),
+                                    "htf_ema_bias": rev.get("htf_ema_bias"),
                                     "reason": rev["reason"],
                                     "affected_count": len(affected),
                                     "affected_symbols": [a["symbol"] for a in affected[:8]],

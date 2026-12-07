@@ -338,8 +338,26 @@ function showBtcReversalBanner(alert) {
       : `⚠️ BTC Balik Arah TURUN (${priceStr}, ${moveStr})${timeSuffix}`;
   }
   if (msgEl) {
+    const trigLabel =
+      alert.trigger_type === "IMPULSE"
+        ? "Jalur Impulse %"
+        : alert.trigger_type === "STRUCTURE"
+          ? "Jalur Struktur 15m"
+          : "";
+    const metaParts = [];
+    if (trigLabel) metaParts.push(trigLabel);
+    if (alert.ltf_vol_ratio !== null && alert.ltf_vol_ratio !== undefined && Number(alert.ltf_vol_ratio) > 0) {
+      metaParts.push(`Vol 15m: ${Number(alert.ltf_vol_ratio).toFixed(2)}x`);
+    }
+    if (alert.ltf_ema50 && Number(alert.ltf_ema50) > 0) {
+      const posTxt = Number(alert.btc_price || 0) >= Number(alert.ltf_ema50) ? "di atas" : "di bawah";
+      metaParts.push(`${posTxt} EMA50 ($${Number(alert.ltf_ema50).toLocaleString("en-US")})`);
+    }
+    if (alert.htf_ema_bias) metaParts.push(`HTF 1H: ${alert.htf_ema_bias}`);
+    if (alert.pct_threshold) metaParts.push(`Ambang: ${Number(alert.pct_threshold).toFixed(1)}%`);
+    const metaStr = metaParts.length ? ` [${metaParts.join(" • ")}]` : "";
     msgEl.textContent =
-      `Ada ${count} setup ${opp} aktif berlawanan (${syms}). Sinyal: ${alert.reason || "-"}. ` +
+      `Ada ${count} setup ${opp} aktif berlawanan (${syms}). Sinyal: ${alert.reason || "-"}${metaStr}. ` +
       `Pertimbangkan batalkan limit ${opp} yang masih OPEN atau amankan posisi aktif.`;
   }
   banner.classList.remove("hidden");

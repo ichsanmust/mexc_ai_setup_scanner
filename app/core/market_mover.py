@@ -131,11 +131,15 @@ def detect_btc_intraday_reversal(
     htf_ema_bias = str((btc_htf or {}).get("ema_bias") or "").strip().upper()
 
     direction: Optional[str] = None
+    trigger_type: Optional[str] = None
     reasons: list[str] = []
 
     if eff_move_pct >= thr:
         direction = "UP"
-        reasons.append(f"lonjakan cepat {eff_move_pct:+.2f}% (>= +{thr:g}%)")
+        trigger_type = "IMPULSE"
+        reasons.append(
+            f"lonjakan cepat {eff_move_pct:+.2f}% (>= +{thr:g}%, 1H {return_1h_pct:+.2f}%, vol {ltf_vol_ratio:.2f}x)"
+        )
     elif (
         ltf_ema_bias == "BULLISH_ALIGNED"
         and ltf_slope >= 0.08
@@ -143,12 +147,21 @@ def detect_btc_intraday_reversal(
         and (eff_move_pct >= thr * 0.5 or ltf_vol_ratio >= 1.3)
     ):
         direction = "UP"
+        trigger_type = "STRUCTURE"
+        sub_trig = (
+            f"gerak {eff_move_pct:+.2f}% >= +{thr * 0.5:.2f}%"
+            if eff_move_pct >= thr * 0.5
+            else f"vol {ltf_vol_ratio:.2f}x >= 1.3x"
+        )
         reasons.append(
-            f"struktur 15m BULLISH_ALIGNED (slope {ltf_slope:+.2f}%, gerak {eff_move_pct:+.2f}%)"
+            f"struktur 15m BULLISH_ALIGNED (slope {ltf_slope:+.2f}%, {sub_trig}, 1H {return_1h_pct:+.2f}%)"
         )
     elif eff_move_pct <= -thr:
         direction = "DOWN"
-        reasons.append(f"penurunan cepat {eff_move_pct:+.2f}% (<= -{thr:g}%)")
+        trigger_type = "IMPULSE"
+        reasons.append(
+            f"penurunan cepat {eff_move_pct:+.2f}% (<= -{thr:g}%, 1H {return_1h_pct:+.2f}%, vol {ltf_vol_ratio:.2f}x)"
+        )
     elif (
         ltf_ema_bias == "BEARISH_ALIGNED"
         and ltf_slope <= -0.08
@@ -156,17 +169,28 @@ def detect_btc_intraday_reversal(
         and (eff_move_pct <= -thr * 0.5 or ltf_vol_ratio >= 1.3)
     ):
         direction = "DOWN"
+        trigger_type = "STRUCTURE"
+        sub_trig = (
+            f"gerak {eff_move_pct:+.2f}% <= -{thr * 0.5:.2f}%"
+            if eff_move_pct <= -thr * 0.5
+            else f"vol {ltf_vol_ratio:.2f}x >= 1.3x"
+        )
         reasons.append(
-            f"struktur 15m BEARISH_ALIGNED (slope {ltf_slope:+.2f}%, gerak {eff_move_pct:+.2f}%)"
+            f"struktur 15m BEARISH_ALIGNED (slope {ltf_slope:+.2f}%, {sub_trig}, 1H {return_1h_pct:+.2f}%)"
         )
 
     return {
         "direction": direction,
+        "trigger_type": trigger_type,
+        "pct_threshold": round(thr, 2),
         "move_pct": round(eff_move_pct, 2),
         "return_1h_pct": round(return_1h_pct, 2),
+        "live_bar_pct": round(live_bar_pct, 2),
         "btc_price": round(ref_price, 2),
         "ltf_ema_bias": ltf_ema_bias,
         "ltf_slope_pct": round(ltf_slope, 3),
+        "ltf_ema50": round(ltf_ema50, 2),
+        "ltf_vol_ratio": round(ltf_vol_ratio, 2),
         "htf_ema_bias": htf_ema_bias,
         "reason": "; ".join(reasons),
     }
