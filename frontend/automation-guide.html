@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Panduan AI Automation — MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261207d" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261208r" />
   <style>
     .guide-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20; }
     .guide-main { max-width: 1080px; margin: 0 auto; padding: 24px 20px 64px; display: flex; flex-direction: column; gap: 20px; line-height: 1.65; }
@@ -37,6 +37,18 @@
     .guide-auth-gate p { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
     @media (max-width: 768px) {
       .guide-grid-2 { grid-template-columns: 1fr; }
+      .guide-main { padding: 16px 14px 48px; }
+      .guide-card, .guide-hero { padding: 16px; }
+      .guide-table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    }
+    @media (max-width: 520px) {
+      .guide-topbar {
+        padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+      }
+      .guide-main {
+        padding: 12px max(12px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+      }
+      .guide-hero h1 { font-size: 18px; }
     }
   </style>
 </head>

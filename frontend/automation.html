@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>AI Automation Control — MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261207b" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261208r" />
   <style>
     .auto-main { max-width: 1440px; margin: 0 auto; padding: 18px 24px 48px; display: flex; flex-direction: column; gap: 16px; }
     .auto-auth-gate { max-width: 440px; margin: 90px auto; padding: 28px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; text-align: center; }
@@ -52,9 +52,70 @@
     .auto-pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); padding-top: 6px; }
     .auto-pager-btns { display: flex; align-items: center; gap: 6px; }
     .auto-pager-btns button { padding: 4px 10px; font-size: 12px; }
+    /* Lenovo Legion Tab Gen 3 Landscape (8.8", ~1025-1300px) */
+    @media (min-width: 1025px) and (max-width: 1320px) {
+      .auto-main { padding: 14px 16px 36px; gap: 14px; }
+      .auto-topbar { padding: 11px 16px; }
+      .auto-card { padding: 14px; }
+      .auto-kpi-val { font-size: 18px; }
+      .auto-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    /* Lenovo Legion Tab Gen 3 Portrait & Tablets (<= 1024px) */
     @media (max-width: 1024px) {
-      .auto-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .auto-grid-2, .auto-form-grid { grid-template-columns: 1fr; }
+      .auto-main { padding: 14px 16px 40px; gap: 14px; }
+      .auto-topbar { padding: 12px 16px; }
+      .auto-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .auto-grid-2 { grid-template-columns: 1fr; }
+      .auto-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .dash-range-popover { max-width: calc(100vw - 24px); }
+    }
+    /* iPhone 15 Pro (393px portrait) & compact mobile (<= 560px) */
+    @media (max-width: 560px) {
+      .auto-topbar {
+        padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+        gap: 8px;
+      }
+      .auto-main {
+        padding: 12px max(12px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+        gap: 12px;
+      }
+      .auto-bar { padding: 12px; gap: 10px; }
+      .auto-bar > div { width: 100%; }
+      .auto-bar select, .auto-bar button { min-height: 38px; flex: 1 1 auto; }
+      .auto-card { padding: 12px; gap: 10px; }
+      .auto-card h3 { font-size: 14px; flex-wrap: wrap; }
+      .auto-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .auto-kpi-val { font-size: 16.5px; }
+      .auto-kpi-label { font-size: 11px; }
+      .auto-form-grid { grid-template-columns: 1fr; gap: 8px; }
+      /* Prevent iOS Safari auto-zoom on form focus */
+      .auto-field input, .auto-field select, .auto-bar select, .filters-row input, .filters-row select {
+        font-size: 16px !important;
+        min-height: 40px;
+      }
+      .filters-row { width: 100%; display: grid !important; grid-template-columns: 1fr; gap: 8px; }
+      .dash-range-wrap, .dash-range-trigger.compact { width: 100%; justify-content: space-between; }
+      .dash-range-popover, .dash-range-popover-right {
+        position: fixed !important;
+        left: 12px !important;
+        right: 12px !important;
+        top: max(68px, env(safe-area-inset-top) + 56px) !important;
+        width: auto !important;
+        max-width: none !important;
+        max-height: 80dvh;
+        overflow-y: auto;
+        z-index: 9500;
+      }
+      .dash-cal-months { grid-template-columns: 1fr !important; }
+      .auto-toast {
+        left: 12px;
+        right: 12px;
+        bottom: max(14px, env(safe-area-inset-bottom));
+        text-align: center;
+      }
+      .auto-pager { flex-direction: column; align-items: stretch; gap: 8px; }
+      .auto-pager-btns { justify-content: space-between; }
+      .auto-pager-btns button { flex: 1; min-height: 36px; }
     }
   </style>
 </head>
@@ -128,8 +189,16 @@
       </div>
     </section>
 
+    <!-- Collapsible Toggle for Guardrails & Multi-Provider AI Model Config -->
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+      <button id="btnToggleConfigSection" class="btn btn-secondary" type="button" aria-expanded="true" style="display:inline-flex;align-items:center;gap:6px;">
+        <span id="configToggleCaret">▾</span>
+        <span id="configToggleLabel">Sembunyikan Pengaturan (Hard Risk Guardrails &amp; AI Model)</span>
+      </button>
+    </div>
+
     <!-- Guardrails & Multi-Provider AI Model Config -->
-    <section class="auto-grid-2">
+    <section id="autoConfigSection" class="auto-grid-2">
       <div class="auto-card">
         <h3>
           <span>🛡 Hard Risk Guardrails &amp; Paper Params</span>
@@ -195,20 +264,6 @@
         </table>
       </div>
       <div id="paperPositionsPager" class="auto-pager"></div>
-    </section>
-
-    <!-- Risk Circuit Breaker Events (Below Paper Positions, Full Width) -->
-    <section class="auto-card">
-      <h3><span>⚡ Risk Circuit Breaker Events</span></h3>
-      <div class="auto-table-wrap">
-        <table class="auto-table">
-          <thead>
-            <tr><th>Tipe</th><th>Nilai / Batas</th><th>Pause Sampai</th><th>Status</th><th>Aksi</th></tr>
-          </thead>
-          <tbody id="circuitEventsBody"><tr><td colspan="5" style="color:var(--muted);">Tidak ada circuit event.</td></tr></tbody>
-        </table>
-      </div>
-      <div id="circuitEventsPager" class="auto-pager"></div>
     </section>
 
     <!-- AI Decision Audit Feed (Horizontally Scrollable) -->
@@ -288,6 +343,20 @@
       </div>
       <div id="decisionsPager" class="auto-pager"></div>
     </section>
+
+    <!-- Risk Circuit Breaker Events (Bottom, Full Width) -->
+    <section class="auto-card">
+      <h3><span>⚡ Risk Circuit Breaker Events</span></h3>
+      <div class="auto-table-wrap">
+        <table class="auto-table">
+          <thead>
+            <tr><th>Tipe</th><th>Nilai / Batas</th><th>Pause Sampai</th><th>Status</th><th>Aksi</th></tr>
+          </thead>
+          <tbody id="circuitEventsBody"><tr><td colspan="5" style="color:var(--muted);">Tidak ada circuit event.</td></tr></tbody>
+        </table>
+      </div>
+      <div id="circuitEventsPager" class="auto-pager"></div>
+    </section>
   </main>
 
   <!-- Reusable Confirm Modal -->
@@ -303,6 +372,6 @@
   </div>
 
   <div id="autoToast" class="auto-toast"></div>
-  <script src="/static/automation.js?v=20261207s"></script>
+  <script src="/static/automation.js?v=20261208v"></script>
 </body>
 </html>

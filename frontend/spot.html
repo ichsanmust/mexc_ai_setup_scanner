@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Spot Portfolio &amp; DCA Tracker — Indodax IDR</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261207s" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261208r" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     .spot-auth-gate {
@@ -641,6 +641,15 @@
       .spot-kpi-value {
         font-size: 15px;
         word-break: break-word;
+      }
+      /* Prevent iOS Safari auto-zoom on form focus (iPhone 15 Pro) */
+      .spot-main input,
+      .spot-main select,
+      .spot-main textarea,
+      .spot-modal input,
+      .spot-modal select,
+      .spot-modal textarea {
+        font-size: 16px;
       }
       .spot-kpi-sub {
         font-size: 11px;

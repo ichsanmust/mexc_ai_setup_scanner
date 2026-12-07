@@ -4283,6 +4283,38 @@ code {
   .strategy-mini-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* iPhone 15 Pro (393px) safe-area, anti-zoom inputs & viewport-clamped date picker */
+  .topbar {
+    padding-top: max(10px, env(safe-area-inset-top));
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  .container,
+  main {
+    padding-bottom: max(28px, env(safe-area-inset-bottom));
+  }
+  .filters-row input,
+  .filters-row select,
+  .modal-card input,
+  .modal-card select,
+  .modal-card textarea {
+    font-size: 16px;
+  }
+  .dash-range-popover,
+  .dash-range-popover-right {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: max(68px, env(safe-area-inset-top) + 56px);
+    width: auto;
+    max-width: none;
+    max-height: 80dvh;
+    overflow-y: auto;
+    z-index: 9500;
+  }
+  .dash-cal-months {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ===== Auth Login Gate Overlay ===== */

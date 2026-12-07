@@ -238,6 +238,21 @@ def evaluate_setup_trace(
     since_ts = _to_utc_ts(since_dt)
     bep_ts = _to_utc_ts(setup.sl_bep_at) if setup.sl_bep_at else since_ts
 
+    # If SL was edited manually, never let older candles (including the in-progress candle that
+    # started before the edit) retroactively trigger HIT_SL against the newly moved SL.
+    sl_updated_ts: int | None = None
+    if isinstance(setup.status_history, list):
+        for h in reversed(setup.status_history):
+            if isinstance(h, dict) and h.get("event") == "SL_UPDATED" and h.get("at"):
+                try:
+                    ev_dt = datetime.fromisoformat(str(h["at"]).replace("Z", "+00:00"))
+                    if ev_dt.tzinfo is not None:
+                        ev_dt = ev_dt.astimezone(timezone.utc).replace(tzinfo=None)
+                    sl_updated_ts = _to_utc_ts(ev_dt)
+                    break
+                except ValueError:
+                    break
+
     # After a manual reset-to-OPEN (or an EXTENDED re-arm), the setup must be re-entered
     # from the reset moment: a historical TP/SL touch must not resolve it again.
     reset_ts = since_ts if is_reactivated else None
@@ -263,9 +278,8 @@ def evaluate_setup_trace(
         c_dt = _from_utc_ts(c_ts)
         high = float(candle["high"])
         low = float(candle["low"])
-        bep_active = bep_price is not None and (
-            c_ts >= bep_ts if candle_interval != "Min1" else c_ts >= bep_ts - 60
-        )
+        bep_active = bep_price is not None and c_ts >= bep_ts
+        sl_active = sl_updated_ts is None or c_ts >= sl_updated_ts
 
         if direction == "LONG":
             entered_this_candle = False
@@ -281,7 +295,7 @@ def evaluate_setup_trace(
                 detected_missed_tp_price = previous_missed_tp_price or tp
             # Entry-first: SL/BEP/TP only count once price has re-touched Entry after the reset.
             hit_bep = bep_active and low <= bep_price and entry_touched
-            hit_sl = low <= sl and entry_touched
+            hit_sl = sl_active and low <= sl and entry_touched
             # On coarse candles (> Min1), don't assume LIMIT entry filled before TP inside the same bar
             allow_tp = entry_touched and not (entered_this_candle and candle_interval != "Min1")
             if (
@@ -315,7 +329,7 @@ def evaluate_setup_trace(
                 detected_missed_tp_price = previous_missed_tp_price or tp
             # Entry-first: SL/BEP/TP only count once price has re-touched Entry after the reset.
             hit_bep = bep_active and high >= bep_price and entry_touched
-            hit_sl = high >= sl and entry_touched
+            hit_sl = sl_active and high >= sl and entry_touched
             allow_tp = entry_touched and not (entered_this_candle and candle_interval != "Min1")
             if (
                 tp_milestone_price is not None

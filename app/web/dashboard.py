@@ -3344,6 +3344,8 @@ async def update_setup_manual_status(
             detail="Harga close (TP / CL) wajib diisi saat menutup posisi secara manual.",
         )
 
+    prev_stop_loss = float(row.stop_loss)
+    sl_changed = False
     eff_entry = float(
         body.manual_entry_price
         if body.manual_entry_price is not None
@@ -3367,6 +3369,8 @@ async def update_setup_manual_status(
         if risk > 0:
             row.risk_reward_ratio = Decimal(f"{round(abs(eff_tp - eff_entry) / risk, 4):.4f}")
         if body.stop_loss is not None:
+            if abs(eff_sl - prev_stop_loss) > 1e-12:
+                sl_changed = True
             row.stop_loss = Decimal(f"{eff_sl:.8f}")
         if body.take_profit is not None:
             row.take_profit = Decimal(f"{eff_tp:.8f}")
@@ -3405,6 +3409,14 @@ async def update_setup_manual_status(
             item.update(extra)
         hist.append(item)
         row.status_history = hist
+
+    if sl_changed:
+        _append_hist(
+            "SL_UPDATED",
+            eff_sl,
+            f"Stop Loss diubah manual dari {prev_stop_loss:g} ke {eff_sl:g}",
+            {"old_stop_loss": round(prev_stop_loss, 8), "new_stop_loss": round(eff_sl, 8)},
+        )
 
     def _extend_if_expired() -> dict[str, Any] | None:
         if row.expires_at and row.expires_at <= now:

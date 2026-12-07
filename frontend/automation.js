@@ -393,18 +393,48 @@ function renderPager(containerId, stateKey, onPageChange) {
 
 function populateModelSelects(modelsPayload) {
   const list = Array.isArray(modelsPayload) ? modelsPayload : (modelsPayload?.models || []);
+  const providerMeta = [
+    { key: "custom", label: "Custom Provider" },
+    { key: "commandcode", label: "CommandCode" },
+    { key: "openrouter", label: "OpenRouter" },
+  ];
+  const grouped = new Map();
+  list.forEach((m) => {
+    const prov = String(m.provider || "other").trim().toLowerCase();
+    if (!grouped.has(prov)) grouped.set(prov, []);
+    grouped.get(prov).push(m);
+  });
+
+  // Sort models alphabetically inside each provider group
+  grouped.forEach((arr) => {
+    arr.sort((a, b) => String(a.name || a.model_id).localeCompare(String(b.name || b.model_id)));
+  });
+
+  const orderedKeys = [
+    ...providerMeta.map((p) => p.key).filter((k) => grouped.has(k)),
+    ...Array.from(grouped.keys()).filter((k) => !providerMeta.some((p) => p.key === k)).sort(),
+  ];
+
   const ids = ["cfgModelEntry", "cfgModelPm", "cfgModelPmRoutine"];
   ids.forEach((id) => {
     const sel = document.getElementById(id);
     if (!sel) return;
     const prev = sel.value;
     sel.innerHTML = '<option value="">— Ikuti Active Model —</option>';
-    list.forEach((m) => {
-      const opt = document.createElement("option");
-      opt.value = m.model_id;
-      opt.textContent = `${m.name} [${m.provider}]`;
-      sel.appendChild(opt);
+
+    orderedKeys.forEach((provKey) => {
+      const meta = providerMeta.find((p) => p.key === provKey);
+      const group = document.createElement("optgroup");
+      group.label = meta ? meta.label : provKey.toUpperCase();
+      grouped.get(provKey).forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.model_id;
+        opt.textContent = m.is_active ? `★ ${m.name} (Active)` : m.name;
+        group.appendChild(opt);
+      });
+      sel.appendChild(group);
     });
+
     if (prev) sel.value = prev;
   });
 }
@@ -602,10 +632,29 @@ function renderDecisions(data) {
   tb.innerHTML = items.map((d) => {
     const isPending = d.execution_status === "PENDING_APPROVAL";
     const statusCls = d.execution_status === "EXECUTED" ? "badge-ok" : d.execution_status === "REJECTED" || d.execution_status === "FAILED" ? "badge-err" : isPending ? "badge-warn" : "badge-muted";
+    const trig = d.input_snapshot_json && typeof d.input_snapshot_json === "object" ? d.input_snapshot_json.trigger : null;
+    let typeCellHtml = `<span class="badge-pill badge-muted">${esc(d.decision_type)}</span>`;
+    if (d.decision_type === "POSITION_MGMT") {
+      const isCrit = Boolean(trig && trig.is_critical);
+      const trigName = trig && trig.trigger_type ? String(trig.trigger_type) : "";
+      const tierBadge = trig
+        ? (isCrit
+            ? `<span class="badge-pill badge-err">CRITICAL</span>`
+            : `<span class="badge-pill badge-warn">RUTIN</span>`)
+        : "";
+      typeCellHtml = `
+        <div style="display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
+          <span><strong>POSITION_MGMT</strong> ${tierBadge}</span>
+          ${trigName ? `<small style="color:var(--muted);">${esc(trigName)}</small>` : ""}
+        </div>
+      `;
+    } else if (d.decision_type === "ENTRY") {
+      typeCellHtml = `<span class="badge-pill badge-ok">ENTRY</span>`;
+    }
     return `
       <tr>
         <td style="white-space:nowrap;">${esc(fmtUtcToWib(d.created_at))}</td>
-        <td>${esc(d.decision_type)}</td>
+        <td style="white-space:nowrap;">${typeCellHtml}</td>
         <td><strong>${esc(d.symbol)}</strong></td>
         <td><strong>${esc(d.ai_action)}</strong>${d.confidence != null ? ` (${Number(d.confidence).toFixed(0)}%)` : ""}</td>
         <td>${esc(d.model_used || "-")}<br/><small style="color:var(--muted);">${esc(d.provider_used || "-")}</small></td>
@@ -786,6 +835,31 @@ async function init() {
   document.getElementById("btnAutoTheme")?.addEventListener("click", () => {
     const curr = document.documentElement.getAttribute("data-theme");
     applyTheme(curr === "dark" ? "light" : "dark");
+  });
+
+  // Collapsible Hard Risk Guardrails & AI Model Config section (persisted in localStorage)
+  const CFG_COLLAPSE_KEY = "mexc_auto_cfg_collapsed";
+  const applyConfigCollapse = (collapsed) => {
+    const sec = document.getElementById("autoConfigSection");
+    const btn = document.getElementById("btnToggleConfigSection");
+    const caret = document.getElementById("configToggleCaret");
+    const label = document.getElementById("configToggleLabel");
+    if (sec) sec.classList.toggle("hidden", collapsed);
+    if (btn) btn.setAttribute("aria-expanded", String(!collapsed));
+    if (caret) caret.textContent = collapsed ? "▸" : "▾";
+    if (label) {
+      label.textContent = collapsed
+        ? "Tampilkan Pengaturan (Hard Risk Guardrails & AI Model)"
+        : "Sembunyikan Pengaturan (Hard Risk Guardrails & AI Model)";
+    }
+    try { localStorage.setItem(CFG_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch (_) {}
+  };
+  let savedCollapsed = false;
+  try { savedCollapsed = localStorage.getItem(CFG_COLLAPSE_KEY) === "1"; } catch (_) {}
+  applyConfigCollapse(savedCollapsed);
+  document.getElementById("btnToggleConfigSection")?.addEventListener("click", () => {
+    const sec = document.getElementById("autoConfigSection");
+    applyConfigCollapse(sec ? !sec.classList.contains("hidden") : false);
   });
 
   if (!getToken()) {
