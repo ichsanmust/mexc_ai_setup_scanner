@@ -32,13 +32,22 @@
     .pill-muted { background: rgba(148,163,184,0.16); color: var(--muted); }
     .guide-note { padding: 12px 14px; border-radius: 10px; background: rgba(59,130,246,0.10); border-left: 3px solid #3b82f6; font-size: 13px; }
     code { background: var(--bg); padding: 2px 6px; border-radius: 5px; font-size: 12.5px; border: 1px solid var(--border); }
+    .guide-auth-gate { max-width: 440px; margin: 90px auto; padding: 28px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; text-align: center; }
+    .guide-auth-gate h2 { margin: 0 0 8px; font-size: 20px; }
+    .guide-auth-gate p { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
     @media (max-width: 768px) {
       .guide-grid-2 { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
-  <header class="guide-topbar">
+  <div id="guideAuthGate" class="guide-auth-gate" style="display:none;">
+    <h2>Login Diperlukan</h2>
+    <p>Silakan login di halaman utama Scanner terlebih dahulu untuk mengakses Panduan AI Automation.</p>
+    <a href="/" class="btn btn-primary" style="text-decoration:none;">Buka Halaman Login</a>
+  </div>
+
+  <header id="guideTopbar" class="guide-topbar" style="display:none;">
     <div style="display:flex;align-items:center;gap:10px;">
       <strong>📖 Panduan Fitur AI Automation</strong>
     </div>
@@ -49,7 +58,7 @@
     </div>
   </header>
 
-  <main class="guide-main">
+  <main id="guideMain" class="guide-main" style="display:none;">
     <section class="guide-hero">
       <h1>🤖 Cara Kerja Sistem AI Automation</h1>
       <p>
@@ -274,6 +283,26 @@
       const curr = document.documentElement.getAttribute("data-theme");
       applyGuideTheme(curr === "dark" ? "light" : "dark");
     });
+
+    async function initGuideAuth() {
+      let token = "";
+      try { token = localStorage.getItem("mexc_auth_token") || ""; } catch (_) {}
+      if (!token) {
+        document.getElementById("guideAuthGate").style.display = "block";
+        return;
+      }
+      try {
+        const res = await fetch("/api/auth/me", { headers: { Authorization: `Bearer ${token}` } });
+        if (!res.ok) throw new Error("Unauthorized");
+      } catch (_) {
+        document.getElementById("guideAuthGate").style.display = "block";
+        return;
+      }
+      document.getElementById("guideAuthGate").style.display = "none";
+      document.getElementById("guideTopbar").style.display = "flex";
+      document.getElementById("guideMain").style.display = "flex";
+    }
+    initGuideAuth();
   </script>
 </body>
 </html>

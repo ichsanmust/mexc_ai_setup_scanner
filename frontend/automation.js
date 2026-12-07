@@ -94,6 +94,8 @@ async function apiFetch(url, options = {}) {
   if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   const resp = await fetch(url, { ...options, headers });
   if (resp.status === 401) {
+    const tb = document.getElementById("autoTopbar");
+    if (tb) tb.style.display = "none";
     document.getElementById("authGate").style.display = "block";
     document.getElementById("autoApp").style.display = "none";
     throw new Error("Unauthorized");
@@ -798,6 +800,8 @@ async function init() {
   }
 
   document.getElementById("authGate").style.display = "none";
+  const topbar = document.getElementById("autoTopbar");
+  if (topbar) topbar.style.display = "flex";
   document.getElementById("autoApp").style.display = "flex";
   try {
     await loadAll();

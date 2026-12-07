@@ -302,10 +302,27 @@
         font-size: 12.5px;
       }
     }
-  </style>
+      .flow-auth-gate {
+        max-width: 440px;
+        margin: 90px auto;
+        padding: 28px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        text-align: center;
+      }
+      .flow-auth-gate h2 { margin: 0 0 8px; font-size: 20px; }
+      .flow-auth-gate p { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+    </style>
 </head>
 <body>
-  <header class="topbar">
+  <div id="flowAuthGate" class="flow-auth-gate" style="display:none;">
+    <h2>Login Diperlukan</h2>
+    <p>Silakan login di halaman utama Scanner terlebih dahulu untuk mengakses halaman Alur Scan &amp; Audit Data.</p>
+    <a href="/" class="btn btn-primary" style="text-decoration:none;">Buka Halaman Login</a>
+  </div>
+
+  <header id="flowTopbar" class="topbar" style="display:none;">
     <div class="brand">
       <div class="brand-badge">M</div>
       <div>
@@ -320,7 +337,7 @@
     </div>
   </header>
 
-  <main class="flow-container">
+  <main id="flowMain" class="flow-container" style="display:none;">
     <!-- Live Runtime Config Bar -->
     <section class="card" style="padding: 14px 18px;">
       <div class="live-strip">
@@ -888,7 +905,26 @@
     });
     renderFlowThemeButton();
 
-    loadLiveContext();
+    async function initFlowAuth() {
+      let token = "";
+      try { token = localStorage.getItem("mexc_auth_token") || ""; } catch (_) {}
+      if (!token) {
+        document.getElementById("flowAuthGate").style.display = "block";
+        return;
+      }
+      try {
+        const res = await fetch("/api/auth/me", { headers: { Authorization: `Bearer ${token}` } });
+        if (!res.ok) throw new Error("Unauthorized");
+      } catch (_) {
+        document.getElementById("flowAuthGate").style.display = "block";
+        return;
+      }
+      document.getElementById("flowAuthGate").style.display = "none";
+      document.getElementById("flowTopbar").style.display = "flex";
+      document.getElementById("flowMain").style.display = "flex";
+      loadLiveContext();
+    }
+    initFlowAuth();
   </script>
 </body>
 </html>
