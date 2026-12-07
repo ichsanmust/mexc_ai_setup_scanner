@@ -347,7 +347,13 @@ async function init() {
   document.getElementById("btnReconcile").addEventListener("click", async () => {
     try {
       const rep = await apiFetch("/api/automation/reconcile", { method: "POST" });
-      showToast(rep.healthy ? "✅ MEXC & DB sinkron sehat." : `⚠ Reconcile: ${rep.errors.length} err, ${rep.missing_hard_sl.length} tanpa hard SL, ${rep.orphan_exchange_positions.length} orphan.`);
+      if (rep.healthy) {
+        showToast(`✅ MEXC & DB sinkron sehat (${rep.mexc_open_count} posisi MEXC).`);
+      } else if (rep.errors && rep.errors.length) {
+        showToast(`⚠ Reconcile: ${rep.errors[0]}`);
+      } else {
+        showToast(`⚠ Reconcile: ${rep.missing_hard_sl.length} tanpa hard SL, ${rep.orphan_exchange_positions.length} orphan, ${rep.closed_locally_synced.length} disinkronkan.`);
+      }
     } catch (e) {
       showToast(`Gagal reconcile: ${e.message}`);
     }
