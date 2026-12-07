@@ -252,7 +252,7 @@ async function loadPairs() {
     const dl = document.getElementById("indodax-pairs-datalist");
     if (dl) {
       dl.innerHTML = spotState.pairs
-        .map((p) => `<option value="${escapeHtml(p.symbol)}">${escapeHtml(p.description || p.symbol)}</option>`)
+        .map((p) => `<option value="${escapeHtml(p.symbol)}"></option>`)
         .join("");
     }
   } catch (_err) {
