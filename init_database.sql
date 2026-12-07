@@ -251,6 +251,7 @@ CREATE TABLE IF NOT EXISTS `automation_config` (
   `min_entry_confidence` INT NOT NULL DEFAULT 75,
   `min_hold_minutes` INT NOT NULL DEFAULT 15,
   `position_action_cooldown_minutes` INT NOT NULL DEFAULT 10,
+  `position_manager_poll_seconds` INT NOT NULL DEFAULT 60,
   `entry_agent_model_id` VARCHAR(150) NULL,
   `position_manager_model_id` VARCHAR(150) NULL,
   `position_manager_routine_model_id` VARCHAR(150) NULL,

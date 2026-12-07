@@ -87,6 +87,7 @@ function renderConfig(cfg) {
   document.getElementById("cfgSymCooldownMin").value = cfg.symbol_sl_cooldown_minutes;
   document.getElementById("cfgMinHoldMin").value = cfg.min_hold_minutes;
   document.getElementById("cfgActionCooldownMin").value = cfg.position_action_cooldown_minutes;
+  document.getElementById("cfgPmPollSec").value = cfg.position_manager_poll_seconds ?? 60;
   document.getElementById("cfgPaperBalance").value = cfg.paper_initial_balance_usdt;
 
   document.getElementById("cfgModelEntry").value = cfg.entry_agent_model_id || "";
@@ -248,6 +249,7 @@ async function saveConfigPayload() {
     symbol_sl_cooldown_minutes: Number(document.getElementById("cfgSymCooldownMin").value),
     min_hold_minutes: Number(document.getElementById("cfgMinHoldMin").value),
     position_action_cooldown_minutes: Number(document.getElementById("cfgActionCooldownMin").value),
+    position_manager_poll_seconds: Number(document.getElementById("cfgPmPollSec").value),
     paper_initial_balance_usdt: Number(document.getElementById("cfgPaperBalance").value),
     entry_agent_model_id: document.getElementById("cfgModelEntry").value || "",
     position_manager_model_id: document.getElementById("cfgModelPm").value || "",

@@ -8,6 +8,7 @@ USE `mexc_scanner`;
 
 -- Tambah parameter Paper Trading di automation_config jika belum ada
 ALTER TABLE `automation_config`
+  ADD COLUMN IF NOT EXISTS `position_manager_poll_seconds` INT NOT NULL DEFAULT 60,
   ADD COLUMN IF NOT EXISTS `paper_initial_balance_usdt` DECIMAL(20, 2) NOT NULL DEFAULT 1000.00,
   ADD COLUMN IF NOT EXISTS `paper_maker_fee_pct` DECIMAL(6, 4) NOT NULL DEFAULT 0.0000,
   ADD COLUMN IF NOT EXISTS `paper_taker_fee_pct` DECIMAL(6, 4) NOT NULL DEFAULT 0.0200,

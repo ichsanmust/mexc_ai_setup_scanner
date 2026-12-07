@@ -936,6 +936,7 @@ class AutomationConfigOut(BaseModel):
     min_entry_confidence: int
     min_hold_minutes: int
     position_action_cooldown_minutes: int
+    position_manager_poll_seconds: int = 60
 
     entry_agent_model_id: Optional[str] = None
     position_manager_model_id: Optional[str] = None
@@ -965,6 +966,7 @@ class AutomationConfigUpdate(BaseModel):
     min_entry_confidence: Optional[int] = Field(default=None, ge=0, le=100)
     min_hold_minutes: Optional[int] = Field(default=None, ge=0, le=240)
     position_action_cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=240)
+    position_manager_poll_seconds: Optional[int] = Field(default=None, ge=15, le=600)
     entry_agent_model_id: Optional[str] = Field(default=None, max_length=150)
     position_manager_model_id: Optional[str] = Field(default=None, max_length=150)
     position_manager_routine_model_id: Optional[str] = Field(default=None, max_length=150)

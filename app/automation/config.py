@@ -60,6 +60,7 @@ def update_automation_config(db: Session, updates: dict[str, Any]) -> Automation
         "min_entry_confidence": (0, 100),
         "min_hold_minutes": (0, 240),
         "position_action_cooldown_minutes": (0, 240),
+        "position_manager_poll_seconds": (15, 600),
         "paper_default_leverage": (1, 100),
     }
     for field, (lo, hi) in int_bounds.items():

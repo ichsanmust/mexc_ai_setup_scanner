@@ -265,13 +265,16 @@ async def run_position_manager_cycle(
 
 async def position_manager_background_loop(poll_interval_seconds: float = 60.0) -> None:
     """Long-running asyncio background task driving event-driven AI Position Management."""
-    interval = max(15.0, float(poll_interval_seconds))
+    default_interval = max(15.0, float(poll_interval_seconds))
     # Short startup grace period so DB & WS initialize cleanly
     await asyncio.sleep(10.0)
     while True:
+        sleep_seconds = default_interval
         try:
             db = SessionLocal()
             try:
+                cfg = get_or_create_automation_config(db)
+                sleep_seconds = max(15.0, min(600.0, float(cfg.position_manager_poll_seconds or default_interval)))
                 res = await run_position_manager_cycle(db)
                 if res["triggers_fired"] > 0:
                     log.info(
@@ -286,4 +289,4 @@ async def position_manager_background_loop(poll_interval_seconds: float = 60.0) 
             raise
         except Exception as exc:
             log.warning("Position Manager background loop error: %s", exc)
-        await asyncio.sleep(interval)
+        await asyncio.sleep(sleep_seconds)

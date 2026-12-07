@@ -462,6 +462,7 @@ class AutomationConfig(Base):
     min_entry_confidence: Mapped[int] = mapped_column(Integer, default=75, nullable=False)
     min_hold_minutes: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
     position_action_cooldown_minutes: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+    position_manager_poll_seconds: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
 
     # Optional per-agent model overrides (blank/null = use Active Model; supports cross-provider via ai_models)
     entry_agent_model_id: Mapped[str | None] = mapped_column(String(150), nullable=True)
