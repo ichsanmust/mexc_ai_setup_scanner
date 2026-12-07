@@ -666,6 +666,23 @@
             </tbody>
           </table>
         </div>
+        <div class="pagination-bar" id="spot-tx-pagination">
+          <div class="pagination-left">
+            <label for="spot-tx-per-page">Per hal:</label>
+            <select id="spot-tx-per-page" class="page-size-select">
+              <option value="10" selected>10</option>
+              <option value="20">20</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+            <span id="spot-tx-page-summary" class="subtitle-sm">0 data</span>
+          </div>
+          <div class="pagination-right">
+            <button type="button" id="btn-spot-tx-prev" class="btn btn-secondary btn-sm">Prev</button>
+            <span id="spot-tx-page-info" class="page-info">Hal 1 / 1</span>
+            <button type="button" id="btn-spot-tx-next" class="btn btn-secondary btn-sm">Next</button>
+          </div>
+        </div>
       </section>
     </main>
   </div>
@@ -744,6 +761,6 @@
   </div>
 
   <div id="spot-toast" class="spot-toast"></div>
-  <script src="/static/spot.js?v=20261207g"></script>
+  <script src="/static/spot.js?v=20261207h"></script>
 </body>
 </html>

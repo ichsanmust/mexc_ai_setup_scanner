@@ -11,6 +11,8 @@ const spotState = {
   pairs: [],
   summary: null,
   transactions: [],
+  txPage: 1,
+  txPageSize: 10,
   selectedSymbol: "BTCIDR",
   quoteMode: "IDR",
   resolution: savedTf && VALID_SPOT_TFS.has(savedTf) ? savedTf : "1D",
@@ -400,12 +402,34 @@ function renderTransactionsTable() {
     return true;
   });
 
-  if (!filtered.length) {
+  const total = filtered.length;
+  const pageSize = Math.max(1, Number(spotState.txPageSize || 10));
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  if (spotState.txPage > totalPages) spotState.txPage = totalPages;
+  if (spotState.txPage < 1) spotState.txPage = 1;
+
+  const startIdx = (spotState.txPage - 1) * pageSize;
+  const pageItems = filtered.slice(startIdx, startIdx + pageSize);
+
+  const summaryEl = document.getElementById("spot-tx-page-summary");
+  const infoEl = document.getElementById("spot-tx-page-info");
+  const prevBtn = document.getElementById("btn-spot-tx-prev");
+  const nextBtn = document.getElementById("btn-spot-tx-next");
+  if (summaryEl) {
+    summaryEl.textContent = total
+      ? `Menampilkan ${startIdx + 1}\u2013${startIdx + pageItems.length} dari ${total} data`
+      : "0 data";
+  }
+  if (infoEl) infoEl.textContent = `Hal ${spotState.txPage} / ${totalPages}`;
+  if (prevBtn) prevBtn.disabled = spotState.txPage <= 1;
+  if (nextBtn) nextBtn.disabled = spotState.txPage >= totalPages;
+
+  if (!pageItems.length) {
     tbody.innerHTML = `<tr><td colspan="9" class="empty-cell">Belum ada transaksi untuk filter ini.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = filtered
+  tbody.innerHTML = pageItems
     .map((tx) => {
       const badge = tx.side === "BUY" ? `<span class="badge-buy">BUY</span>` : `<span class="badge-sell">SELL</span>`;
       return `<tr>
@@ -964,8 +988,29 @@ function bindEvents() {
       loadSpotChart();
     });
   });
-  document.getElementById("spot-tx-filter-symbol")?.addEventListener("change", renderTransactionsTable);
-  document.getElementById("spot-tx-filter-side")?.addEventListener("change", renderTransactionsTable);
+  document.getElementById("spot-tx-filter-symbol")?.addEventListener("change", () => {
+    spotState.txPage = 1;
+    renderTransactionsTable();
+  });
+  document.getElementById("spot-tx-filter-side")?.addEventListener("change", () => {
+    spotState.txPage = 1;
+    renderTransactionsTable();
+  });
+  document.getElementById("spot-tx-per-page")?.addEventListener("change", (e) => {
+    spotState.txPageSize = Math.max(1, Number(e.target.value || 10));
+    spotState.txPage = 1;
+    renderTransactionsTable();
+  });
+  document.getElementById("btn-spot-tx-prev")?.addEventListener("click", () => {
+    if (spotState.txPage > 1) {
+      spotState.txPage -= 1;
+      renderTransactionsTable();
+    }
+  });
+  document.getElementById("btn-spot-tx-next")?.addEventListener("click", () => {
+    spotState.txPage += 1;
+    renderTransactionsTable();
+  });
 
   // Format ribuan otomatis untuk semua input uang IDR (simulasi + modal transaksi)
   const simBuyIdrInp = document.getElementById("sim-buy-idr");
