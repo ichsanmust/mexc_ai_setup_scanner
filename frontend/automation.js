@@ -137,7 +137,12 @@ function renderPortfolioAndSummary(pf, summary, comp) {
   document.getElementById("kpiCircuitSub").textContent = `${(pf.active_circuit_events || []).length} circuit breaker aktif`;
 
   document.getElementById("kpiPaperEquity").textContent = `${Number(summary.equity_usdt || 0).toFixed(2)} USDT`;
-  document.getElementById("kpiPaperSub").textContent = `Return: ${summary.return_pct}% | WR: ${summary.winrate_pct}% | PF: ${summary.profit_factor} | MaxDD: ${summary.max_drawdown_pct}%`;
+  const avail = Number(summary.available_balance_usdt || 0).toFixed(2);
+  const usedM = Number(summary.used_margin_usdt || 0).toFixed(2);
+  const frozenM = Number(summary.frozen_margin_usdt || 0).toFixed(2);
+  document.getElementById("kpiPaperSub").innerHTML =
+    `Avail: <b>$${avail}</b> | Used: $${usedM} | Frozen: $${frozenM}<br/>` +
+    `Return: ${summary.return_pct}% | WR: ${summary.winrate_pct}% | PF: ${summary.profit_factor} | MaxDD: ${summary.max_drawdown_pct}%`;
 
   const ai = comp.ai_managed || {};
   const st = comp.static_rules || {};

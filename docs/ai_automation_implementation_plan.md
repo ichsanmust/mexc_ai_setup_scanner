@@ -254,9 +254,10 @@ Tambahan tabel yang perlu disiapkan di `app/models.py` dan `init_database.sql`:
 
 ### Phase 6: Integrasi Live Execution & Rollout Bertahap (Belum Diaktifkan — Terkunci Aman)
 **Sisa Pekerjaan Teknis (Koding Saat Siap Masuk Live):**
-- [ ] Buka kunci `LIVE_EXECUTION_LOCKED` di `app/automation/execution_router.py` dan sambungkan `OPEN_ORDER` ke `MexcPrivateClient.submit_order()` + `order_sizing.py` (wajib proteksi ganda: `automation_config.mode == "LIVE"` + `mexc_trading_enabled == True` + batas micro-risk).
+- [ ] Buka kunci `LIVE_EXECUTION_LOCKED` di `app/automation/execution_router.py` dan sambungkan `OPEN_ORDER` ke `MexcPrivateClient.submit_order()` + `order_sizing.py` (order tipe biasa: Entry + Hard SL + Hard TP penuh tanpa rule statis 50%, dengan proteksi ganda wajib: `automation_config.mode == "LIVE"` + `mexc_trading_enabled == True` + batas micro-risk).
 - [ ] Sambungkan aksi Position Manager (`MOVE_SL`, `PARTIAL_CLOSE`, `CLOSE_NOW`) ke `MexcPrivateClient` (`change_stop_order_price()` & `close_position()`) untuk posisi live di tabel `order_executions`.
-- [ ] Perluas `app/automation/scheduler.py` agar juga memantau posisi live (`OrderExecution` berstatus `FILLED`/`PARTIAL`) secara event-driven, termasuk opsi toggle terpisah: **Auto Entry Live** vs **Auto Position Manager Live saja** (entry tetap manual, AI hanya mengelola posisi aktif).
+- [ ] Perluas `app/automation/scheduler.py` agar juga memantau posisi live (`OrderExecution` berstatus `FILLED`/`PARTIAL`) secara event-driven (`position_manager_poll_seconds`), termasuk opsi toggle terpisah: **Auto Entry Live** vs **Auto Position Manager Live saja** (entry tetap manual, AI hanya mengelola posisi aktif).
+- [ ] Tampilkan **Current Live Wallet MEXC** (`Equity`, `Available Balance`, `Position Margin`, `Frozen Margin`, `Unrealized PnL` dari `MexcPrivateClient` / `mexc_ws_private.py`) serta tabel posisi LIVE MEXC di halaman `/automation` saat `mode == "LIVE"` (terpisah jelas dari kartu `Paper Virtual Equity` yang menampilkan `Avail | Used | Frozen`).
 - [ ] Tambahkan background loop periodik untuk `reconcile_mexc_positions()` (tiap 2–5 menit) & Telegram long-polling listener untuk command 2-arah.
 - [ ] Tulis unit test lengkap (mock `MexcPrivateClient`) untuk seluruh alur LIVE sebelum menyalakan dengan modal kecil.
 

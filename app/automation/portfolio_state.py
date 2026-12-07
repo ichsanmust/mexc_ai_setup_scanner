@@ -152,6 +152,7 @@ def _build_paper_portfolio_state(
     open_positions: list[OpenPositionSnapshot] = []
     pending_limit_count = 0
     used_margin = 0.0
+    frozen_margin = 0.0
     total_realized = 0.0
     daily_realized = 0.0
     daily_unrealized = 0.0
@@ -160,6 +161,7 @@ def _build_paper_portfolio_state(
         total_realized += float(p.realized_pnl_usdt or 0.0)
         if p.status == "PENDING":
             pending_limit_count += 1
+            frozen_margin += float(p.margin_usdt or 0.0)
         elif p.status in ("OPEN", "PARTIAL"):
             margin = float(p.margin_usdt or 0.0)
             upnl = float(p.unrealized_pnl_usdt or 0.0)
@@ -190,7 +192,7 @@ def _build_paper_portfolio_state(
             daily_realized += float(p.realized_pnl_usdt or 0.0)
 
     equity_usdt = initial_balance + total_realized + daily_unrealized
-    available_balance = max(0.0, equity_usdt - used_margin)
+    available_balance = max(0.0, equity_usdt - used_margin - frozen_margin)
     daily_total_pnl = daily_realized + daily_unrealized
     start_of_day_equity = equity_usdt - daily_total_pnl
     if equity_usdt > 0 and start_of_day_equity > 0:

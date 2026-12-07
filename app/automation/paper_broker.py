@@ -561,6 +561,7 @@ class PaperBroker:
         realized_total = 0.0
         unrealized_total = 0.0
         used_margin = 0.0
+        frozen_margin = 0.0
         total_fees = 0.0
         open_count = 0
         pending_count = 0
@@ -575,11 +576,12 @@ class PaperBroker:
                 used_margin += float(p.margin_usdt or 0.0)
             elif p.status == "PENDING":
                 pending_count += 1
+                frozen_margin += float(p.margin_usdt or 0.0)
             elif p.status == "CLOSED":
                 closed_positions.append(p)
 
         equity = initial_balance + realized_total + unrealized_total
-        available = max(0.0, equity - used_margin)
+        available = max(0.0, equity - used_margin - frozen_margin)
 
         wins = 0
         losses = 0
@@ -634,6 +636,7 @@ class PaperBroker:
             "equity_usdt": round(equity, 4),
             "available_balance_usdt": round(available, 4),
             "used_margin_usdt": round(used_margin, 4),
+            "frozen_margin_usdt": round(frozen_margin, 4),
             "realized_pnl_usdt": round(realized_total, 4),
             "unrealized_pnl_usdt": round(unrealized_total, 4),
             "total_fee_usdt": round(total_fees, 4),
