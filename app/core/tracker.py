@@ -157,12 +157,13 @@ def compute_mexc_position_pnl(
 
 
 def _get_tracking_since_dt(setup: TradeSetup) -> tuple[datetime, bool]:
-    """Return (since_dt, is_reactivated) so extended/reset setups aren't killed by stale candles."""
+    """Return (since_dt, is_reactivated) so extended/reset/manual-entry setups aren't killed by stale candles."""
     if setup.status == "MANUAL_TAKEN" and setup.manual_action_at:
         return setup.manual_action_at, True
-    if setup.status in ("EXTENDED", "OPEN") and isinstance(setup.status_history, list):
+    if setup.status in ("EXTENDED", "OPEN", "ENTRY_HIT") and isinstance(setup.status_history, list):
+        rearm_events = ("MANUAL_ENTRY_HIT",) if setup.status == "ENTRY_HIT" else ("EXTENDED", "RESET_OPEN")
         for h in reversed(setup.status_history):
-            if isinstance(h, dict) and h.get("event") in ("EXTENDED", "RESET_OPEN") and h.get("at"):
+            if isinstance(h, dict) and h.get("event") in rearm_events and h.get("at"):
                 try:
                     ev_dt = datetime.fromisoformat(str(h["at"]).replace("Z", "+00:00"))
                     if ev_dt.tzinfo is not None:
