@@ -467,8 +467,16 @@ function renderConfig(cfg) {
   document.getElementById("resolvedPm").textContent = fmtResolved(rm.position_manager);
   document.getElementById("resolvedPmRoutine").textContent = fmtResolved(rm.position_manager_routine);
 
+  const modeLabels = {
+    OFF: "OFF",
+    PAPER: "Auto Approval — Paper (Shadow)",
+    SEMI_AUTO: "Semi-Auto Approval — Paper (Shadow)",
+    SEMI_AUTO_LIVE: "Semi-Auto Approval — LIVE (Terkunci)",
+    LIVE: "Auto — LIVE (Terkunci)",
+  };
   const modeBadge = document.getElementById("autoModeBadge");
-  modeBadge.textContent = `${cfg.mode}${cfg.enabled ? " • ON" : " • OFF"}`;
+  const modeText = modeLabels[cfg.mode] || cfg.mode;
+  modeBadge.textContent = `${modeText}${cfg.enabled ? " • ON" : " • OFF"}`;
   modeBadge.className = `badge-pill ${cfg.enabled && cfg.mode !== "OFF" ? "badge-ok" : "badge-muted"}`;
 
   const killBadge = document.getElementById("autoKillBadge");

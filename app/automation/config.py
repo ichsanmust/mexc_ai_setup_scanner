@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..ai.analyzer import resolve_llm_config_for_model
 from ..models import AutomationConfig, RiskCircuitEvent, utcnow
 
-AUTOMATION_MODES = {"OFF", "PAPER", "SEMI_AUTO", "LIVE"}
+AUTOMATION_MODES = {"OFF", "PAPER", "SEMI_AUTO", "SEMI_AUTO_LIVE", "LIVE"}
 AGENT_MODEL_FIELD_BY_ROLE = {
     "entry_agent": "entry_agent_model_id",
     "position_manager": "position_manager_model_id",

@@ -4605,32 +4605,35 @@ function syncAutomationOverrideNotices(autoCfg) {
 
   const modeLabel =
     mode === "PAPER"
-      ? "PAPER (Virtual)"
+      ? "Auto Approval — Paper (Shadow)"
       : mode === "SEMI_AUTO"
-      ? "SEMI-AUTO (Approval)"
+      ? "Semi-Auto Approval — Paper (Shadow)"
+      : mode === "SEMI_AUTO_LIVE"
+      ? "Semi-Auto Approval — LIVE (Phase 6 • Terkunci)"
       : mode === "LIVE"
-      ? "LIVE (Guarded)"
+      ? "Auto — LIVE (Phase 6 • Terkunci)"
       : mode;
 
   if (modePill) {
     modePill.textContent = modeLabel;
   }
+  const isLiveMode = mode === "LIVE" || mode === "SEMI_AUTO_LIVE";
   if (bannerDesc) {
-    if (mode === "LIVE") {
+    if (isLiveMode) {
       bannerDesc.innerHTML =
-        "Posisi yang dikelola AI Automation memakai <strong>MEXC Live + AI Position Manager</strong> sebagai sumber kebenaran tunggal dan otomatis menyinkronkan status &amp; live PnL ke Trade Setup. Setting bertanda <strong>Fallback Manual</strong> hanya berlaku untuk setup manual, sedangkan <strong>Saran OFF</strong> aman dimatikan untuk hemat resource &amp; token.";
+        "Posisi yang dikelola AI Automation memakai <strong>MEXC Live + AI Position Manager</strong> sebagai sumber kebenaran tunggal (eksekusi Live masih terkunci sampai Phase 6). Setting bertanda <strong>Fallback Manual</strong> hanya berlaku untuk setup manual, sedangkan <strong>Saran OFF</strong> aman dimatikan untuk hemat resource &amp; token.";
     } else {
       bannerDesc.innerHTML =
         "Posisi yang dikelola AI Automation memakai <strong>PaperBroker + AI Position Manager</strong> sebagai sumber kebenaran tunggal dan otomatis menyinkronkan status &amp; live PnL ke Trade Setup. Setting bertanda <strong>Fallback Manual</strong> hanya berlaku untuk setup manual, sedangkan <strong>Saran OFF</strong> aman dimatikan untuk hemat resource &amp; token.";
     }
   }
   if (mexcNotice) {
-    if (mode === "PAPER") {
+    if (!isLiveMode) {
       mexcNotice.innerHTML =
-        "<strong>Mode PAPER (Virtual) Aktif:</strong> AI Automation <strong>tidak</strong> mengirim order ke akun MEXC. Batas <em>Max Risk / Margin / Leverage</em> di sini hanya berlaku untuk order manual (dan menjadi batas atas ganda saat nanti masuk mode LIVE).";
+        `<strong>Mode ${escapeHtml(modeLabel)} Aktif:</strong> AI Automation berjalan 100% virtual dan <strong>tidak</strong> mengirim order ke akun MEXC. Batas <em>Max Risk / Margin / Leverage</em> di sini hanya berlaku untuk order manual (dan menjadi batas atas ganda saat nanti masuk mode LIVE).`;
     } else {
       mexcNotice.innerHTML =
-        `<strong>Mode ${escapeHtml(modeLabel)} Aktif:</strong> <em>Max Risk (USDT)</em> di sini berfungsi sebagai <strong>double-cap</strong> (batas atas ganda) bersama Hard Risk Engine di <code>/automation</code>. Order manual dengan rule statis (TP50/BEP) tetap dilewati oleh AI Position Manager agar tidak bentrok.`;
+        `<strong>Mode ${escapeHtml(modeLabel)} Aktif:</strong> <em>Max Risk (USDT)</em> di sini berfungsi sebagai <strong>double-cap</strong> (batas atas ganda) bersama Hard Risk Engine di <code>/automation</code>. Eksekusi MEXC Live saat ini masih terkunci aman sampai Phase 6.`;
     }
   }
 }

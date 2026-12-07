@@ -492,7 +492,7 @@ async def approve_and_route_setup(
         )
 
     # AI approved OPEN_ORDER -> hand off to ExecutionRouter (which enforces HardRiskEngine!)
-    return ExecutionRouter.route_entry(
+    outcome = ExecutionRouter.route_entry(
         db,
         symbol=setup.symbol,
         direction=setup.decision,
@@ -513,3 +513,11 @@ async def approve_and_route_setup(
         idempotency_key=idem_key,
         now=ref_now,
     )
+    if outcome.execution_status == "PENDING_APPROVAL" and not outcome.deduplicated and outcome.decision_log_id:
+        try:
+            from .telegram_bot import notify_pending_approval_if_enabled
+
+            await notify_pending_approval_if_enabled(db, outcome.decision_log_id)
+        except Exception as exc:
+            log.warning("Failed to send Telegram SEMI_AUTO entry approval prompt: %s", exc)
+    return outcome

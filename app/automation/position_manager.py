@@ -622,6 +622,7 @@ async def manage_paper_position(
         mark_price=mark_price,
         new_stop_loss=ai_dec.new_stop_loss,
         partial_close_pct=ai_dec.partial_close_pct,
+        move_sl_to_bep=ai_dec.move_sl_to_bep,
         severe_invalidation=ai_dec.severe_invalidation,
         reasoning=ai_dec.reasoning,
         key_risks=ai_dec.key_risks,
@@ -630,6 +631,13 @@ async def manage_paper_position(
         input_snapshot=ai_dec.input_snapshot,
         now=ref_now,
     )
+    if outcome.execution_status == "PENDING_APPROVAL" and not outcome.deduplicated and outcome.decision_log_id:
+        try:
+            from .telegram_bot import notify_pending_approval_if_enabled
+
+            await notify_pending_approval_if_enabled(db, outcome.decision_log_id)
+        except Exception as exc:
+            log.warning("Failed to send Telegram SEMI_AUTO position approval prompt: %s", exc)
 
     # Optional follow-up: if PARTIAL_CLOSE executed and AI requested move_sl_to_bep=True
     bep_moved = False

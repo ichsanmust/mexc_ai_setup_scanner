@@ -51,8 +51,11 @@ from .telegram_bot import (
     emergency_close_all_positions,
     format_status_message,
     handle_telegram_update,
+    notify_pending_approval_if_enabled,
+    process_telegram_polling_updates,
     reject_pending_decision,
     send_semi_auto_approval_prompt,
+    telegram_bot_polling_loop,
 )
 
 __all__ = [

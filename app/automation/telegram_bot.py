@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from html import escape as html_escape
 import logging
 from typing import Any, Optional
@@ -9,11 +10,14 @@ from typing import Any, Optional
 import httpx
 from sqlalchemy.orm import Session
 
-from ..core.telegram_notifier import TELEGRAM_API_BASE
+from ..core.runtime_settings import resolve_runtime_settings
+from ..core.telegram_notifier import TELEGRAM_API_BASE, send_telegram_message
+from ..database import SessionLocal
 from ..models import AIDecisionLog, PaperPosition, TradeSetup, utcnow
 from .config import get_or_create_automation_config, set_kill_switch
 from .paper_broker import ACTIVE_PAPER_STATUSES, PaperBroker
 from .portfolio_state import build_portfolio_state
+from .setup_sync import sync_setup_skipped_by_ai
 
 log = logging.getLogger(__name__)
 
@@ -121,7 +125,90 @@ def approve_pending_decision(
             "message": f"Disetujui ({approver}) — Paper position #{pos.id} dibuat ({pos.status})",
         }
 
-    # For position management approvals, mark executed (caller/UI handles specific mutation)
+    # Position management approvals: execute actual PaperBroker mutation
+    if log_row.decision_type == "POSITION_MGMT":
+        snap = log_row.input_snapshot_json if isinstance(log_row.input_snapshot_json, dict) else {}
+        params = snap.get("pending_action_params") if isinstance(snap.get("pending_action_params"), dict) else {}
+        pos_id = params.get("paper_position_id")
+        if pos_id is None and log_row.position_id and str(log_row.position_id).startswith("paper:"):
+            try:
+                pos_id = int(str(log_row.position_id).split(":", 1)[1])
+            except Exception:
+                pos_id = None
+
+        pos = db.get(PaperPosition, int(pos_id)) if pos_id is not None else None
+        if pos is None:
+            log_row.execution_status = "FAILED"
+            log_row.risk_reject_reason = "Posisi Paper terkait tidak ditemukan saat approval"
+            db.commit()
+            return {
+                "decision_id": log_row.id,
+                "execution_status": "FAILED",
+                "message": "Posisi Paper terkait tidak ditemukan",
+            }
+
+        act = str(log_row.ai_action or "").strip().upper()
+        mark_px = float(
+            params.get("mark_price")
+            or pos.last_mark_price
+            or pos.avg_entry_price
+            or pos.requested_entry_price
+        )
+        idem = f"approved_decision:{log_row.id}"
+        note = f"Approved by {approver}: {log_row.reasoning or ''}"[:400]
+
+        if act == "CANCEL_ORDER":
+            if pos.status == "PENDING":
+                PaperBroker.cancel_pending_position(
+                    db, pos.id, reason="AI_CANCEL", notes=note, now=now
+                )
+        elif act == "MOVE_SL":
+            new_sl = params.get("new_stop_loss")
+            if new_sl is not None and pos.status in ACTIVE_PAPER_STATUSES:
+                PaperBroker.move_stop_loss(
+                    db, pos.id, float(new_sl), idempotency_key=idem, notes=note, now=now
+                )
+        elif act == "PARTIAL_CLOSE":
+            pct = float(params.get("partial_close_pct") or 50.0)
+            if pos.status in ACTIVE_PAPER_STATUSES:
+                PaperBroker.partial_close(
+                    db, cfg, pos.id, pct=pct, mark_price=mark_px, idempotency_key=idem, notes=note, now=now
+                )
+                if params.get("move_sl_to_bep"):
+                    db.refresh(pos)
+                    entry_px = float(pos.avg_entry_price or pos.requested_entry_price)
+                    bep_px = round(entry_px * 1.001, 8) if pos.direction == "LONG" else round(entry_px * 0.999, 8)
+                    cur_sl = float(pos.stop_loss)
+                    tightens = (pos.direction == "LONG" and bep_px > cur_sl and bep_px < mark_px) or (
+                        pos.direction == "SHORT" and bep_px < cur_sl and bep_px > mark_px
+                    )
+                    if tightens:
+                        PaperBroker.move_stop_loss(
+                            db, pos.id, bep_px, notes=f"Auto SL->BEP after approved PARTIAL_CLOSE ({bep_px:g})", now=now
+                        )
+        elif act == "CLOSE_NOW":
+            if pos.status in ACTIVE_PAPER_STATUSES:
+                PaperBroker.close_position(
+                    db,
+                    cfg,
+                    pos.id,
+                    mark_price=mark_px,
+                    close_reason="AI_CLOSE",
+                    action_name="CLOSE_NOW",
+                    idempotency_key=idem,
+                    notes=note,
+                    now=now,
+                )
+
+        log_row.execution_status = "EXECUTED"
+        db.commit()
+        return {
+            "decision_id": log_row.id,
+            "execution_status": "EXECUTED",
+            "paper_position_id": pos.id,
+            "message": f"Disetujui ({approver}) — Aksi {act} dieksekusi pada Paper #{pos.id}",
+        }
+
     log_row.execution_status = "EXECUTED"
     db.commit()
     return {
@@ -137,7 +224,7 @@ def reject_pending_decision(
     *,
     rejector: str = "manual",
 ) -> dict[str, Any]:
-    """Reject a PENDING_APPROVAL AI decision log."""
+    """Reject a PENDING_APPROVAL AI decision log and sync TradeSetup if ENTRY."""
     log_row = db.get(AIDecisionLog, decision_id)
     if log_row is None:
         raise ValueError(f"AI Decision #{decision_id} tidak ditemukan")
@@ -149,6 +236,14 @@ def reject_pending_decision(
         }
     log_row.execution_status = "REJECTED"
     log_row.risk_reject_reason = f"Ditolak manual ({rejector})"
+    if log_row.decision_type == "ENTRY" and log_row.setup_id:
+        sync_setup_skipped_by_ai(
+            db,
+            log_row.setup_id,
+            reason=f"Approval ditolak manual ({rejector})",
+            event="AI_APPROVAL_REJECTED",
+            now=utcnow(),
+        )
     db.commit()
     return {
         "decision_id": log_row.id,
@@ -301,6 +396,20 @@ async def send_semi_auto_approval_prompt(
     ]
     if decision_log.confidence is not None:
         lines.append(f"Confidence: <b>{float(decision_log.confidence):.1f}%</b>")
+    snap = decision_log.input_snapshot_json if isinstance(decision_log.input_snapshot_json, dict) else {}
+    params = snap.get("pending_action_params") if isinstance(snap.get("pending_action_params"), dict) else {}
+    if params:
+        detail_parts = []
+        if params.get("mark_price") is not None:
+            detail_parts.append(f"Mark: <code>{float(params['mark_price']):g}</code>")
+        if params.get("new_stop_loss") is not None:
+            detail_parts.append(f"New SL: <code>{float(params['new_stop_loss']):g}</code>")
+        if params.get("partial_close_pct") is not None:
+            detail_parts.append(f"Partial: <b>{float(params['partial_close_pct']):g}%</b>")
+        if params.get("move_sl_to_bep"):
+            detail_parts.append("SL→BEP: <b>Ya</b>")
+        if detail_parts:
+            lines.append(" | ".join(detail_parts))
     if decision_log.reasoning:
         lines.append(f"<i>{html_escape(decision_log.reasoning[:300])}</i>")
 
@@ -333,3 +442,150 @@ async def send_semi_auto_approval_prompt(
     finally:
         if own_client:
             await client.aclose()
+
+
+async def notify_pending_approval_if_enabled(
+    db: Session,
+    decision_log_id: Optional[int],
+    *,
+    client: Optional[httpx.AsyncClient] = None,
+) -> tuple[bool, str]:
+    """Send inline [Approve]/[Reject] Telegram prompt if Telegram is enabled and decision is PENDING_APPROVAL."""
+    if not decision_log_id:
+        return False, "No decision_log_id"
+    rt_cfg = resolve_runtime_settings(db)
+    if not rt_cfg.get("telegram_enabled"):
+        return False, "Telegram nonaktif"
+    token = str(rt_cfg.get("telegram_bot_token") or "").strip()
+    chat_id = str(rt_cfg.get("telegram_chat_id") or "").strip()
+    if not token or not chat_id:
+        return False, "Telegram token/chat_id belum terkonfigurasi"
+
+    log_row = db.get(AIDecisionLog, int(decision_log_id))
+    if log_row is None or log_row.execution_status != "PENDING_APPROVAL":
+        return False, "Decision tidak berstatus PENDING_APPROVAL"
+
+    return await send_semi_auto_approval_prompt(token, chat_id, log_row, client=client)
+
+
+async def process_telegram_polling_updates(
+    db: Session,
+    *,
+    bot_token: str,
+    chat_id: str,
+    updates: list[dict[str, Any]],
+    client: Optional[httpx.AsyncClient] = None,
+) -> int:
+    """Process a batch of Telegram getUpdates objects and return the next update offset."""
+    next_offset = 0
+    own_client = False
+    if client is None:
+        client = httpx.AsyncClient(timeout=httpx.Timeout(10.0))
+        own_client = True
+    try:
+        for upd in updates:
+            if not isinstance(upd, dict):
+                continue
+            uid = upd.get("update_id")
+            if isinstance(uid, int) and uid + 1 > next_offset:
+                next_offset = uid + 1
+
+            res = handle_telegram_update(db, upd, allowed_chat_id=chat_id)
+            cb_id = res.get("callback_query_id")
+            if cb_id and bot_token:
+                try:
+                    await client.post(
+                        f"{TELEGRAM_API_BASE}/bot{bot_token}/answerCallbackQuery",
+                        json={"callback_query_id": cb_id},
+                    )
+                except Exception as exc:
+                    log.debug("answerCallbackQuery failed: %s", exc)
+
+            if res.get("handled") and res.get("reply_text") and bot_token and chat_id:
+                try:
+                    await send_telegram_message(bot_token, chat_id, res["reply_text"])
+                except Exception as exc:
+                    log.warning("Failed to send Telegram reply: %s", exc)
+        return next_offset
+    finally:
+        if own_client:
+            await client.aclose()
+
+
+async def telegram_bot_polling_loop(
+    *,
+    poll_timeout_seconds: int = 20,
+    idle_sleep_seconds: float = 15.0,
+) -> None:
+    """Background long-polling listener for 2-way Telegram commands & SEMI_AUTO inline approvals."""
+    offset: Optional[int] = None
+    log.info("Telegram 2-way bot polling loop started.")
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(float(poll_timeout_seconds + 10))) as client:
+            while True:
+                token = ""
+                chat_id = ""
+                should_poll = False
+                db = SessionLocal()
+                try:
+                    rt_cfg = resolve_runtime_settings(db)
+                    cfg = get_or_create_automation_config(db)
+                    token = str(rt_cfg.get("telegram_bot_token") or "").strip()
+                    chat_id = str(rt_cfg.get("telegram_chat_id") or "").strip()
+                    should_poll = bool(
+                        rt_cfg.get("telegram_enabled")
+                        and token
+                        and chat_id
+                        and cfg.enabled
+                        and str(cfg.mode or "OFF").upper() != "OFF"
+                    )
+                except Exception as exc:
+                    log.debug("Telegram polling config check failed: %s", exc)
+                finally:
+                    db.close()
+
+                if not should_poll:
+                    await asyncio.sleep(idle_sleep_seconds)
+                    continue
+
+                params: dict[str, Any] = {
+                    "timeout": poll_timeout_seconds,
+                    "allowed_updates": '["message","callback_query"]',
+                }
+                if offset is not None:
+                    params["offset"] = offset
+
+                try:
+                    resp = await client.get(f"{TELEGRAM_API_BASE}/bot{token}/getUpdates", params=params)
+                    if resp.status_code == 409:
+                        log.warning("Telegram getUpdates 409 Conflict (webhook/other poller active); backing off 30s.")
+                        await asyncio.sleep(30.0)
+                        continue
+                    if resp.is_error:
+                        log.warning("Telegram getUpdates HTTP %s: %s", resp.status_code, resp.text[:160])
+                        await asyncio.sleep(10.0)
+                        continue
+                    payload = resp.json()
+                    updates = payload.get("result") if isinstance(payload, dict) else None
+                    if isinstance(updates, list) and updates:
+                        db_handle = SessionLocal()
+                        try:
+                            new_offset = await process_telegram_polling_updates(
+                                db_handle,
+                                bot_token=token,
+                                chat_id=chat_id,
+                                updates=updates,
+                                client=client,
+                            )
+                            if new_offset > 0:
+                                offset = new_offset
+                        finally:
+                            db_handle.close()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    log.debug("Telegram polling transient error: %s", exc)
+                    await asyncio.sleep(8.0)
+    except asyncio.CancelledError:
+        log.info("Telegram 2-way bot polling loop stopped.")
+        raise

@@ -103,23 +103,23 @@
 
     <!-- 2. 4 Mode Operasi -->
     <section class="guide-card">
-      <h2>2. Penjelasan 4 Mode Operasi</h2>
+      <h2>2. Penjelasan 5 Mode Operasi</h2>
       <div class="guide-grid-2">
         <div class="guide-box">
           <h3><span class="pill pill-muted">OFF</span> Nonaktif</h3>
           <p>Automasi mati total. Scanner tetap jalan manual/auto-scan seperti biasa, tidak ada order virtual maupun asli yang dibuka otomatis.</p>
         </div>
         <div class="guide-box">
-          <h3><span class="pill pill-ok">PAPER (Shadow)</span> Simulasi Virtual 24/7</h3>
-          <p>Seluruh siklus berjalan otomatis memakai <strong>saldo virtual</strong>, simulasi fee &amp; slippage MEXC, dan harga live dari <strong>Public WebSocket MEXC</strong>. Aman 100% tanpa menyentuh uang asli — Private API MEXC boleh dimatikan.</p>
+          <h3><span class="pill pill-ok">Auto Approval — Paper (Shadow)</span> Simulasi Penuh 24/7</h3>
+          <p>Seluruh siklus (Entry &amp; Position Management) berjalan otomatis memakai <strong>saldo virtual</strong>, simulasi fee &amp; slippage MEXC, dan harga live dari <strong>Public WebSocket MEXC</strong>. Aman 100% tanpa menyentuh uang asli — Private API MEXC boleh dimatikan.</p>
         </div>
         <div class="guide-box">
-          <h3><span class="pill pill-warn">SEMI_AUTO (Approval)</span> Persetujuan Manusia</h3>
-          <p>AI menganalisa &amp; mengecek risiko, lalu berhenti di status <code>PENDING_APPROVAL</code> pada Audit Feed (atau Telegram). Order baru dieksekusi setelah kamu klik <strong>Approve</strong>.</p>
+          <h3><span class="pill pill-warn">Semi-Auto Approval — Paper (Shadow)</span> Persetujuan Manual (Virtual)</h3>
+          <p>AI menganalisa Entry &amp; Position Management lalu berhenti di status <code>PENDING_APPROVAL</code> pada Audit Feed. Order virtual (<code>OPEN_ORDER</code>, <code>MOVE_SL</code>, <code>PARTIAL_CLOSE</code>, <code>CLOSE_NOW</code>, <code>CANCEL_ORDER</code>) baru dieksekusi setelah kamu klik <strong>Approve</strong>.</p>
         </div>
         <div class="guide-box">
-          <h3><span class="pill pill-err">LIVE (Guarded)</span> Eksekusi Real (Terkunci Aman)</h3>
-          <p>Disiapkan untuk tahap akhir setelah performa Paper &amp; Semi-Auto terbukti konsisten. Saat ini eksekusi live otomatis masih dikunci (<code>LIVE_EXECUTION_LOCKED</code>) untuk mencegah kesalahan klik.</p>
+          <h3><span class="pill pill-err">Semi-Auto Approval — LIVE</span> &amp; <span class="pill pill-err">Auto — LIVE</span> (Phase 6 • Terkunci)</h3>
+          <p>Disiapkan untuk tahap akhir setelah performa Paper Shadow terbukti konsisten. Saat ini kedua mode LIVE (<code>SEMI_AUTO_LIVE</code> &amp; <code>LIVE</code>) masih dikunci (<code>LIVE_EXECUTION_LOCKED</code>) untuk mencegah kesalahan klik.</p>
         </div>
       </div>
     </section>

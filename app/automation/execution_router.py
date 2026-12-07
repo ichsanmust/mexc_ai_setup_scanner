@@ -279,8 +279,8 @@ class ExecutionRouter:
                 decision_log_id=log_row.id,
             )
 
-        # LIVE mode execution is intentionally guarded until Phase 5/6 live rollout
-        reason = "Eksekusi LIVE autonomous belum diaktifkan (selesaikan validasi Paper & Semi-Auto terlebih dahulu)"
+        # LIVE & SEMI_AUTO_LIVE mode execution is intentionally guarded until Phase 6 live rollout
+        reason = f"Eksekusi {mode} MEXC Live belum diaktifkan (terkunci sampai Phase 6 — gunakan mode Paper Shadow terlebih dahulu)"
         log_row = record_ai_decision_log(
             db,
             decision_type="ENTRY",
@@ -319,6 +319,7 @@ class ExecutionRouter:
         mark_price: float,
         new_stop_loss: Optional[float] = None,
         partial_close_pct: Optional[float] = None,
+        move_sl_to_bep: bool = False,
         severe_invalidation: bool = False,
         reasoning: Optional[str] = None,
         key_risks: Optional[list[str]] = None,
@@ -425,7 +426,8 @@ class ExecutionRouter:
                 paper_position_id=pos.id,
             )
 
-        if mode == "SEMI_AUTO":
+        if mode in ("LIVE", "SEMI_AUTO_LIVE"):
+            reason = f"Eksekusi {mode} MEXC Live belum diaktifkan (terkunci sampai Phase 6)"
             log_row = record_ai_decision_log(
                 db,
                 decision_type="POSITION_MGMT",
@@ -440,6 +442,45 @@ class ExecutionRouter:
                 reasoning=reasoning,
                 key_risks_json=key_risks,
                 risk_check_passed=True,
+                risk_reject_reason=reason,
+                execution_status="FAILED",
+                idempotency_key=idem_key,
+            )
+            return ExecutionOutcome(
+                execution_status="FAILED",
+                mode=mode,
+                risk_check_passed=True,
+                reason=reason,
+                reject_code="LIVE_EXECUTION_LOCKED",
+                idempotency_key=idem_key,
+                decision_log_id=log_row.id,
+                paper_position_id=pos.id,
+            )
+
+        if mode == "SEMI_AUTO":
+            snap_with_params = dict(input_snapshot or {})
+            snap_with_params["pending_action_params"] = {
+                "paper_position_id": pos.id,
+                "action": act,
+                "mark_price": float(mark_price),
+                "new_stop_loss": float(new_stop_loss) if new_stop_loss is not None else None,
+                "partial_close_pct": float(partial_close_pct) if partial_close_pct is not None else None,
+                "move_sl_to_bep": bool(move_sl_to_bep),
+            }
+            log_row = record_ai_decision_log(
+                db,
+                decision_type="POSITION_MGMT",
+                symbol=pos.symbol,
+                setup_id=pos.setup_id,
+                position_id=f"paper:{pos.id}",
+                mode=mode,
+                provider_used=provider_used,
+                model_used=model_used,
+                input_snapshot_json=snap_with_params,
+                ai_action=act,
+                reasoning=reasoning,
+                key_risks_json=key_risks,
+                risk_check_passed=True,
                 execution_status="PENDING_APPROVAL",
                 idempotency_key=idem_key,
             )
@@ -447,7 +488,7 @@ class ExecutionRouter:
                 execution_status="PENDING_APPROVAL",
                 mode=mode,
                 risk_check_passed=True,
-                reason=f"Aksi {act} menunggu persetujuan manual (SEMI_AUTO)",
+                reason=f"Aksi {act} menunggu persetujuan manual (Semi-Auto Approval — Paper Shadow)",
                 idempotency_key=idem_key,
                 decision_log_id=log_row.id,
                 paper_position_id=pos.id,
