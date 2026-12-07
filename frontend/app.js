@@ -2436,8 +2436,10 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
             <strong>${Number(s.risk_reward_ratio).toFixed(2)}x</strong>
             <div class="subtitle-sm">Conf: <b>${s.confidence}%</b></div>
             ${pnlHtml}
-            ${buildMexcPositionMetricsHtml(s)}
             ${tp50Html}
+          </td>
+          <td class="mexc-pos-col">
+            ${buildMexcPositionMetricsHtml(s) || `<span class="subtitle-sm">-</span>`}
           </td>
           <td>
             ${statusBadge(s)}
