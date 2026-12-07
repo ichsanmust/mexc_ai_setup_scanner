@@ -192,7 +192,10 @@
         <strong id="btc-reversal-banner-title" style="color: #fbbf24;">Peringatan BTC Balik Arah</strong>
         <p id="btc-reversal-banner-msg">-</p>
       </div>
-      <button id="btn-dismiss-btc-reversal" class="btn-icon" title="Tutup">&times;</button>
+      <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+        <button type="button" id="btn-clear-btc-reversal" class="btn btn-secondary btn-sm" title="Bersihkan peringatan ini di server &amp; reset badge WARNING BTC (jika fakeout)">Bersihkan (Fakeout)</button>
+        <button type="button" id="btn-dismiss-btc-reversal" class="btn-icon" title="Sembunyikan sementara">&times;</button>
+      </div>
     </div>
 
     <section id="market-sessions-bar" class="market-sessions-bar" aria-label="Jam Bursa Saham Dunia (WIB)">

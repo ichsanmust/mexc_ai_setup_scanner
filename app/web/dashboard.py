@@ -2786,6 +2786,41 @@ def get_btc_market_mover(db: Session = Depends(get_db)):
     return {"has_data": report is not None, "report": report}
 
 
+@app.post("/api/market-mover/btc/reversal-alert/clear")
+async def clear_btc_reversal_alert(db: Session = Depends(get_db)):
+    """Manually clear active BTC reversal banner alert and reset BTC-reversal-only WARNING badges (e.g. fakeout)."""
+    global _last_btc_reversal_alert, _last_btc_reversal_alert_mono
+    _last_btc_reversal_alert = None
+    # Keep _last_btc_reversal_dir and refresh cooldown timestamp so the same fakeout wave does not re-alert immediately
+    if _last_btc_reversal_dir is not None:
+        _last_btc_reversal_alert_mono = time.monotonic()
+
+    cleared_warnings = 0
+    rows = (
+        db.query(TradeSetup)
+        .filter(
+            TradeSetup.status.in_(["OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN"]),
+            TradeSetup.invalidation_status == "WARNING",
+        )
+        .all()
+    )
+    now = utcnow()
+    for row in rows:
+        detail_txt = str(row.invalidation_detail or "")
+        if "Waspada BTC Reversal" in detail_txt:
+            row.invalidation_status = "VALID"
+            row.invalidation_detail = "Peringatan BTC Reversal dibersihkan manual (fakeout)."
+            row.invalidation_source = "AUTO"
+            row.invalidation_checked_at = now
+            cleared_warnings += 1
+    if cleared_warnings > 0:
+        db.commit()
+        await ws_manager.broadcast("setups_updated", {"source": "btc_reversal_cleared", "cleared": cleared_warnings})
+
+    await ws_manager.broadcast("btc_reversal_alert_cleared", {"cleared_warnings": cleared_warnings})
+    return {"cleared": True, "cleared_warnings": cleared_warnings}
+
+
 @app.post("/api/market-mover/btc/scan")
 async def trigger_btc_market_mover_scan(db: Session = Depends(get_db)):
     """Scan BTC_USDT across Scalp, Intraday, and Swing timeframes and return strategy suggestions."""

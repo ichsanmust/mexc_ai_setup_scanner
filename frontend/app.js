@@ -331,6 +331,28 @@ function hideBtcReversalBanner() {
   document.getElementById("btc-reversal-banner")?.classList.add("hidden");
 }
 
+async function clearBtcReversalAlertOnServer() {
+  const btn = document.getElementById("btn-clear-btc-reversal");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiRequest("/api/market-mover/btc/reversal-alert/clear", { method: "POST" });
+    hideBtcReversalBanner();
+    const clearedN = Number(res?.cleared_warnings || 0);
+    showToast(
+      clearedN > 0
+        ? `Peringatan BTC Reversal dibersihkan (${clearedN} badge WARNING direset ke VALID).`
+        : "Peringatan BTC Reversal dibersihkan."
+    );
+    if (clearedN > 0) {
+      scheduleDebouncedSetupsRefresh();
+    }
+  } catch (err) {
+    showToast(`Gagal membersihkan peringatan BTC: ${err.message}`, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function showToast(msg, isError = false) {
   const el = document.getElementById("toast");
   el.textContent = msg;
@@ -6194,6 +6216,7 @@ function wireEvents() {
 
   document.getElementById("btn-dismiss-error").addEventListener("click", hideErrorBanner);
   document.getElementById("btn-dismiss-btc-reversal")?.addEventListener("click", hideBtcReversalBanner);
+  document.getElementById("btn-clear-btc-reversal")?.addEventListener("click", clearBtcReversalAlertOnServer);
 
   const btnScanBtc = document.getElementById("btn-scan-btc-mover");
   if (btnScanBtc) btnScanBtc.addEventListener("click", triggerBtcMarketMoverScan);
@@ -7008,6 +7031,14 @@ function handleAppWsEvent(msg) {
     showBtcReversalBanner(data);
     playNotificationSound("new_setup");
     scheduleDebouncedSetupsRefresh();
+    return;
+  }
+
+  if (type === "btc_reversal_alert_cleared") {
+    hideBtcReversalBanner();
+    if (Number(data?.cleared_warnings || 0) > 0) {
+      scheduleDebouncedSetupsRefresh();
+    }
   }
 }
 
