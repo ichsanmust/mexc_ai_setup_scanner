@@ -1661,6 +1661,89 @@ async function loadAnalytics() {
   renderAnalytics(data, { redrawChart: true });
 }
 
+let _dashExportInProgress = false;
+
+async function exportDashboardSetupsCsv() {
+  if (_dashExportInProgress) return;
+  const btn = document.getElementById("btn-dash-export-csv");
+  const labelEl = document.getElementById("dash-export-csv-label");
+  const spinnerEl = btn ? btn.querySelector(".dash-export-spinner") : null;
+
+  _dashExportInProgress = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add("is-loading");
+    btn.setAttribute("aria-busy", "true");
+  }
+  if (spinnerEl) spinnerEl.classList.remove("hidden");
+  if (labelEl) labelEl.textContent = "Mengunduh CSV...";
+
+  try {
+    const { startDate, endDate } = dashRangePicker.getRange();
+    const params = new URLSearchParams();
+    if (startDate) params.set("start_date", startDate);
+    if (endDate) params.set("end_date", endDate);
+    params.set("tz_offset", "-420");
+
+    const headers = {};
+    const token = getAuthToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    const resp = await fetch(`${API_BASE}/api/analytics/setups/export.csv?${params.toString()}`, {
+      method: "GET",
+      headers,
+      referrerPolicy: "no-referrer",
+    });
+
+    if (resp.status === 401) {
+      clearAuthSession();
+      showLoginOverlay("Sesi login berakhir atau tidak valid. Silakan masuk kembali.");
+      throw new Error("Unauthorized. Silakan login terlebih dahulu.");
+    }
+    if (!resp.ok) {
+      let errMsg = `Gagal export CSV (HTTP ${resp.status})`;
+      try {
+        const errData = await resp.json();
+        if (errData && errData.detail) errMsg = String(errData.detail);
+      } catch (_ignored) {}
+      throw new Error(errMsg);
+    }
+
+    const rowCountHeader = resp.headers.get("X-Export-Row-Count");
+    const rowCount = rowCountHeader !== null ? Number(rowCountHeader) : null;
+    const disposition = resp.headers.get("Content-Disposition") || "";
+    const fnMatch = disposition.match(/filename="?([^"]+)"?/i);
+    const filename = fnMatch && fnMatch[1] ? fnMatch[1] : "mexc_setups.csv";
+
+    const blob = await resp.blob();
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 1500);
+
+    if (Number.isFinite(rowCount)) {
+      showToast(`Berhasil export ${rowCount} setup ke ${filename}`);
+    } else {
+      showToast(`Berhasil export data setup ke ${filename}`);
+    }
+  } catch (err) {
+    showToast(err.message || "Gagal mengunduh file CSV.", true);
+  } finally {
+    _dashExportInProgress = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove("is-loading");
+      btn.removeAttribute("aria-busy");
+    }
+    if (spinnerEl) spinnerEl.classList.add("hidden");
+    if (labelEl) labelEl.textContent = "Export CSV";
+  }
+}
+
 function renderAnalytics(data, { redrawChart = true } = {}) {
   if (!data) return;
   const includeBep = Boolean(state.includeBepInWinRate);
@@ -4178,10 +4261,12 @@ function renderStrategySettingsUI(activeList = null) {
         </td>
         <td><code>${Number(s.min_rr).toFixed(2)}</code></td>
         <td>${s.is_active ? '<span class="badge badge-hit-tp">ACTIVE</span>' : '<span class="badge badge-neutral">Inactive</span>'}</td>
-        <td>
-          <button type="button" class="btn btn-secondary btn-sm" data-strat-act="toggle" data-id="${s.id}">${s.is_active ? "Nonaktifkan" : "Aktifkan"}</button>
-          <button type="button" class="btn btn-primary btn-sm" data-strat-act="edit" data-id="${s.id}">Edit</button>
-          ${s.is_builtin ? "" : `<button type="button" class="btn btn-danger btn-sm" data-strat-act="delete" data-id="${s.id}">Hapus</button>`}
+        <td class="col-actions">
+          <div class="settings-row-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-strat-act="toggle" data-id="${s.id}">${s.is_active ? "Nonaktifkan" : "Aktifkan"}</button>
+            <button type="button" class="btn btn-primary btn-sm" data-strat-act="edit" data-id="${s.id}">Edit</button>
+            ${s.is_builtin ? "" : `<button type="button" class="btn btn-danger btn-sm" data-strat-act="delete" data-id="${s.id}">Hapus</button>`}
+          </div>
         </td>
       </tr>`
     )
@@ -4644,10 +4729,12 @@ function renderAIModelsTable() {
         <td><code>${m.model_id}</code></td>
         <td><span class="badge badge-neutral">${m.provider}</span></td>
         <td>${m.is_active ? '<span class="badge badge-hit-tp">ACTIVE</span>' : '<span class="badge badge-neutral">Inactive</span>'}</td>
-        <td>
-          ${m.is_active ? "" : `<button class="btn btn-secondary btn-sm" data-act="edit" data-id="${m.id}">Edit</button>`}
-          ${m.is_active ? "" : `<button class="btn btn-primary btn-sm" data-act="activate" data-id="${m.id}">Pilih / Aktifkan</button>`}
-          ${m.is_active ? "" : `<button class="btn btn-danger btn-sm" data-act="delete" data-id="${m.id}">Hapus</button>`}
+        <td class="col-actions">
+          <div class="settings-row-actions">
+            ${m.is_active ? "" : `<button type="button" class="btn btn-secondary btn-sm" data-act="edit" data-id="${m.id}">Edit</button>`}
+            ${m.is_active ? "" : `<button type="button" class="btn btn-primary btn-sm" data-act="activate" data-id="${m.id}">Pilih / Aktifkan</button>`}
+            ${m.is_active ? "" : `<button type="button" class="btn btn-danger btn-sm" data-act="delete" data-id="${m.id}">Hapus</button>`}
+          </div>
         </td>
       </tr>`
     )
@@ -5416,6 +5503,13 @@ function wireEvents() {
       if (state.analyticsData) {
         renderAnalytics(state.analyticsData, { redrawChart: false });
       }
+    });
+  }
+
+  const dashExportBtn = document.getElementById("btn-dash-export-csv");
+  if (dashExportBtn) {
+    dashExportBtn.addEventListener("click", () => {
+      exportDashboardSetupsCsv();
     });
   }
 

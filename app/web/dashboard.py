@@ -2,15 +2,18 @@
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
+import csv
 from datetime import datetime, timedelta
 from decimal import Decimal
+import io
+import json
 import logging
 import time
 from typing import Any, Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import httpx
 from sqlalchemy import asc, case, desc, func, inspect, text
@@ -3795,6 +3798,366 @@ def get_calibration_analytics(
             {"prompt_version": k, **_aggregate_calibration_group(v)} for k, v in sorted(prompt_groups.items())
         ],
     }
+
+
+SETUP_EXPORT_CSV_COLUMNS: list[str] = [
+    # Setup identity & core
+    "setup_id",
+    "scan_run_id",
+    "created_at_utc",
+    "created_at_local",
+    "updated_at_utc",
+    "expires_at_utc",
+    "symbol",
+    "strategy_used",
+    "decision",
+    "market_regime",
+    "entry_type",
+    "confidence",
+    "entry_price",
+    "stop_loss",
+    "take_profit",
+    "risk_reward_ratio",
+    "sl_pct",
+    "tp_pct",
+    "llm_provider",
+    "llm_model",
+    "prompt_version",
+    # Outcome & lifecycle
+    "status",
+    "has_entered",
+    "r_multiple",
+    "unrealized_pnl_pct",
+    "entry_hit_at",
+    "tp50_hit_at",
+    "tp50_hit_price",
+    "tp50_hit_pct",
+    "sl_bep_at",
+    "sl_bep_price",
+    "missed_tp_at",
+    "missed_tp_price",
+    "manual_action_at",
+    "manual_entry_price",
+    "manual_notes",
+    "resolved_at",
+    "resolved_price",
+    "invalidation_price",
+    "invalidation_status",
+    "invalidation_source",
+    "invalidation_checked_at",
+    "invalidation_reason",
+    "invalidation_detail",
+    "rationale",
+    # Order execution summary
+    "order_count",
+    "latest_order_status",
+    "latest_order_side",
+    "latest_order_leverage",
+    "latest_order_margin_usdt",
+    "latest_order_risk_usdt",
+    "latest_order_avg_fill_price",
+    "latest_order_avg_close_price",
+    "latest_order_realized_pnl_usdt",
+    "latest_order_fee_usdt",
+    "latest_order_close_reason",
+    # Key features snapshot metrics
+    "htf_interval",
+    "ltf_interval",
+    "htf_bias",
+    "ltf_trend",
+    "ltf_rsi",
+    "ltf_atr_pct",
+    "ltf_dss_k",
+    "ltf_dss_d",
+    "ltf_dss_cross_up",
+    "ltf_dss_cross_down",
+    "btc_htf_bias",
+    "btc_ltf_trend",
+    "funding_rate",
+    "volume_24h_usdt",
+    # Scan run mode & settings
+    "scan_run_started_at",
+    "scan_run_finished_at",
+    "scan_run_status",
+    "scan_run_strategy",
+    "scan_mode",
+    "pair_selection_mode",
+    "scan_trigger_source",
+    "scan_active_strategies",
+    "scan_top_n_pairs",
+    "scan_interval_minutes",
+    "scan_min_24h_quote_volume",
+    "scan_max_24h_quote_volume",
+    "scan_auto_pair_min_volume",
+    "scan_min_atr_pct",
+    "scan_max_atr_pct",
+    "scan_min_confidence",
+    "scan_risk_profile",
+    "scan_sl_cooldown_minutes",
+    "scan_max_active_same_direction",
+    "scan_ai_critic_enabled",
+    "scan_prescreen_enabled",
+    "scan_autopilot_pool_size",
+    "scan_autopilot_max_picks",
+    "scan_autopilot_auto_adapt_btc",
+    "scan_autopilot_triage_model_id",
+    "scan_llm_provider",
+    "scan_llm_model",
+    "scan_llm_max_tokens",
+    "scan_llm_timeout_seconds",
+    "scan_total_contracts",
+    "scan_top_pairs_count",
+    "scan_prefiltered_count",
+    "scan_ai_analyzed_count",
+    "scan_setups_created_count",
+    "scan_strategy_timeframe_json",
+    "scan_settings_snapshot_json",
+]
+
+
+def _fmt_csv_dt(dt: Optional[datetime], tz_offset_minutes: Optional[int] = None) -> str:
+    if dt is None:
+        return ""
+    target = dt - timedelta(minutes=tz_offset_minutes) if tz_offset_minutes is not None else dt
+    return target.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _fmt_csv_num(val: Any, decimals: Optional[int] = None) -> str:
+    if val is None or val == "":
+        return ""
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return str(val)
+    if decimals is not None:
+        return f"{num:.{decimals}f}"
+    return f"{num:.8f}".rstrip("0").rstrip(".") if "." in f"{num:.8f}" else str(num)
+
+
+def _compute_export_r_multiple(s: TradeSetup, entered: bool) -> str:
+    if not entered:
+        return ""
+    st = str(s.status or "").upper()
+    if st == "BEP":
+        return "0.000"
+    if st not in ("HIT_TP", "CLOSED_MANUAL_TP", "HIT_SL", "CLOSED_MANUAL_CL"):
+        return ""
+    try:
+        entry = float(s.manual_entry_price if s.manual_entry_price is not None else s.entry_price)
+        sl = float(s.stop_loss)
+        risk = abs(entry - sl)
+        if risk <= 0:
+            return ""
+        if s.resolved_price is not None:
+            resolved = float(s.resolved_price)
+            r_val = ((resolved - entry) / risk) if str(s.decision).upper() == "LONG" else ((entry - resolved) / risk)
+            return f"{r_val:.3f}"
+        if st in ("HIT_TP", "CLOSED_MANUAL_TP"):
+            return f"{float(s.risk_reward_ratio):.3f}"
+        return "-1.000"
+    except (TypeError, ValueError):
+        return ""
+
+
+def _build_setup_export_row(s: TradeSetup, tz_offset_minutes: int) -> dict[str, Any]:
+    entered = _has_setup_entered(s)
+    entry_f = float(s.entry_price) if s.entry_price is not None else 0.0
+    sl_f = float(s.stop_loss) if s.stop_loss is not None else 0.0
+    tp_f = float(s.take_profit) if s.take_profit is not None else 0.0
+    sl_pct = round(abs(entry_f - sl_f) / entry_f * 100.0, 4) if entry_f > 0 else None
+    tp_pct = round(abs(tp_f - entry_f) / entry_f * 100.0, 4) if entry_f > 0 else None
+
+    ai_payload = s.ai_payload if isinstance(s.ai_payload, dict) else {}
+    feat = s.features_snapshot if isinstance(s.features_snapshot, dict) else {}
+    htf = feat.get("htf_1h") or feat.get("htf") or {}
+    ltf = feat.get("ltf_15m") or feat.get("ltf") or {}
+    btc_ctx = feat.get("btc_context") or {}
+    btc_htf = btc_ctx.get("htf") if isinstance(btc_ctx, dict) else {}
+    btc_ltf = btc_ctx.get("ltf") if isinstance(btc_ctx, dict) else {}
+    ticker = feat.get("ticker") or {}
+
+    orders = list(s.order_executions or [])
+    latest_order = orders[0] if orders else None
+
+    run = s.scan_run
+    snap = (run.settings_snapshot if run and isinstance(run.settings_snapshot, dict) else {}) or {}
+
+    event_radar_snap = snap.get("event_radar") if isinstance(snap.get("event_radar"), dict) else None
+    autopilot_snap = snap.get("ai_autopilot") if isinstance(snap.get("ai_autopilot"), dict) else None
+    if event_radar_snap:
+        trigger_source = str(event_radar_snap.get("trigger_source") or "EVENT_RADAR")
+    elif autopilot_snap or str(snap.get("scan_mode") or "").upper() == "AI_AUTOPILOT":
+        trigger_source = "AI_AUTOPILOT"
+    else:
+        trigger_source = str(snap.get("scan_mode") or "STANDARD")
+
+    active_strats = snap.get("active_strategies")
+    active_strats_str = ",".join(str(x) for x in active_strats) if isinstance(active_strats, list) else str(active_strats or "")
+
+    strat_tfs = snap.get("strategy_timeframes") if isinstance(snap.get("strategy_timeframes"), dict) else {}
+    strat_tf_entry = strat_tfs.get(s.strategy_used) if s.strategy_used in strat_tfs else strat_tfs
+
+    return {
+        "setup_id": s.id,
+        "scan_run_id": s.scan_run_id or "",
+        "created_at_utc": _fmt_csv_dt(s.created_at),
+        "created_at_local": _fmt_csv_dt(s.created_at, tz_offset_minutes),
+        "updated_at_utc": _fmt_csv_dt(s.updated_at),
+        "expires_at_utc": _fmt_csv_dt(s.expires_at),
+        "symbol": s.symbol,
+        "strategy_used": s.strategy_used,
+        "decision": s.decision,
+        "market_regime": s.market_regime,
+        "entry_type": s.entry_type,
+        "confidence": s.confidence,
+        "entry_price": _fmt_csv_num(s.entry_price),
+        "stop_loss": _fmt_csv_num(s.stop_loss),
+        "take_profit": _fmt_csv_num(s.take_profit),
+        "risk_reward_ratio": _fmt_csv_num(s.risk_reward_ratio, 4),
+        "sl_pct": _fmt_csv_num(sl_pct, 4),
+        "tp_pct": _fmt_csv_num(tp_pct, 4),
+        "llm_provider": s.llm_provider or "",
+        "llm_model": s.llm_model or "",
+        "prompt_version": ai_payload.get("prompt_version") or "",
+        "status": s.status,
+        "has_entered": "true" if entered else "false",
+        "r_multiple": _compute_export_r_multiple(s, entered),
+        "unrealized_pnl_pct": _fmt_csv_num(s.unrealized_pnl_pct, 4),
+        "entry_hit_at": _fmt_csv_dt(s.entry_hit_at),
+        "tp50_hit_at": _fmt_csv_dt(s.tp50_hit_at),
+        "tp50_hit_price": _fmt_csv_num(s.tp50_hit_price),
+        "tp50_hit_pct": "" if s.tp50_hit_pct is None else s.tp50_hit_pct,
+        "sl_bep_at": _fmt_csv_dt(s.sl_bep_at),
+        "sl_bep_price": _fmt_csv_num(s.sl_bep_price),
+        "missed_tp_at": _fmt_csv_dt(s.missed_tp_at),
+        "missed_tp_price": _fmt_csv_num(s.missed_tp_price),
+        "manual_action_at": _fmt_csv_dt(s.manual_action_at),
+        "manual_entry_price": _fmt_csv_num(s.manual_entry_price),
+        "manual_notes": s.manual_notes or "",
+        "resolved_at": _fmt_csv_dt(s.resolved_at),
+        "resolved_price": _fmt_csv_num(s.resolved_price),
+        "invalidation_price": _fmt_csv_num(s.invalidation_price),
+        "invalidation_status": s.invalidation_status or "",
+        "invalidation_source": s.invalidation_source or "",
+        "invalidation_checked_at": _fmt_csv_dt(s.invalidation_checked_at),
+        "invalidation_reason": s.invalidation_reason or "",
+        "invalidation_detail": s.invalidation_detail or "",
+        "rationale": s.rationale or "",
+        "order_count": len(orders),
+        "latest_order_status": latest_order.status if latest_order else "",
+        "latest_order_side": latest_order.side if latest_order else "",
+        "latest_order_leverage": latest_order.leverage if latest_order else "",
+        "latest_order_margin_usdt": _fmt_csv_num(latest_order.margin_usdt, 4) if latest_order else "",
+        "latest_order_risk_usdt": _fmt_csv_num(latest_order.risk_usdt, 4) if latest_order else "",
+        "latest_order_avg_fill_price": _fmt_csv_num(latest_order.avg_fill_price) if latest_order else "",
+        "latest_order_avg_close_price": _fmt_csv_num(latest_order.avg_close_price) if latest_order else "",
+        "latest_order_realized_pnl_usdt": _fmt_csv_num(latest_order.realized_pnl_usdt, 4) if latest_order else "",
+        "latest_order_fee_usdt": _fmt_csv_num(latest_order.fee_usdt, 4) if latest_order else "",
+        "latest_order_close_reason": (latest_order.close_reason or "") if latest_order else "",
+        "htf_interval": feat.get("htf_interval") or (htf.get("interval") if isinstance(htf, dict) else "") or "",
+        "ltf_interval": feat.get("ltf_interval") or (ltf.get("interval") if isinstance(ltf, dict) else "") or "",
+        "htf_bias": (htf.get("trend") or htf.get("bias") or "") if isinstance(htf, dict) else "",
+        "ltf_trend": (ltf.get("trend") or "") if isinstance(ltf, dict) else "",
+        "ltf_rsi": _fmt_csv_num(ltf.get("rsi14") if isinstance(ltf, dict) else None, 2),
+        "ltf_atr_pct": _fmt_csv_num(ltf.get("atr_pct") if isinstance(ltf, dict) else None, 4),
+        "ltf_dss_k": _fmt_csv_num(ltf.get("dss_k") if isinstance(ltf, dict) else None, 2),
+        "ltf_dss_d": _fmt_csv_num(ltf.get("dss_d") if isinstance(ltf, dict) else None, 2),
+        "ltf_dss_cross_up": "" if not isinstance(ltf, dict) or ltf.get("dss_cross_up") is None else str(bool(ltf.get("dss_cross_up"))).lower(),
+        "ltf_dss_cross_down": "" if not isinstance(ltf, dict) or ltf.get("dss_cross_down") is None else str(bool(ltf.get("dss_cross_down"))).lower(),
+        "btc_htf_bias": (btc_htf.get("trend") or btc_htf.get("bias") or "") if isinstance(btc_htf, dict) else "",
+        "btc_ltf_trend": (btc_ltf.get("trend") or "") if isinstance(btc_ltf, dict) else "",
+        "funding_rate": _fmt_csv_num(ticker.get("fundingRate") if isinstance(ticker, dict) else feat.get("funding_rate"), 6),
+        "volume_24h_usdt": _fmt_csv_num(ticker.get("amount24") if isinstance(ticker, dict) else feat.get("volume_24h_usdt"), 2),
+        "scan_run_started_at": _fmt_csv_dt(run.started_at) if run else "",
+        "scan_run_finished_at": _fmt_csv_dt(run.finished_at) if run else "",
+        "scan_run_status": run.status if run else "",
+        "scan_run_strategy": run.strategy if run else "",
+        "scan_mode": snap.get("scan_mode") or "",
+        "pair_selection_mode": snap.get("pair_selection_mode") or "",
+        "scan_trigger_source": trigger_source if run else "",
+        "scan_active_strategies": active_strats_str,
+        "scan_top_n_pairs": "" if snap.get("top_n_pairs") is None else snap.get("top_n_pairs"),
+        "scan_interval_minutes": "" if snap.get("scan_interval_minutes") is None else snap.get("scan_interval_minutes"),
+        "scan_min_24h_quote_volume": _fmt_csv_num(snap.get("min_24h_quote_volume"), 2),
+        "scan_max_24h_quote_volume": _fmt_csv_num(snap.get("max_24h_quote_volume"), 2),
+        "scan_auto_pair_min_volume": _fmt_csv_num(snap.get("auto_pair_min_volume"), 2),
+        "scan_min_atr_pct": _fmt_csv_num(snap.get("min_atr_pct"), 4),
+        "scan_max_atr_pct": _fmt_csv_num(snap.get("max_atr_pct"), 4),
+        "scan_min_confidence": "" if snap.get("min_confidence") is None else snap.get("min_confidence"),
+        "scan_risk_profile": snap.get("risk_profile") or "",
+        "scan_sl_cooldown_minutes": "" if snap.get("sl_cooldown_minutes") is None else snap.get("sl_cooldown_minutes"),
+        "scan_max_active_same_direction": "" if snap.get("max_active_same_direction") is None else snap.get("max_active_same_direction"),
+        "scan_ai_critic_enabled": "" if snap.get("ai_critic_enabled") is None else str(bool(snap.get("ai_critic_enabled"))).lower(),
+        "scan_prescreen_enabled": "" if snap.get("prescreen_enabled") is None else str(bool(snap.get("prescreen_enabled"))).lower(),
+        "scan_autopilot_pool_size": "" if snap.get("autopilot_pool_size") is None else snap.get("autopilot_pool_size"),
+        "scan_autopilot_max_picks": "" if snap.get("autopilot_max_picks") is None else snap.get("autopilot_max_picks"),
+        "scan_autopilot_auto_adapt_btc": "" if snap.get("autopilot_auto_adapt_btc") is None else str(bool(snap.get("autopilot_auto_adapt_btc"))).lower(),
+        "scan_autopilot_triage_model_id": snap.get("autopilot_triage_model_id") or "",
+        "scan_llm_provider": (run.llm_provider if run and run.llm_provider else snap.get("llm_provider")) or "",
+        "scan_llm_model": (run.llm_model if run and run.llm_model else snap.get("llm_model")) or "",
+        "scan_llm_max_tokens": "" if snap.get("llm_max_tokens") is None else snap.get("llm_max_tokens"),
+        "scan_llm_timeout_seconds": "" if snap.get("llm_timeout_seconds") is None else snap.get("llm_timeout_seconds"),
+        "scan_total_contracts": run.total_contracts if run else "",
+        "scan_top_pairs_count": run.top_pairs_count if run else "",
+        "scan_prefiltered_count": run.prefiltered_count if run else "",
+        "scan_ai_analyzed_count": run.ai_analyzed_count if run else "",
+        "scan_setups_created_count": run.setups_created_count if run else "",
+        "scan_strategy_timeframe_json": json.dumps(strat_tf_entry, ensure_ascii=False, separators=(",", ":")) if strat_tf_entry else "",
+        "scan_settings_snapshot_json": json.dumps(snap, ensure_ascii=False, separators=(",", ":")) if snap else "",
+    }
+
+
+@app.get("/api/analytics/setups/export.csv")
+def export_dashboard_setups_csv(
+    start_date: Optional[str] = Query(default=None),
+    end_date: Optional[str] = Query(default=None),
+    tz_offset_minutes: int = Query(default=-420, alias="tz_offset"),
+    db: Session = Depends(get_db),
+):
+    """Export complete trade setup records with scan mode & scan settings as UTF-8 CSV for the selected date range."""
+    query = db.query(TradeSetup).options(
+        joinedload(TradeSetup.scan_run),
+        joinedload(TradeSetup.order_executions),
+    )
+    query = _apply_created_date_filter(query, start_date, end_date, tz_offset_minutes, column=TradeSetup.created_at)
+    setups = query.order_by(desc(TradeSetup.created_at), desc(TradeSetup.id)).all()
+
+    s_clean = start_date.strip() if start_date and start_date.strip() else None
+    e_clean = end_date.strip() if end_date and end_date.strip() else None
+    if s_clean and e_clean:
+        date_tag = s_clean if s_clean == e_clean else f"{s_clean}_to_{e_clean}"
+    elif s_clean:
+        date_tag = f"from_{s_clean}"
+    elif e_clean:
+        date_tag = f"until_{e_clean}"
+    else:
+        date_tag = f"all_{utcnow().strftime('%Y%m%d_%H%M')}"
+    filename = f"mexc_setups_{date_tag}.csv"
+
+    def _generate_csv():
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=SETUP_EXPORT_CSV_COLUMNS, extrasaction="ignore")
+        buf.write("\ufeff")
+        writer.writeheader()
+        yield buf.getvalue()
+        buf.seek(0)
+        buf.truncate(0)
+
+        for setup in setups:
+            writer.writerow(_build_setup_export_row(setup, tz_offset_minutes))
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate(0)
+
+    return StreamingResponse(
+        _generate_csv(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Export-Row-Count": str(len(setups)),
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 # --- Strategy Registry Endpoints (MySQL-backed) ---

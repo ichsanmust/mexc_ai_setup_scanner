@@ -16,7 +16,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261205a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261207h" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -247,6 +247,23 @@
           <button type="button" class="btn-chip" data-range-preset="last_month">Sebulan Lalu</button>
           <button type="button" class="btn-chip" data-range-preset="last_3m">3 Bulan Lalu</button>
           <button type="button" class="btn-chip" data-range-preset="all">Semua Waktu</button>
+        </div>
+
+        <div class="dash-filter-actions">
+          <button
+            type="button"
+            id="btn-dash-export-csv"
+            class="btn btn-secondary dash-export-btn"
+            title="Export data setup lengkap + mode &amp; pengaturan scan sesuai rentang tanggal terpilih ke file CSV"
+          >
+            <svg class="dash-export-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span class="dash-export-spinner hidden" aria-hidden="true"></span>
+            <span id="dash-export-csv-label">Export CSV</span>
+          </button>
         </div>
       </section>
 
@@ -521,7 +538,7 @@
           </div>
         </div>
 
-        <div class="table-wrap">
+        <div class="table-wrap setups-table-wrap">
           <table class="setups-table">
             <thead>
               <tr>
@@ -563,11 +580,11 @@
     <section class="workspace-grid">
       <div class="card detail-panel">
         <div class="card-header wrap">
-          <div>
-          <div class="chart-title-row">
-            <h3 id="chart-title">Pilih setup untuk melihat chart</h3>
-            <button type="button" id="btn-back-to-setups" class="btn btn-secondary btn-sm" title="Kembali ke Daftar Setup Trading">&larr; Kembali ke Daftar Setup</button>
-          </div>
+          <div class="chart-header-meta">
+            <div class="chart-title-row">
+              <h3 id="chart-title">Pilih setup untuk melihat chart</h3>
+              <button type="button" id="btn-back-to-setups" class="btn btn-secondary btn-sm" title="Kembali ke Daftar Setup Trading">&larr; Kembali ke Daftar Setup</button>
+            </div>
             <span id="chart-subtitle" class="subtitle-sm">Candlestick MEXC Futures + Entry / SL / TP Levels</span>
           </div>
           <div class="chart-controls">
@@ -1988,6 +2005,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261205a"></script>
+  <script src="/static/app.js?v=20261207b"></script>
 </body>
 </html>

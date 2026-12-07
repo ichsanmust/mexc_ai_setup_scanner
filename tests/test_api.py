@@ -1198,3 +1198,135 @@ def test_scanner_pair_selection_mode_and_mexc_pairs_endpoint(api_client, monkeyp
     pairs_data = pairs_resp.json()
     assert pairs_data["total"] == 2
     assert [p["symbol"] for p in pairs_data["items"]] == ["BTC_USDT", "LOW_USDT"]
+
+
+def test_dashboard_export_setups_csv(api_client, db_session):
+    import csv
+    import io
+    import json
+    from datetime import datetime
+    from app.models import ScanRun
+
+    db, _, _ = db_session
+    in_range_dt = datetime(2026, 12, 5, 5, 0, 0)  # 2026-12-05 12:00 WIB
+    out_range_dt = datetime(2026, 11, 20, 5, 0, 0)  # 2026-11-20 12:00 WIB
+
+    run = ScanRun(
+        strategy="TREND_PULLBACK,BREAKOUT_MOMENTUM",
+        llm_provider="openrouter",
+        llm_model="google/gemini-2.5-pro",
+        total_contracts=200,
+        top_pairs_count=12,
+        prefiltered_count=8,
+        ai_analyzed_count=5,
+        setups_created_count=1,
+        status="COMPLETED",
+        settings_snapshot={
+            "scan_mode": "AI_AUTOPILOT",
+            "pair_selection_mode": "AUTO_OPPORTUNITY",
+            "active_strategies": ["TREND_PULLBACK", "BREAKOUT_MOMENTUM"],
+            "top_n_pairs": 12,
+            "min_confidence": 78,
+            "risk_profile": "BALANCED",
+            "ai_critic_enabled": True,
+            "prescreen_enabled": True,
+            "strategy_timeframes": {
+                "TREND_PULLBACK": {"htf": "Min60", "ltf": "Min15", "kline_limit": 250, "expiry_hours": 12}
+            },
+        },
+        started_at=in_range_dt,
+        finished_at=in_range_dt + timedelta(seconds=18),
+    )
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+
+    s1 = TradeSetup(
+        scan_run_id=run.id,
+        symbol="ETH_USDT",
+        strategy_used="TREND_PULLBACK",
+        decision="LONG",
+        market_regime="TRENDING_UP",
+        entry_type="LIMIT",
+        entry_price=Decimal("3000.0"),
+        stop_loss=Decimal("2940.0"),
+        take_profit=Decimal("3150.0"),
+        risk_reward_ratio=Decimal("2.5000"),
+        confidence=84,
+        llm_provider="openrouter",
+        llm_model="google/gemini-2.5-pro",
+        invalidation_reason="Close below 2935",
+        rationale="Clean HTF uptrend pullback",
+        status="HIT_TP",
+        entry_hit_at=in_range_dt + timedelta(minutes=30),
+        resolved_price=Decimal("3150.0"),
+        resolved_at=in_range_dt + timedelta(hours=2),
+        expires_at=in_range_dt + timedelta(hours=12),
+        features_snapshot={
+            "htf_interval": "Min60",
+            "ltf_interval": "Min15",
+            "htf_1h": {"trend": "BULLISH"},
+            "ltf_15m": {"trend": "BULLISH", "rsi14": 54.2, "atr_pct": 0.85, "dss_k": 32.1, "dss_d": 28.4, "dss_cross_up": True, "dss_cross_down": False},
+            "btc_context": {"htf": {"trend": "BULLISH"}, "ltf": {"trend": "BULLISH"}},
+            "ticker": {"fundingRate": 0.0001, "amount24": 125000000},
+        },
+        ai_payload={"prompt_version": "v2.4"},
+        created_at=in_range_dt,
+        updated_at=in_range_dt + timedelta(hours=2),
+    )
+    s2 = TradeSetup(
+        scan_run_id=run.id,
+        symbol="SOL_USDT",
+        strategy_used="BREAKOUT_MOMENTUM",
+        decision="SHORT",
+        market_regime="RANGING",
+        entry_type="LIMIT",
+        entry_price=Decimal("200.0"),
+        stop_loss=Decimal("205.0"),
+        take_profit=Decimal("185.0"),
+        risk_reward_ratio=Decimal("3.0000"),
+        confidence=80,
+        llm_provider="openrouter",
+        llm_model="google/gemini-2.5-pro",
+        invalidation_reason="Close above 206",
+        rationale="Out of range setup",
+        status="EXPIRED",
+        expires_at=out_range_dt + timedelta(hours=12),
+        features_snapshot={},
+        ai_payload={},
+        created_at=out_range_dt,
+        updated_at=out_range_dt,
+    )
+    db.add_all([s1, s2])
+    db.commit()
+
+    resp = api_client.get(
+        "/api/analytics/setups/export.csv?start_date=2026-12-01&end_date=2026-12-07&tz_offset=-420"
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/csv")
+    assert resp.headers["x-export-row-count"] == "1"
+    assert "mexc_setups_2026-12-01_to_2026-12-07.csv" in resp.headers["content-disposition"]
+
+    text = resp.content.decode("utf-8-sig")
+    rows = list(csv.DictReader(io.StringIO(text)))
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["symbol"] == "ETH_USDT"
+    assert row["strategy_used"] == "TREND_PULLBACK"
+    assert row["status"] == "HIT_TP"
+    assert row["has_entered"] == "true"
+    assert row["r_multiple"] == "2.500"
+    assert row["prompt_version"] == "v2.4"
+    assert row["htf_bias"] == "BULLISH"
+    assert row["ltf_dss_cross_up"] == "true"
+    assert row["scan_mode"] == "AI_AUTOPILOT"
+    assert row["pair_selection_mode"] == "AUTO_OPPORTUNITY"
+    assert row["scan_trigger_source"] == "AI_AUTOPILOT"
+    assert row["scan_min_confidence"] == "78"
+    assert row["scan_risk_profile"] == "BALANCED"
+    assert row["scan_ai_critic_enabled"] == "true"
+    snap_parsed = json.loads(row["scan_settings_snapshot_json"])
+    assert snap_parsed["scan_mode"] == "AI_AUTOPILOT"
+    tf_parsed = json.loads(row["scan_strategy_timeframe_json"])
+    assert tf_parsed["htf"] == "Min60"

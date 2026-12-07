@@ -336,11 +336,14 @@ button, a, .btn, .nav-tab, .btn-chip {
   font-weight: 600;
   color: var(--text);
   min-width: 0;
-  max-width: 240px;
+  max-width: 280px;
   white-space: nowrap;
+  overflow: hidden;
   flex-shrink: 1;
 }
-#active-llm-label {
+#active-llm-label,
+#system-status-summary {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -359,13 +362,16 @@ button, a, .btn, .nav-tab, .btn-chip {
 /* Compact Topbar System Status Dropdown */
 .status-dropdown {
   position: relative;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 .status-dropdown-trigger {
   cursor: pointer;
-  max-width: 210px;
+  max-width: min(280px, 100%);
   gap: 7px;
   padding: 6px 12px;
+  overflow: hidden;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .status-dropdown-trigger:hover {
@@ -375,6 +381,7 @@ button, a, .btn, .nav-tab, .btn-chip {
   font-size: 10px;
   opacity: 0.75;
   margin-left: 2px;
+  flex-shrink: 0;
   transition: transform 0.15s ease;
 }
 .status-dropdown.open .status-dropdown-trigger .status-caret {
@@ -467,8 +474,8 @@ button, a, .btn, .nav-tab, .btn-chip {
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-primary { background: var(--accent); color: #ffffff; }
 .btn-primary:hover { background: var(--accent-hover); }
-.btn-secondary { background: var(--btn-sec); color: var(--text); border: none; }
-.btn-secondary:hover { background: var(--btn-sec-hover); }
+.btn-secondary { background: var(--btn-sec); color: var(--text); border: 1px solid #c9ced6; }
+.btn-secondary:hover { background: var(--btn-sec-hover); border-color: #b5bcc7; }
 .btn-green { background: var(--fb-green); color: #ffffff; }
 .btn-green:hover { background: #36a420; }
 .btn-muted { background: #65676b; color: #ffffff; }
@@ -516,11 +523,20 @@ button, a, .btn, .nav-tab, .btn-chip {
 .card-header.wrap { flex-wrap: wrap; }
 .card-header h3 { margin: 0; font-size: 16px; font-weight: 700; color: var(--text); }
 #chart-title { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chart-header-meta {
+  width: 100%;
+  min-width: 0;
+}
 .chart-title-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+  width: 100%;
+}
+#btn-back-to-setups {
+  margin-left: auto;
 }
 
 .dash-filter-bar {
@@ -531,6 +547,40 @@ button, a, .btn, .nav-tab, .btn-chip {
   flex-wrap: wrap;
   padding: 12px 16px;
   margin-bottom: 16px;
+}
+.dash-filter-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.dash-export-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 13px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dash-export-btn.is-loading {
+  opacity: 0.85;
+  cursor: progress;
+}
+.dash-export-btn.is-loading .dash-export-icon {
+  display: none;
+}
+.dash-export-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  display: inline-block;
+  flex-shrink: 0;
+  animation: setups-spin 0.7s linear infinite;
 }
 .dash-range-wrap {
   position: relative;
@@ -1361,6 +1411,7 @@ textarea:focus {
 .change-time { color: var(--muted); font-size: 11px; }
 
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-height: 440px; position: relative; }
+.setups-table-wrap { max-height: clamp(680px, 72dvh, 960px); }
 /* Seamless table refresh: no opacity dimming/flicker, only a sleek thin top progress bar */
 .table-wrap.is-fetching::before {
   content: "";
@@ -1472,6 +1523,38 @@ textarea:focus {
 }
 .setup-row-actions .btn {
   white-space: nowrap;
+}
+#setups-tbody .setup-row-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  min-width: 90px;
+}
+#setups-tbody .setup-row-actions .btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.col-actions {
+  width: 1%;
+  white-space: nowrap;
+}
+.settings-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+.settings-row-actions .btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .empty-cell { text-align: center !important; color: var(--muted); padding: 24px !important; }
@@ -2980,7 +3063,7 @@ code {
 
 @media (max-width: 1220px) {
   .topbar-left .brand .subtitle { display: none; }
-  .llm-pill { max-width: 180px; }
+  .llm-pill { max-width: 245px; }
 }
 
 @media (max-width: 1120px) {
@@ -3562,7 +3645,7 @@ code {
     font-size: 16.5px;
   }
   .llm-pill {
-    max-width: 165px;
+    max-width: 230px;
   }
   .container {
     padding: 14px 16px 32px;
@@ -3583,45 +3666,57 @@ code {
 @media (max-width: 1024px) {
   .topbar {
     flex-wrap: nowrap;
-    padding: 8px 14px;
-    gap: 8px;
+    padding: 8px 10px;
+    gap: 6px;
   }
   .topbar-left {
-    gap: 8px;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
   }
   .brand {
-    gap: 8px;
+    gap: 6px;
   }
   .brand-badge {
-    width: 32px;
-    height: 32px;
-    font-size: 16px;
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
   }
   .brand h1 {
-    font-size: 15px;
+    font-size: 14px;
   }
   .status-dropdown-trigger {
     padding: 5px 10px;
-    font-size: 12px;
-    max-width: 135px;
+    font-size: 11.5px;
+    gap: 6px;
+    max-width: min(225px, 100%);
   }
   .topbar-actions {
-    gap: 6px;
+    gap: 5px;
   }
   .topbar-nav {
     padding: 2px;
   }
   .topbar-nav .nav-tab {
-    padding: 6px 9px;
-    font-size: 12.5px;
+    padding: 5px 8px;
+    font-size: 12px;
   }
   .topbar-actions > .btn {
-    padding: 6px 10px;
-    font-size: 12.5px;
+    padding: 5px 9px;
+    font-size: 12px;
   }
   .topbar-menu-trigger {
-    padding: 0 9px;
-    font-size: 12.5px;
+    padding: 0 8px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .settings-row-actions {
+    gap: 5px;
+  }
+  .settings-row-actions .btn-sm {
+    min-height: 32px;
+    padding: 5px 9px;
+    font-size: 12px;
   }
   .topbar-divider {
     display: none;
@@ -3657,6 +3752,9 @@ code {
   .table-wrap {
     max-height: 400px;
   }
+  .setups-table-wrap {
+    max-height: clamp(560px, 74dvh, 840px);
+  }
 }
 
 /* 11" Portrait (~800–834px), 8.8" Portrait (DPR 2.0 ~800px) & Compact Landscape (<860px) */
@@ -3683,6 +3781,9 @@ code {
   }
   .topbar-nav::-webkit-scrollbar {
     display: none;
+  }
+  .status-dropdown-trigger {
+    max-width: min(260px, 100%);
   }
   .status-dropdown-menu {
     left: auto;
@@ -3756,7 +3857,7 @@ code {
     font-size: 15.5px;
   }
   .llm-pill {
-    max-width: 155px;
+    max-width: min(230px, 100%);
     font-size: 11.5px;
   }
   .topbar-nav {
@@ -3796,6 +3897,13 @@ code {
   }
   .dash-presets-wrap .btn-chip {
     min-height: 32px;
+  }
+  .dash-filter-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .dash-export-btn {
+    width: 100%;
   }
   .dash-cal-months {
     grid-template-columns: minmax(0, 1fr);
@@ -4025,6 +4133,22 @@ code {
   }
 }
 
+/* Tablet Safe Page-Scroll Gutters (centered Setup List & Chart so left/right edges scroll the main page freely) */
+@media (min-width: 721px) and (max-width: 1024px) {
+  #view-scanner .scanner-setups-row,
+  #view-scanner .workspace-grid {
+    width: calc(100% - 72px);
+    margin-inline: auto;
+  }
+}
+@media (min-width: 521px) and (max-width: 720px) {
+  #view-scanner .scanner-setups-row,
+  #view-scanner .workspace-grid {
+    width: calc(100% - 52px);
+    margin-inline: auto;
+  }
+}
+
 /* Short Landscape Height Optimization (Lenovo Legion Tab Gen 3 Landscape ~440–600px viewport height) */
 @media (max-height: 650px) and (orientation: landscape) {
   .topbar {
@@ -4036,6 +4160,9 @@ code {
   }
   .table-wrap {
     max-height: clamp(220px, 46dvh, 360px);
+  }
+  .setups-table-wrap {
+    max-height: clamp(500px, 78dvh, 720px);
   }
   .chart-box {
     height: clamp(235px, 50dvh, 330px);
@@ -4235,6 +4362,15 @@ html[data-theme="dark"] .topbar-menu-item-danger:hover:not(:disabled) {
 html[data-theme="dark"] .topbar-menu-pill.is-on {
   background: rgba(34, 197, 94, 0.16);
   color: #4ade80;
+}
+html[data-theme="dark"] .btn-secondary {
+  background: #2c3547;
+  color: #f1f5f9;
+  border: 1px solid #424f68;
+}
+html[data-theme="dark"] .btn-secondary:hover {
+  background: #374258;
+  border-color: #546482;
 }
 html[data-theme="dark"] .btn-muted {
   background: #3b4456;
