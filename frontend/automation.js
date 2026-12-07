@@ -649,7 +649,20 @@ function renderDecisions(data) {
         </div>
       `;
     } else if (d.decision_type === "ENTRY") {
-      typeCellHtml = `<span class="badge-pill badge-ok">ENTRY</span>`;
+      const setupInfo = d.input_snapshot_json && typeof d.input_snapshot_json === "object" ? d.input_snapshot_json.setup : null;
+      const dir = setupInfo && setupInfo.direction ? String(setupInfo.direction).toUpperCase() : "";
+      const etype = setupInfo && setupInfo.entry_type ? String(setupInfo.entry_type).toUpperCase() : "";
+      const strat = setupInfo && setupInfo.strategy_used ? String(setupInfo.strategy_used) : "";
+      const dirBadge = dir
+        ? `<span class="badge-pill ${dir === "LONG" ? "badge-ok" : "badge-err"}">${esc(dir)}</span>`
+        : `<span class="badge-pill badge-ok">AGENT</span>`;
+      const subParts = [etype, strat].filter(Boolean).join(" • ") || "ENTRY_APPROVAL";
+      typeCellHtml = `
+        <div style="display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
+          <span><strong>ENTRY_APPROVAL</strong> ${dirBadge}</span>
+          <small style="color:var(--muted);">${esc(subParts)}</small>
+        </div>
+      `;
     }
     return `
       <tr>
