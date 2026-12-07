@@ -108,6 +108,239 @@ function esc(val) {
 }
 
 let currentConfig = null;
+const autoDateRange = {
+  preset: "all",
+  startDate: null,
+  endDate: null,
+  leftMonth: null,
+  pendingStart: null,
+  hoverDate: null,
+};
+
+function getTodayJakartaYmd() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function formatYmdDisplay(ymd) {
+  if (!ymd) return "-";
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function computePresetRange(preset) {
+  const today = getTodayJakartaYmd();
+  const [y, m, d] = today.split("-").map(Number);
+  const utcToday = new Date(Date.UTC(y, m - 1, d));
+  const fmt = (dt) => dt.toISOString().slice(0, 10);
+  if (preset === "today") return { start: today, end: today };
+  if (preset === "last_7d") {
+    const s = new Date(utcToday);
+    s.setUTCDate(s.getUTCDate() - 6);
+    return { start: fmt(s), end: today };
+  }
+  if (preset === "this_month") return { start: fmt(new Date(Date.UTC(y, m - 1, 1))), end: today };
+  if (preset === "last_month") {
+    const s = new Date(Date.UTC(y, m - 2, 1));
+    const e = new Date(Date.UTC(y, m - 1, 0));
+    return { start: fmt(s), end: fmt(e) };
+  }
+  if (preset === "last_3m") {
+    const s = new Date(Date.UTC(y, m - 3, 1));
+    return { start: fmt(s), end: today };
+  }
+  return { start: null, end: null };
+}
+
+function initAutoDateRangePicker(onChange) {
+  const rs = autoDateRange;
+  const syncLeftMonth = () => {
+    const ref = rs.endDate || rs.startDate || getTodayJakartaYmd();
+    const [y, m] = ref.split("-").map(Number);
+    const leftDt = new Date(Date.UTC(y, m - 2, 1));
+    rs.leftMonth = { year: leftDt.getUTCFullYear(), month: leftDt.getUTCMonth() };
+  };
+
+  const renderUI = () => {
+    const labelEl = document.getElementById("auto-range-label");
+    const popTextEl = document.getElementById("auto-popover-selected-text");
+    const hintEl = document.getElementById("auto-cal-hint");
+    let txt = "Semua Waktu";
+    if (rs.pendingStart) {
+      txt = `${formatYmdDisplay(rs.pendingStart)} \u2192 Pilih tgl akhir...`;
+    } else if (rs.startDate && rs.endDate) {
+      txt = `${formatYmdDisplay(rs.startDate)} \u2192 ${formatYmdDisplay(rs.endDate)}`;
+    }
+    if (labelEl && !rs.pendingStart) labelEl.textContent = txt;
+    if (popTextEl) popTextEl.textContent = txt;
+    if (hintEl) {
+      hintEl.textContent = rs.pendingStart
+        ? "Klik tanggal kedua untuk menerapkan rentang."
+        : "Klik tanggal mulai lalu klik tanggal akhir.";
+    }
+    document.querySelectorAll("[data-auto-preset]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-auto-preset") === rs.preset);
+    });
+  };
+
+  const closePopover = () => {
+    const pop = document.getElementById("auto-range-popover");
+    const trigger = document.getElementById("btn-auto-range");
+    rs.pendingStart = null;
+    rs.hoverDate = null;
+    if (pop) pop.classList.add("hidden");
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+    renderUI();
+  };
+
+  const renderCalendars = () => {
+    const grid = document.getElementById("auto-cal-grid");
+    if (!grid) return;
+    if (!rs.leftMonth) syncLeftMonth();
+
+    const today = getTodayJakartaYmd();
+    const effStart = rs.pendingStart || rs.startDate;
+    const effEnd = rs.pendingStart ? rs.hoverDate || rs.pendingStart : rs.endDate;
+    const rangeMin = effStart && effEnd ? (effStart <= effEnd ? effStart : effEnd) : null;
+    const rangeMax = effStart && effEnd ? (effStart <= effEnd ? effEnd : effStart) : null;
+
+    const renderMonth = (year, monthIdx, navKind) => {
+      const monthTitle = new Date(Date.UTC(year, monthIdx, 1)).toLocaleDateString("en-US", {
+        timeZone: "UTC",
+        month: "short",
+        year: "numeric",
+      });
+      const firstDow = new Date(Date.UTC(year, monthIdx, 1)).getUTCDay();
+      const cells = [];
+      for (let i = 0; i < 42; i++) {
+        const dt = new Date(Date.UTC(year, monthIdx, 1 - firstDow + i));
+        const ymd = dt.toISOString().slice(0, 10);
+        const cls = [
+          "cal-day",
+          dt.getUTCMonth() !== monthIdx ? "is-outside" : "",
+          rangeMin && rangeMax && ymd > rangeMin && ymd < rangeMax ? "in-range" : "",
+          rangeMin && ymd === rangeMin ? "is-start" : "",
+          rangeMax && ymd === rangeMax ? "is-end" : "",
+          ymd === today ? "is-today" : "",
+        ].filter(Boolean).join(" ");
+        cells.push(`<button type="button" class="${cls}" data-cal-ymd="${ymd}">${dt.getUTCDate()}</button>`);
+      }
+      const leftBtn = navKind === "prev" ? `<button type="button" class="cal-nav-btn" data-cal-nav="prev">&lsaquo;</button>` : `<span></span>`;
+      const rightBtn = navKind === "next" ? `<button type="button" class="cal-nav-btn" data-cal-nav="next">&rsaquo;</button>` : `<span></span>`;
+      return `
+        <div class="cal-month">
+          <div class="cal-month-head">${leftBtn}<span>${monthTitle}</span>${rightBtn}</div>
+          <div class="cal-weekdays"><span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span></div>
+          <div class="cal-days">${cells.join("")}</div>
+        </div>`;
+    };
+
+    const ly = rs.leftMonth.year;
+    const lm = rs.leftMonth.month;
+    const rightDt = new Date(Date.UTC(ly, lm + 1, 1));
+    grid.innerHTML = renderMonth(ly, lm, "prev") + renderMonth(rightDt.getUTCFullYear(), rightDt.getUTCMonth(), "next");
+
+    grid.querySelectorAll("[data-cal-nav]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const delta = btn.getAttribute("data-cal-nav") === "prev" ? -1 : 1;
+        const nextDt = new Date(Date.UTC(rs.leftMonth.year, rs.leftMonth.month + delta, 1));
+        rs.leftMonth = { year: nextDt.getUTCFullYear(), month: nextDt.getUTCMonth() };
+        renderCalendars();
+      });
+    });
+
+    grid.querySelectorAll("[data-cal-ymd]").forEach((btn) => {
+      const ymd = btn.getAttribute("data-cal-ymd");
+      btn.addEventListener("mouseenter", () => {
+        if (rs.pendingStart) {
+          rs.hoverDate = ymd;
+          renderCalendars();
+        }
+      });
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!rs.pendingStart) {
+          rs.pendingStart = ymd;
+          rs.hoverDate = ymd;
+          renderUI();
+          renderCalendars();
+        } else {
+          const a = rs.pendingStart <= ymd ? rs.pendingStart : ymd;
+          const b = rs.pendingStart <= ymd ? ymd : rs.pendingStart;
+          rs.preset = "custom";
+          rs.startDate = a;
+          rs.endDate = b;
+          rs.pendingStart = null;
+          rs.hoverDate = null;
+          closePopover();
+          onChange();
+        }
+      });
+    });
+  };
+
+  document.getElementById("btn-auto-range")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const pop = document.getElementById("auto-range-popover");
+    const trigger = document.getElementById("btn-auto-range");
+    if (!pop) return;
+    const isHidden = pop.classList.contains("hidden");
+    if (isHidden) {
+      syncLeftMonth();
+      renderUI();
+      renderCalendars();
+      pop.classList.remove("hidden");
+      trigger?.setAttribute("aria-expanded", "true");
+    } else {
+      closePopover();
+    }
+  });
+
+  document.getElementById("btn-auto-cal-close")?.addEventListener("click", closePopover);
+  document.querySelectorAll("[data-auto-preset]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const preset = btn.getAttribute("data-auto-preset");
+      const { start, end } = computePresetRange(preset);
+      rs.preset = preset;
+      rs.startDate = start;
+      rs.endDate = end;
+      rs.pendingStart = null;
+      rs.hoverDate = null;
+      closePopover();
+      onChange();
+    });
+  });
+
+  document.addEventListener("click", (e) => {
+    const wrap = document.getElementById("auto-range-wrap");
+    const pop = document.getElementById("auto-range-popover");
+    if (pop && !pop.classList.contains("hidden") && wrap && !wrap.contains(e.target)) {
+      closePopover();
+    }
+  });
+
+  return {
+    reset() {
+      rs.preset = "all";
+      rs.startDate = null;
+      rs.endDate = null;
+      rs.pendingStart = null;
+      rs.hoverDate = null;
+      renderUI();
+    },
+  };
+}
 const pagerState = {
   paper: { page: 1, pageSize: 10, total: 0 },
   circuit: { page: 1, pageSize: 10, total: 0 },
@@ -437,8 +670,8 @@ function buildDecisionsUrl() {
   const sym = String(document.getElementById("filterDecisionSymbol")?.value || "").trim().toUpperCase();
   const dtype = String(document.getElementById("filterDecisionType")?.value || "").trim().toUpperCase();
   const execSt = String(document.getElementById("filterDecisionStatus")?.value || "").trim().toUpperCase();
-  const dFrom = String(document.getElementById("filterDecisionFrom")?.value || "").trim();
-  const dTo = String(document.getElementById("filterDecisionTo")?.value || "").trim();
+  const dFrom = autoDateRange.startDate || "";
+  const dTo = autoDateRange.endDate || "";
   if (sym) params.set("symbol", sym);
   if (dtype) params.set("decision_type", dtype);
   if (execSt) params.set("execution_status", execSt);
@@ -552,18 +785,16 @@ async function init() {
     pagerState.decisions.page = 1;
     loadDecisionsOnly().catch((e) => showToast(`Gagal filter audit feed: ${e.message}`));
   };
+  const datePicker = initAutoDateRangePicker(immediateFilterRefresh);
   document.getElementById("filterDecisionSymbol")?.addEventListener("input", triggerFilterRefresh);
-  document.getElementById("filterDecisionFrom")?.addEventListener("change", immediateFilterRefresh);
-  document.getElementById("filterDecisionTo")?.addEventListener("change", immediateFilterRefresh);
   document.getElementById("filterDecisionType")?.addEventListener("change", immediateFilterRefresh);
   document.getElementById("filterDecisionStatus")?.addEventListener("change", immediateFilterRefresh);
   document.getElementById("btnClearDecisionFilter")?.addEventListener("click", () => {
-    ["filterDecisionSymbol", "filterDecisionFrom", "filterDecisionTo", "filterDecisionType", "filterDecisionStatus"].forEach(
-      (id) => {
-        const el = document.getElementById(id);
-        if (el) el.value = "";
-      }
-    );
+    ["filterDecisionSymbol", "filterDecisionType", "filterDecisionStatus"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = "";
+    });
+    datePicker.reset();
     pagerState.decisions.page = 1;
     loadDecisionsOnly().catch(() => {});
   });
