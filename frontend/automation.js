@@ -148,23 +148,43 @@ function renderPortfolioAndSummary(pf, summary, comp) {
   `;
 }
 
+function fmtPrice(val) {
+  if (val == null || Number.isNaN(Number(val))) return "-";
+  const n = Number(val);
+  if (n === 0) return "0";
+  if (Math.abs(n) >= 1000) return n.toFixed(2);
+  if (Math.abs(n) >= 1) return n.toFixed(4);
+  return n.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+}
+
 function renderPaperPositions(items) {
   const tb = document.getElementById("paperPositionsBody");
   if (!items || !items.length) {
-    tb.innerHTML = '<tr><td colspan="7" style="color:var(--muted);">Belum ada posisi paper.</td></tr>';
+    tb.innerHTML = '<tr><td colspan="8" style="color:var(--muted);">Belum ada posisi paper.</td></tr>';
     return;
   }
-  tb.innerHTML = items.map((p) => `
-    <tr>
-      <td>#${p.id}</td>
-      <td><strong>${esc(p.symbol)}</strong></td>
-      <td><span class="badge-pill ${p.direction === "LONG" ? "badge-ok" : "badge-err"}">${esc(p.direction)}</span></td>
-      <td>${esc(p.status)}${p.close_reason ? ` (${esc(p.close_reason)})` : ""}</td>
-      <td>${Number(p.avg_entry_price || p.requested_entry_price).toFixed(4)} / ${p.last_mark_price ? Number(p.last_mark_price).toFixed(4) : "-"}</td>
-      <td>${Number(p.stop_loss).toFixed(4)} / ${Number(p.take_profit).toFixed(4)}</td>
-      <td>${Number(p.unrealized_pnl_usdt || 0).toFixed(2)} / <b>${Number(p.realized_pnl_usdt || 0).toFixed(2)}</b></td>
-    </tr>
-  `).join("");
+  tb.innerHTML = items.map((p) => {
+    const qty = Number(p.remaining_qty || p.initial_qty || 0);
+    const margin = Number(p.margin_usdt || 0);
+    const risk = Number(p.risk_usdt || 0);
+    const lev = Number(p.leverage || 5);
+    const etype = esc(p.entry_type || "LIMIT");
+    return `
+      <tr>
+        <td>#${p.id}</td>
+        <td><strong>${esc(p.symbol)}</strong><br/><small style="color:var(--muted);">${etype} • ${lev}x</small></td>
+        <td><span class="badge-pill ${p.direction === "LONG" ? "badge-ok" : "badge-err"}">${esc(p.direction)}</span></td>
+        <td>${esc(p.status)}${p.close_reason ? ` (${esc(p.close_reason)})` : ""}</td>
+        <td style="white-space:nowrap;">
+          Margin: <b>$${margin.toFixed(2)}</b><br/>
+          <small style="color:var(--muted);">Risk: $${risk.toFixed(2)} • Qty: ${qty >= 10 ? qty.toFixed(2) : qty.toFixed(4)}</small>
+        </td>
+        <td>${fmtPrice(p.avg_entry_price || p.requested_entry_price)} / ${p.last_mark_price ? fmtPrice(p.last_mark_price) : "-"}</td>
+        <td>${fmtPrice(p.stop_loss)} / ${fmtPrice(p.take_profit)}</td>
+        <td>${Number(p.unrealized_pnl_usdt || 0).toFixed(2)} / <b>${Number(p.realized_pnl_usdt || 0).toFixed(2)}</b></td>
+      </tr>
+    `;
+  }).join("");
 }
 
 function renderCircuitEvents(items) {
