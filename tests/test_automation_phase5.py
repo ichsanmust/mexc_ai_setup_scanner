@@ -27,8 +27,9 @@ class _FakePrivateClient:
     async def get_open_positions(self):
         return self._positions
 
-    async def get_stop_orders(self):
-        return self._stop_orders
+    async def get_stop_orders(self, symbol: str, is_finished: int = 0):
+        sym = symbol.strip().upper()
+        return [so for so in self._stop_orders if str(so.get("symbol") or "").upper() == sym]
 
     async def change_stop_order_price(self, *, stop_order_id, stop_loss_price=None, take_profit_price=None):
         self.repaired_calls.append((stop_order_id, stop_loss_price, take_profit_price))

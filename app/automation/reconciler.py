@@ -93,16 +93,14 @@ async def reconcile_mexc_positions(
 
     try:
         mexc_positions = await private_client.get_open_positions()
-        mexc_stop_orders = await private_client.get_stop_orders()
     except Exception as exc:
-        report.errors.append(f"Gagal membaca posisi/stop order MEXC: {str(exc)[:200]}")
-        return report
-    finally:
+        report.errors.append(f"Gagal membaca open positions MEXC: {str(exc)[:200]}")
         if own_client and hasattr(private_client, "close"):
             try:
                 await private_client.close()
             except Exception:
                 pass
+        return report
 
     # Map MEXC open positions by (symbol, direction)
     mexc_map: dict[tuple[str, str], dict[str, Any]] = {}
@@ -118,6 +116,16 @@ async def reconcile_mexc_positions(
             mexc_map[(sym, direction)] = mp
 
     report.mexc_open_count = len(mexc_map)
+
+    # Fetch active TP/SL stop orders per open symbol on MEXC
+    mexc_stop_orders: list[dict[str, Any]] = []
+    for open_sym in sorted({sym for (sym, _) in mexc_map.keys()}):
+        try:
+            so_list = await private_client.get_stop_orders(open_sym)
+            if isinstance(so_list, list):
+                mexc_stop_orders.extend(so_list)
+        except Exception as so_exc:
+            report.errors.append(f"Gagal membaca stop orders {open_sym}: {str(so_exc)[:150]}")
 
     # Map active stop orders that have a stopLossPrice by symbol
     symbols_with_hard_sl: set[str] = set()
@@ -202,5 +210,11 @@ async def reconcile_mexc_positions(
 
     if report.closed_locally_synced:
         db.commit()
+
+    if own_client and hasattr(private_client, "close"):
+        try:
+            await private_client.close()
+        except Exception:
+            pass
 
     return report
