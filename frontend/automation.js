@@ -32,6 +32,57 @@ function showToast(msg) {
   window._autoToastTimer = setTimeout(() => { el.style.display = "none"; }, 3500);
 }
 
+async function withButtonLoading(btn, loadingLabel, fn) {
+  if (!btn || btn.disabled) return;
+  const origHtml = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = `<span class="auto-spinner"></span>${esc(loadingLabel)}`;
+  try {
+    return await fn();
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = origHtml;
+  }
+}
+
+function showConfirmModal({ title, message, confirmText = "Ya, Lanjutkan", danger = true }) {
+  return new Promise((resolve) => {
+    const backdrop = document.getElementById("confirmModalBackdrop");
+    const titleEl = document.getElementById("confirmModalTitle");
+    const msgEl = document.getElementById("confirmModalMessage");
+    const btnOk = document.getElementById("btnConfirmOk");
+    const btnCancel = document.getElementById("btnConfirmCancel");
+    if (!backdrop || !btnOk || !btnCancel) {
+      resolve(window.confirm(message));
+      return;
+    }
+
+    titleEl.textContent = title;
+    msgEl.textContent = message;
+    btnOk.textContent = confirmText;
+    btnOk.className = danger ? "btn-kill" : "btn btn-primary";
+    backdrop.classList.add("open");
+
+    const cleanup = (answer) => {
+      backdrop.classList.remove("open");
+      btnOk.removeEventListener("click", onOk);
+      btnCancel.removeEventListener("click", onCancel);
+      backdrop.removeEventListener("click", onBackdrop);
+      document.removeEventListener("keydown", onKey);
+      resolve(answer);
+    };
+    const onOk = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    const onBackdrop = (e) => { if (e.target === backdrop) cleanup(false); };
+    const onKey = (e) => { if (e.key === "Escape") cleanup(false); };
+
+    btnOk.addEventListener("click", onOk);
+    btnCancel.addEventListener("click", onCancel);
+    backdrop.addEventListener("click", onBackdrop);
+    document.addEventListener("keydown", onKey);
+  });
+}
+
 async function apiFetch(url, options = {}) {
   const token = getToken();
   const headers = { ...(options.headers || {}) };
@@ -236,7 +287,7 @@ function renderDecisions(data) {
         <td>${esc(d.model_used || "-")}<br/><small style="color:var(--muted);">${esc(d.provider_used || "-")}</small></td>
         <td><span class="badge-pill ${d.risk_check_passed ? "badge-ok" : "badge-err"}">${d.risk_check_passed ? "PASS" : "BLOCK"}</span></td>
         <td><span class="badge-pill ${statusCls}">${esc(d.execution_status)}</span></td>
-        <td style="max-width:300px;">${esc(d.risk_reject_reason || d.reasoning || "-")}</td>
+        <td style="min-width:360px;max-width:540px;line-height:1.45;">${esc(d.risk_reject_reason || d.reasoning || "-")}</td>
         <td>${isPending ? `<button class="btn btn-primary" type="button" onclick="decideApproval(${d.id}, 'approve')">Approve</button> <button class="btn btn-secondary" type="button" onclick="decideApproval(${d.id}, 'reject')">Reject</button>` : "-"}</td>
       </tr>
     `;
@@ -358,61 +409,137 @@ async function init() {
     }
   }, 10000);
 
-  document.getElementById("btnRefreshAll").addEventListener("click", () => loadAll().then(() => showToast("Data diperbarui.")));
-  document.getElementById("btnQuickSaveMode").addEventListener("click", () => saveConfigPayload().catch((e) => showToast(e.message)));
-  document.getElementById("btnSaveConfig").addEventListener("click", () => saveConfigPayload().catch((e) => showToast(e.message)));
-
-  document.getElementById("btnKillSwitch").addEventListener("click", async () => {
-    const nextActive = !(currentConfig && currentConfig.kill_switch_active);
-    try {
-      const cfg = await apiFetch("/api/automation/kill-switch", {
-        method: "POST",
-        body: JSON.stringify({ active: nextActive, reason: nextActive ? "Emergency Kill Switch via Dashboard" : "Resumed via Dashboard" }),
-      });
-      renderConfig(cfg);
-      showToast(nextActive ? "🛑 Kill Switch AKTIF!" : "🟢 Kill Switch dinonaktifkan.");
-      await loadAll();
-    } catch (e) {
-      showToast(`Gagal: ${e.message}`);
-    }
-  });
-
-  document.getElementById("btnCloseAll").addEventListener("click", async () => {
-    if (!confirm("Aktifkan Kill Switch dan tutup seluruh posisi Paper aktif?")) return;
-    try {
-      const res = await apiFetch("/api/automation/close-all", { method: "POST" });
-      showToast(`Close All selesai: ${res.closed_paper_positions.length} ditutup, ${res.canceled_paper_orders.length} dibatalkan.`);
-      await loadAll();
-    } catch (e) {
-      showToast(`Gagal: ${e.message}`);
-    }
-  });
-
-  document.getElementById("btnResetPaper").addEventListener("click", async () => {
-    if (!confirm("Reset seluruh histori Paper Trading ke saldo awal?")) return;
-    try {
-      await apiFetch("/api/automation/paper/reset", { method: "POST" });
-      showToast("Paper account di-reset.");
-      await loadAll();
-    } catch (e) {
-      showToast(`Gagal: ${e.message}`);
-    }
-  });
-
-  document.getElementById("btnReconcile").addEventListener("click", async () => {
-    try {
-      const rep = await apiFetch("/api/automation/reconcile", { method: "POST" });
-      if (rep.healthy) {
-        showToast(`✅ MEXC & DB sinkron sehat (${rep.mexc_open_count} posisi MEXC).`);
-      } else if (rep.errors && rep.errors.length) {
-        showToast(`⚠ Reconcile: ${rep.errors[0]}`);
-      } else {
-        showToast(`⚠ Reconcile: ${rep.missing_hard_sl.length} tanpa hard SL, ${rep.orphan_exchange_positions.length} orphan, ${rep.closed_locally_synced.length} disinkronkan.`);
+  const btnRefresh = document.getElementById("btnRefreshAll");
+  btnRefresh.addEventListener("click", () =>
+    withButtonLoading(btnRefresh, "Memuat...", async () => {
+      try {
+        await loadAll();
+        showToast("Data diperbarui.");
+      } catch (e) {
+        showToast(`Gagal refresh: ${e.message}`);
       }
-    } catch (e) {
-      showToast(`Gagal reconcile: ${e.message}`);
-    }
+    })
+  );
+
+  const btnQuickMode = document.getElementById("btnQuickSaveMode");
+  btnQuickMode.addEventListener("click", () =>
+    withButtonLoading(btnQuickMode, "Menyimpan...", async () => {
+      try {
+        await saveConfigPayload();
+      } catch (e) {
+        showToast(`Gagal simpan mode: ${e.message}`);
+      }
+    })
+  );
+
+  const btnSaveCfg = document.getElementById("btnSaveConfig");
+  btnSaveCfg.addEventListener("click", () =>
+    withButtonLoading(btnSaveCfg, "Menyimpan...", async () => {
+      try {
+        await saveConfigPayload();
+      } catch (e) {
+        showToast(`Gagal simpan konfigurasi: ${e.message}`);
+      }
+    })
+  );
+
+  const btnKill = document.getElementById("btnKillSwitch");
+  btnKill.addEventListener("click", async () => {
+    const nextActive = !(currentConfig && currentConfig.kill_switch_active);
+    const ok = await showConfirmModal({
+      title: nextActive ? "🛑 Aktifkan Emergency Kill Switch?" : "🟢 Nonaktifkan Kill Switch?",
+      message: nextActive
+        ? "Seluruh pembukaan order baru (OPEN_ORDER) oleh AI akan langsung diblokir. Posisi yang sudah terbuka tetap aman (SL/TP dan aksi close tetap berjalan)."
+        : "Kill Switch akan dilepas sehingga automasi kembali mengikuti mode yang sedang aktif.",
+      confirmText: nextActive ? "Ya, Aktifkan Kill Switch" : "Ya, Nonaktifkan",
+      danger: nextActive,
+    });
+    if (!ok) return;
+
+    await withButtonLoading(btnKill, nextActive ? "Mengaktifkan..." : "Melepas...", async () => {
+      try {
+        const cfg = await apiFetch("/api/automation/kill-switch", {
+          method: "POST",
+          body: JSON.stringify({
+            active: nextActive,
+            reason: nextActive ? "Emergency Kill Switch via Dashboard" : "Resumed via Dashboard",
+          }),
+        });
+        showToast(nextActive ? "🛑 Kill Switch AKTIF!" : "🟢 Kill Switch dinonaktifkan.");
+        await loadAll();
+        renderConfig(cfg);
+      } catch (e) {
+        showToast(`Gagal: ${e.message}`);
+      }
+    });
+    if (currentConfig) renderConfig(currentConfig);
   });
+
+  const btnCloseAll = document.getElementById("btnCloseAll");
+  btnCloseAll.addEventListener("click", async () => {
+    const ok = await showConfirmModal({
+      title: "⚠ Tutup Semua Posisi Paper?",
+      message:
+        "Aksi ini akan langsung mengaktifkan Emergency Kill Switch, menutup paksa seluruh posisi Paper yang sedang OPEN/PARTIAL pada harga mark terakhir, dan membatalkan semua order LIMIT yang masih PENDING. Histori trade & PnL tetap tersimpan.",
+      confirmText: "Ya, Close All Paper",
+      danger: true,
+    });
+    if (!ok) return;
+
+    await withButtonLoading(btnCloseAll, "Menutup semua...", async () => {
+      try {
+        const res = await apiFetch("/api/automation/close-all", { method: "POST" });
+        showToast(
+          `Close All selesai: ${res.closed_paper_positions.length} ditutup, ${res.canceled_paper_orders.length} dibatalkan.`
+        );
+        await loadAll();
+      } catch (e) {
+        showToast(`Gagal: ${e.message}`);
+      }
+    });
+  });
+
+  const btnResetPaper = document.getElementById("btnResetPaper");
+  btnResetPaper.addEventListener("click", async () => {
+    const ok = await showConfirmModal({
+      title: "🔄 Reset Paper Account?",
+      message:
+        "Seluruh histori posisi Paper, order Paper, dan kurva equity virtual akan dihapus permanen dan dikembalikan ke saldo awal (Paper Balance). Aksi ini tidak bisa dibatalkan.",
+      confirmText: "Ya, Reset Paper",
+      danger: true,
+    });
+    if (!ok) return;
+
+    await withButtonLoading(btnResetPaper, "Mereset...", async () => {
+      try {
+        await apiFetch("/api/automation/paper/reset", { method: "POST" });
+        showToast("Paper account berhasil di-reset.");
+        await loadAll();
+      } catch (e) {
+        showToast(`Gagal: ${e.message}`);
+      }
+    });
+  });
+
+  const btnReconcile = document.getElementById("btnReconcile");
+  btnReconcile.addEventListener("click", () =>
+    withButtonLoading(btnReconcile, "Mengecek MEXC...", async () => {
+      try {
+        const rep = await apiFetch("/api/automation/reconcile", { method: "POST" });
+        if (rep.healthy) {
+          showToast(`✅ MEXC & DB sinkron sehat (${rep.mexc_open_count} posisi MEXC).`);
+        } else if (rep.errors && rep.errors.length) {
+          showToast(`⚠ Reconcile: ${rep.errors[0]}`);
+        } else {
+          showToast(
+            `⚠ Reconcile: ${rep.missing_hard_sl.length} tanpa hard SL, ${rep.orphan_exchange_positions.length} orphan, ${rep.closed_locally_synced.length} disinkronkan.`
+          );
+        }
+      } catch (e) {
+        showToast(`Gagal reconcile: ${e.message}`);
+      }
+    })
+  );
 }
 
 document.addEventListener("DOMContentLoaded", init);

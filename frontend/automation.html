@@ -33,11 +33,22 @@
     .badge-warn { background: rgba(245,158,11,0.16); color: #f59e0b; }
     .badge-err { background: rgba(239,68,68,0.16); color: #ef4444; }
     .badge-muted { background: rgba(148,163,184,0.16); color: var(--muted); }
-    .auto-table-wrap { overflow-x: auto; }
+    .auto-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; width: 100%; }
     .auto-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .auto-table.audit-table { min-width: 1120px; }
+    .auto-table.paper-table { min-width: 820px; }
     .auto-table th, .auto-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
     .auto-table th { color: var(--muted); font-weight: 600; white-space: nowrap; }
     .auto-toast { position: fixed; right: 20px; bottom: 20px; padding: 10px 16px; border-radius: 8px; background: #0f172a; color: #fff; font-size: 13px; z-index: 9999; display: none; box-shadow: 0 8px 24px rgba(0,0,0,0.3); }
+    button:disabled { opacity: 0.6; cursor: not-allowed !important; }
+    .auto-spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: autoSpin 0.65s linear infinite; vertical-align: -2px; margin-right: 6px; }
+    @keyframes autoSpin { to { transform: rotate(360deg); } }
+    .auto-modal-backdrop { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72); display: none; align-items: center; justify-content: center; z-index: 10000; padding: 16px; }
+    .auto-modal-backdrop.open { display: flex; }
+    .auto-modal { width: 100%; max-width: 440px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px 22px; box-shadow: 0 18px 48px rgba(0,0,0,0.45); display: flex; flex-direction: column; gap: 12px; }
+    .auto-modal h4 { margin: 0; font-size: 16px; }
+    .auto-modal p { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+    .auto-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
     @media (max-width: 1024px) {
       .auto-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .auto-grid-2, .auto-form-grid { grid-template-columns: 1fr; }
@@ -166,44 +177,43 @@
       </div>
     </section>
 
-    <!-- Paper Positions & Circuit Events -->
-    <section class="auto-grid-2">
-      <div class="auto-card">
-        <h3>
-          <span>📄 Paper Trading Positions</span>
-          <button id="btnResetPaper" class="btn btn-secondary" type="button">Reset Paper Account</button>
-        </h3>
-        <div class="auto-table-wrap">
-          <table class="auto-table">
-            <thead>
-              <tr><th>ID</th><th>Symbol</th><th>Dir</th><th>Status</th><th>Size / Margin / Risk</th><th>Entry / Mark</th><th>SL / TP</th><th>uPnL / rPnL</th><th>Aksi</th></tr>
-            </thead>
-            <tbody id="paperPositionsBody"><tr><td colspan="9" style="color:var(--muted);">Belum ada posisi paper.</td></tr></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="auto-card">
-        <h3><span>⚡ Risk Circuit Breaker Events</span></h3>
-        <div class="auto-table-wrap">
-          <table class="auto-table">
-            <thead>
-              <tr><th>Tipe</th><th>Nilai / Batas</th><th>Pause Sampai</th><th>Status</th><th>Aksi</th></tr>
-            </thead>
-            <tbody id="circuitEventsBody"><tr><td colspan="5" style="color:var(--muted);">Tidak ada circuit event.</td></tr></tbody>
-          </table>
-        </div>
+    <!-- Paper Positions (Full Width) -->
+    <section class="auto-card">
+      <h3>
+        <span>📄 Paper Trading Positions</span>
+        <button id="btnResetPaper" class="btn btn-secondary" type="button">Reset Paper Account</button>
+      </h3>
+      <div class="auto-table-wrap">
+        <table class="auto-table paper-table">
+          <thead>
+            <tr><th>ID</th><th>Symbol</th><th>Dir</th><th>Status</th><th>Size / Margin / Risk</th><th>Entry / Mark</th><th>SL / TP</th><th>uPnL / rPnL</th><th>Aksi</th></tr>
+          </thead>
+          <tbody id="paperPositionsBody"><tr><td colspan="9" style="color:var(--muted);">Belum ada posisi paper.</td></tr></tbody>
+        </table>
       </div>
     </section>
 
-    <!-- AI Decision Audit Feed -->
+    <!-- Risk Circuit Breaker Events (Below Paper Positions, Full Width) -->
+    <section class="auto-card">
+      <h3><span>⚡ Risk Circuit Breaker Events</span></h3>
+      <div class="auto-table-wrap">
+        <table class="auto-table">
+          <thead>
+            <tr><th>Tipe</th><th>Nilai / Batas</th><th>Pause Sampai</th><th>Status</th><th>Aksi</th></tr>
+          </thead>
+          <tbody id="circuitEventsBody"><tr><td colspan="5" style="color:var(--muted);">Tidak ada circuit event.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- AI Decision Audit Feed (Horizontally Scrollable) -->
     <section class="auto-card">
       <h3>
         <span>📜 AI Decision Audit Feed</span>
         <span id="decisionsTotalBadge" class="badge-pill badge-muted">0 keputusan</span>
       </h3>
       <div class="auto-table-wrap">
-        <table class="auto-table">
+        <table class="auto-table audit-table">
           <thead>
             <tr><th>Waktu</th><th>Tipe</th><th>Symbol</th><th>Aksi AI</th><th>Model / Provider</th><th>Risk Check</th><th>Status</th><th>Alasan</th><th>Approval</th></tr>
           </thead>
@@ -213,7 +223,19 @@
     </section>
   </main>
 
+  <!-- Reusable Confirm Modal -->
+  <div id="confirmModalBackdrop" class="auto-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="auto-modal">
+      <h4 id="confirmModalTitle">Konfirmasi Aksi</h4>
+      <p id="confirmModalMessage">Apakah Anda yakin ingin melanjutkan?</p>
+      <div class="auto-modal-actions">
+        <button id="btnConfirmCancel" class="btn btn-secondary" type="button">Batal</button>
+        <button id="btnConfirmOk" class="btn-kill" type="button">Ya, Lanjutkan</button>
+      </div>
+    </div>
+  </div>
+
   <div id="autoToast" class="auto-toast"></div>
-  <script src="/static/automation.js?v=20261207h"></script>
+  <script src="/static/automation.js?v=20261207j"></script>
 </body>
 </html>

@@ -149,6 +149,7 @@
           <tr><td><strong>Symbol SL Cooldown</strong></td><td>90m</td><td>Pair yang baru terkena SL tidak boleh di-entry ulang selama 90 menit (anti <em>revenge trading</em>).</td></tr>
           <tr><td><strong>Min Hold Anti-Panik</strong></td><td>15m</td><td>AI dilarang melakukan <code>CLOSE_NOW</code> dalam 15 menit pertama kecuali ada invalidasi struktural berat.</td></tr>
           <tr><td><strong>Action Cooldown</strong></td><td>10m</td><td>Jeda minimal antar aksi <code>MOVE_SL</code> / <code>PARTIAL_CLOSE</code> pada posisi yang sama.</td></tr>
+          <tr><td><strong>PM Poll Interval (detik)</strong></td><td>60s</td><td>Interval loop pengecekan lokal Position Manager (<code>15–600</code> detik, 0 token AI saat posisi tenang).</td></tr>
           <tr><td><strong>SL Tightening Only Rule</strong></td><td>Hardcoded</td><td>AI <strong>dilarang keras memperlebar SL</strong>. Pada aksi <code>MOVE_SL</code>, SL baru wajib lebih ketat (lebih aman) dari SL lama.</td></tr>
         </tbody>
       </table>
@@ -173,21 +174,62 @@
           </tr>
           <tr>
             <td><strong>Position Manager (Kritikal)</strong></td>
-            <td>Menangani kondisi darurat posisi berjalan (BTC Shock, Invalidation Warning, Drawdown -50%) untuk keputusan <code>HOLD</code> / <code>CLOSE_NOW</code>.</td>
+            <td>Menangani kondisi darurat posisi aktif &amp; order LIMIT <code>PENDING</code> (BTC Shock, harga lari jauh <code>PRICE_RAN_AWAY</code>, SL tertembus sebelum fill, drawdown -50%) untuk keputusan <code>HOLD</code> / <code>CANCEL_ORDER</code> / <code>CLOSE_NOW</code>.</td>
             <td>Model penalaran kuat.</td>
           </tr>
           <tr>
             <td><strong>Position Manager (Rutin)</strong></td>
-            <td>Evaluasi rutin saat penutupan candle atau milestone profit (+25% / +50% / +75%) untuk trailing SL / partial TP.</td>
+            <td>Evaluasi rutin saat penutupan candle 15m atau milestone profit (+25% / +50% / +75%) untuk trailing SL / partial TP / cek order pending.</td>
             <td>Model cepat &amp; hemat (misal DeepSeek Flash, Gemini Flash, Qwen Flash).</td>
           </tr>
         </tbody>
       </table>
     </section>
 
-    <!-- 6. Telegram & Roadmap -->
+    <!-- 6. Status Posisi & Order -->
     <section class="guide-card">
-      <h2>6. Telegram Remote Control &amp; Tahap Uji Coba Aman</h2>
+      <h2>6. Penjelasan Status Posisi &amp; Order (Paper &amp; Live Phase 6)</h2>
+      <p style="margin:0;font-size:13.5px;color:var(--muted);">
+        Status di bawah ini berlaku seragam pada tabel <strong>Paper Trading Positions</strong> dan juga akan digunakan saat <strong>Live Mode (Phase 6)</strong>.
+        Perhatikan bedanya dengan menu Scanner: di Automation, status <code>OPEN</code> berarti <strong>sudah Entry Hit (terisi)</strong>.
+      </p>
+      <table class="guide-table">
+        <thead>
+          <tr><th>Status</th><th>Arti &amp; Efek Margin</th><th>Keterangan Sub-Status</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="pill pill-warn">PENDING</span></td>
+            <td>Order LIMIT masih antre menunggu harga menyentuh entry. Margin ditahan sebagai <strong>Frozen Margin</strong> (Available Balance berkurang sementara).</td>
+            <td>Dipantau oleh WebSocket untuk fill otomatis, dan oleh Position Manager AI untuk aksi <code>HOLD</code> / <code>CANCEL_ORDER</code>.</td>
+          </tr>
+          <tr>
+            <td><span class="pill pill-ok">OPEN</span></td>
+            <td><strong>Sudah Entry Hit / order terisi penuh</strong> dan posisi aktif berjalan. Margin pindah ke <strong>Used Margin</strong> dan uPnL live berjalan.</td>
+            <td>Dipantau penuh oleh Position Manager AI (<code>HOLD</code> / <code>PARTIAL_CLOSE</code> / <code>MOVE_SL</code> / <code>CLOSE_NOW</code>).</td>
+          </tr>
+          <tr>
+            <td><span class="pill pill-ok">PARTIAL</span></td>
+            <td>Sebagian posisi sudah diambil profit-nya oleh AI (<code>PARTIAL_CLOSE</code>), sisa kontrak masih aktif berjalan.</td>
+            <td>Realized PnL sebagian sudah masuk ke equity; margin berkurang proporsional.</td>
+          </tr>
+          <tr>
+            <td><span class="pill pill-muted">CLOSED</span></td>
+            <td>Posisi sudah selesai ditutup penuh. Seluruh margin kembali ke Available Balance bersama Realized PnL.</td>
+            <td><code>HIT_TP</code>, <code>HIT_SL</code>, <code>BEP</code>, <code>AI_CLOSE</code> (tutup dini oleh AI), <code>MANUAL_CLOSE</code> (Close All).</td>
+          </tr>
+          <tr>
+            <td><span class="pill pill-err">CANCELED</span></td>
+            <td>Order LIMIT <code>PENDING</code> dibatalkan sebelum sempat terisi. <strong>Frozen Margin</strong> otomatis kembali 100% ke Available Balance.</td>
+            <td><code>AI_CANCEL</code> (dibatalkan AI karena harga lari/invalid), <code>SETUP_SKIPPED</code>, <code>MANUAL_CANCEL</code>, <code>EMERGENCY_CANCEL</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 7. Telegram & Roadmap -->
+    <section class="guide-card">
+      <h2>7. Telegram Remote Control &amp; Tahap Uji Coba Aman</h2>
       <div class="guide-grid-2">
         <div class="guide-box">
           <h3>📱 Perintah Telegram 2-Arah</h3>
