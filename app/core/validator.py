@@ -396,6 +396,25 @@ def validate_and_guard_setup(
     if risk <= 0:
         return False, _clear_execution_levels(ai_decision), "Zero risk distance between entry and stop_loss"
 
+    # Guard against stale/late LIMIT setups where live_price is already >= 65% of the way to TP (or past TP)
+    if ai_decision.entry_type in ("LIMIT", "NONE") and live_price > 0 and reward > 0:
+        if ai_decision.decision == "LONG":
+            tp_progress_pct = ((live_price - entry) / reward) * 100.0
+        else:
+            tp_progress_pct = ((entry - live_price) / reward) * 100.0
+        if tp_progress_pct >= 65.0:
+            if tp_progress_pct >= 100.0:
+                return (
+                    False,
+                    _clear_execution_levels(ai_decision),
+                    f"LIMIT {ai_decision.decision} already past TP: live price ({live_price}) passed TP ({tp}) ({tp_progress_pct:.1f}% to TP)",
+                )
+            return (
+                False,
+                _clear_execution_levels(ai_decision),
+                f"LIMIT {ai_decision.decision} too close to TP: live price ({live_price}) already {tp_progress_pct:.1f}% toward TP ({tp}) (>= 65%)",
+            )
+
     # Compute pre-pad R:R so good setups aren't rejected solely due to small wick-buffer padding
     if snapshot is not None:
         fee_buf = entry * 0.0004

@@ -525,3 +525,71 @@ def test_validator_btc_intraday_gate_blocks_opposing_trend_but_allows_contrarian
     db.commit()
     ok_off, _, reason_off = validate_and_guard_setup(d_trend_short, db=db, snapshot=btc_up_snap)
     assert ok_off is True, reason_off
+
+
+def test_validator_rejects_limit_setup_already_near_or_past_tp():
+    # Case 1: ZETA_USDT-like case — live price (0.03718) is already ABOVE TP (0.03702)
+    d_past = _make_decision(
+        symbol="ZETA_USDT",
+        strategy_used="BREAKOUT_MOMENTUM",
+        decision="LONG",
+        entry_type="LIMIT",
+        entry_price=0.03535,
+        stop_loss=0.03455,
+        take_profit=0.03702,
+    )
+    snap_past = {
+        "market_ticker": {"last_price": 0.03718},
+        "ltf_15m": {"close": 0.03718, "atr14": 0.0008, "dss": 55.0},
+        "htf_1h": {"ema_bias": "BULLISH_ALIGNED"},
+    }
+    ok_past, _, reason_past = validate_and_guard_setup(d_past, snapshot=snap_past)
+    assert ok_past is False
+    assert "already past TP" in reason_past
+
+    # Case 2: LIMIT LONG where live price is 72% of the way to TP -> rejected (>= 65%)
+    d_near = _make_decision(
+        symbol="ZETA_USDT",
+        strategy_used="BREAKOUT_MOMENTUM",
+        decision="LONG",
+        entry_type="LIMIT",
+        entry_price=100.0,
+        stop_loss=98.0,
+        take_profit=105.0,
+    )
+    snap_near = {
+        "market_ticker": {"last_price": 103.6},  # 3.6 / 5.0 = 72%
+        "ltf_15m": {"close": 103.6, "atr14": 2.0, "dss": 55.0},
+        "htf_1h": {"ema_bias": "BULLISH_ALIGNED"},
+    }
+    ok_near, _, reason_near = validate_and_guard_setup(d_near, snapshot=snap_near)
+    assert ok_near is False
+    assert "too close to TP" in reason_near
+
+    # Case 3: LIMIT LONG where live price is only 30% of the way to TP -> allowed
+    snap_ok = {
+        "market_ticker": {"last_price": 101.5},  # 1.5 / 5.0 = 30%
+        "ltf_15m": {"close": 101.5, "atr14": 2.0, "dss": 55.0},
+        "htf_1h": {"ema_bias": "BULLISH_ALIGNED"},
+    }
+    ok_fresh, _, reason_fresh = validate_and_guard_setup(d_near, snapshot=snap_ok)
+    assert ok_fresh is True, reason_fresh
+
+    # Case 4: LIMIT SHORT where live price is already 70% toward TP -> rejected
+    d_short = _make_decision(
+        symbol="ZETA_USDT",
+        strategy_used="BREAKOUT_MOMENTUM",
+        decision="SHORT",
+        entry_type="LIMIT",
+        entry_price=100.0,
+        stop_loss=102.0,
+        take_profit=95.0,
+    )
+    snap_short_near = {
+        "market_ticker": {"last_price": 96.5},  # (100 - 96.5) / 5.0 = 70%
+        "ltf_15m": {"close": 96.5, "atr14": 2.0, "dss": 45.0},
+        "htf_1h": {"ema_bias": "BEARISH_ALIGNED"},
+    }
+    ok_sh, _, reason_sh = validate_and_guard_setup(d_short, snapshot=snap_short_near)
+    assert ok_sh is False
+    assert "too close to TP" in reason_sh
