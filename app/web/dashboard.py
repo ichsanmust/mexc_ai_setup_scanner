@@ -962,12 +962,15 @@ async def lifespan(app: FastAPI):
 
     tasks: list[asyncio.Task] = []
     if settings.auto_start_scheduler:
-        log.info("Starting background scan, event radar, tracker & invalidation schedulers...")
+        from ..automation.scheduler import position_manager_background_loop
+
+        log.info("Starting background scan, event radar, tracker, invalidation & position manager schedulers...")
         tasks.append(asyncio.create_task(_scheduler_scan_loop()))
         tasks.append(asyncio.create_task(_event_radar_loop()))
         tasks.append(asyncio.create_task(_scheduler_tracker_loop()))
         tasks.append(asyncio.create_task(_scheduler_invalidation_loop()))
         tasks.append(asyncio.create_task(_btc_radar_and_mover_loop()))
+        tasks.append(asyncio.create_task(position_manager_background_loop(poll_interval_seconds=60.0)))
         await _reconcile_realtime_trackers()
 
     yield

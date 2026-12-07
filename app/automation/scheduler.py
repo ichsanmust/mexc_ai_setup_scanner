@@ -1,0 +1,289 @@
+"""Event-driven background scheduler for autonomous AI Position Manager (PAPER & SEMI_AUTO)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+import json
+import logging
+from typing import Any, Optional
+
+import httpx
+from sqlalchemy.orm import Session
+
+from ..core.market_mover import LATEST_BTC_MOVER_KEY
+from ..core.runtime_settings import resolve_runtime_settings
+from ..database import SessionLocal
+from ..models import AppSetting, PaperPosition, TradeSetup, utcnow
+from ..scanner.mexc_public import MexcPublicClient
+from .config import get_or_create_automation_config
+from .paper_broker import ACTIVE_PAPER_STATUSES, PaperBroker
+from .position_manager import (
+    PositionTrigger,
+    compute_position_progress,
+    detect_position_trigger,
+    manage_paper_position,
+)
+
+log = logging.getLogger(__name__)
+
+# In-memory trigger deduplication: position_id -> (signature, triggered_at)
+# Prevents spamming the LLM on every 60s tick for the exact same milestone or candle bucket.
+_last_trigger_state: dict[int, tuple[str, datetime]] = {}
+
+
+def clear_scheduler_trigger_cache() -> None:
+    """Reset in-memory trigger deduplication state (useful for tests or account reset)."""
+    _last_trigger_state.clear()
+
+
+def _get_active_btc_reversal_direction(db: Session) -> Optional[str]:
+    row = db.query(AppSetting).filter(AppSetting.key == LATEST_BTC_MOVER_KEY).first()
+    if not row or not row.value:
+        return None
+    try:
+        data = json.loads(row.value)
+        alert = data.get("reversal_alert") if isinstance(data, dict) else None
+        if isinstance(alert, dict) and alert.get("direction"):
+            return str(alert["direction"]).strip().upper()
+    except Exception:
+        pass
+    return None
+
+
+def _build_trigger_signature(
+    trigger: PositionTrigger,
+    *,
+    tp_pct: float,
+    sl_pct: float,
+    invalidation_status: Optional[str],
+    btc_rev: Optional[str],
+    ref_now: datetime,
+) -> str:
+    t = trigger.trigger_type
+    if t == "PNL_MILESTONE":
+        if sl_pct >= 50.0:
+            return "PNL_MILESTONE:DD50"
+        bucket = 75 if tp_pct >= 75 else (50 if tp_pct >= 50 else 25)
+        return f"PNL_MILESTONE:TP{bucket}"
+    if t == "CANDLE_CLOSE":
+        bucket_15m = int(ref_now.timestamp() // 900)
+        return f"CANDLE_CLOSE:{bucket_15m}"
+    if t == "INVALIDATION_SIGNAL":
+        return f"INVALIDATION:{str(invalidation_status or '').upper()}"
+    if t == "BTC_SHOCK":
+        return f"BTC_SHOCK:{str(btc_rev or 'MOVE').upper()}"
+    return f"{t}:{trigger.detail}"
+
+
+def _should_fire_trigger(
+    position_id: int,
+    signature: str,
+    *,
+    is_critical: bool,
+    cooldown_minutes: int,
+    ref_now: datetime,
+) -> bool:
+    prev = _last_trigger_state.get(position_id)
+    if prev is None:
+        return True
+    prev_sig, prev_at = prev
+    if prev_sig != signature:
+        return True
+    # For persistent critical signals (BTC_SHOCK / INVALIDATION / DD50), allow re-check after cooldown
+    if is_critical:
+        elapsed_min = (ref_now - prev_at).total_seconds() / 60.0
+        if elapsed_min >= max(5, int(cooldown_minutes or 10)):
+            return True
+    return False
+
+
+async def run_position_manager_cycle(
+    db: Session,
+    *,
+    now: Optional[datetime] = None,
+    llm_client: Optional[httpx.AsyncClient] = None,
+    public_client: Optional[MexcPublicClient] = None,
+    force_candle_close: bool = False,
+) -> dict[str, Any]:
+    """Run one event-driven Position Manager sweep across all active PaperPositions.
+
+    - Consumes 0 LLM tokens when automation is OFF or no position hits a meaningful trigger.
+    - Evaluates SL/TP/LIMIT ticks first via PaperBroker before calling AI.
+    - Uses 2-tier model routing (routine vs critical) + deduplicates identical triggers.
+    """
+    ref_now = now or utcnow()
+    cfg = get_or_create_automation_config(db)
+    mode = str(cfg.mode or "OFF").upper()
+
+    summary: dict[str, Any] = {
+        "checked_at": ref_now.isoformat(),
+        "mode": mode,
+        "enabled": bool(cfg.enabled),
+        "positions_checked": 0,
+        "triggers_fired": 0,
+        "ai_actions": [],
+        "skipped_dedup": 0,
+    }
+
+    if not cfg.enabled or mode not in ("PAPER", "SEMI_AUTO"):
+        return summary
+
+    # Fetch all active (OPEN / PARTIAL) + PENDING paper positions
+    active_and_pending = (
+        db.query(PaperPosition)
+        .filter(PaperPosition.status.in_(("PENDING", "OPEN", "PARTIAL")))
+        .order_by(PaperPosition.created_at.asc())
+        .all()
+    )
+    if not active_and_pending:
+        return summary
+
+    # Ensure fresh live price for any symbol whose mark price is missing or stale (>90s)
+    stale_symbols: set[str] = set()
+    for p in active_and_pending:
+        age_s = (ref_now - (p.updated_at or p.created_at)).total_seconds() if (p.updated_at or p.created_at) else 999.0
+        if p.last_mark_price is None or float(p.last_mark_price) <= 0 or age_s > 90.0:
+            stale_symbols.add(str(p.symbol).upper())
+
+    if stale_symbols:
+        own_pub = False
+        pub = public_client
+        if pub is None:
+            rt_cfg = resolve_runtime_settings(db)
+            pub = MexcPublicClient(
+                base_url=rt_cfg["mexc_base_url"],
+                proxy_url=rt_cfg.get("mexc_proxy_url") or None,
+            )
+            own_pub = True
+        try:
+            for sym in sorted(stale_symbols):
+                try:
+                    tk = await pub.get_ticker(sym)
+                    lp = float(tk.get("lastPrice") or tk.get("fairPrice") or 0.0) if isinstance(tk, dict) else 0.0
+                    if lp > 0:
+                        PaperBroker.evaluate_price_tick(db, cfg, sym, lp, now=ref_now)
+                except Exception as tk_exc:
+                    log.debug("PositionManager scheduler ticker fallback failed for %s: %s", sym, tk_exc)
+        finally:
+            if own_pub and hasattr(pub, "close"):
+                try:
+                    await pub.close()
+                except Exception:
+                    pass
+
+    # Re-query active OPEN/PARTIAL positions after price tick evaluation (some may have hit SL/TP!)
+    open_positions = (
+        db.query(PaperPosition)
+        .filter(PaperPosition.status.in_(ACTIVE_PAPER_STATUSES))
+        .order_by(PaperPosition.created_at.asc())
+        .all()
+    )
+    if not open_positions:
+        return summary
+
+    btc_rev = _get_active_btc_reversal_direction(db)
+    is_15m_close = force_candle_close or (ref_now.minute % 15 == 0)
+    cooldown_min = int(cfg.position_action_cooldown_minutes or 10)
+
+    for pos in open_positions:
+        summary["positions_checked"] += 1
+        mark_px = float(pos.last_mark_price or pos.avg_entry_price or pos.requested_entry_price or 0.0)
+        if mark_px <= 0:
+            continue
+
+        entry_px = float(pos.avg_entry_price or pos.requested_entry_price)
+        init_sl = float(pos.initial_stop_loss)
+        tp = float(pos.take_profit)
+
+        inv_status: Optional[str] = None
+        if pos.setup_id:
+            setup = db.get(TradeSetup, pos.setup_id)
+            if setup is not None:
+                inv_status = setup.invalidation_status
+
+        trigger = detect_position_trigger(
+            direction=pos.direction,
+            entry_price=entry_px,
+            stop_loss=init_sl,
+            take_profit=tp,
+            current_price=mark_px,
+            candle_closed=is_15m_close,
+            invalidation_status=inv_status,
+            btc_reversal_direction=btc_rev,
+        )
+        if trigger is None:
+            continue
+
+        tp_pct, sl_pct = compute_position_progress(pos.direction, entry_px, init_sl, tp, mark_px)
+        sig = _build_trigger_signature(
+            trigger,
+            tp_pct=tp_pct,
+            sl_pct=sl_pct,
+            invalidation_status=inv_status,
+            btc_rev=btc_rev,
+            ref_now=ref_now,
+        )
+
+        if not _should_fire_trigger(
+            pos.id,
+            sig,
+            is_critical=trigger.is_critical,
+            cooldown_minutes=cooldown_min,
+            ref_now=ref_now,
+        ):
+            summary["skipped_dedup"] += 1
+            continue
+
+        _last_trigger_state[pos.id] = (sig, ref_now)
+        summary["triggers_fired"] += 1
+
+        try:
+            res = await manage_paper_position(
+                db,
+                pos.id,
+                mark_px,
+                trigger=trigger,
+                client=llm_client,
+                now=ref_now,
+            )
+            summary["ai_actions"].append(
+                {
+                    "position_id": pos.id,
+                    "symbol": pos.symbol,
+                    "trigger": trigger.trigger_type,
+                    "action": (res.get("decision") or {}).get("action"),
+                    "execution_status": (res.get("execution") or {}).get("execution_status"),
+                    "bep_moved": res.get("bep_moved", False),
+                }
+            )
+        except Exception as exc:
+            log.warning("Auto Position Manager failed for paper #%s (%s): %s", pos.id, pos.symbol, exc)
+
+    return summary
+
+
+async def position_manager_background_loop(poll_interval_seconds: float = 60.0) -> None:
+    """Long-running asyncio background task driving event-driven AI Position Management."""
+    interval = max(15.0, float(poll_interval_seconds))
+    # Short startup grace period so DB & WS initialize cleanly
+    await asyncio.sleep(10.0)
+    while True:
+        try:
+            db = SessionLocal()
+            try:
+                res = await run_position_manager_cycle(db)
+                if res["triggers_fired"] > 0:
+                    log.info(
+                        "Auto Position Manager cycle: checked=%s triggers=%s actions=%s",
+                        res["positions_checked"],
+                        res["triggers_fired"],
+                        res["ai_actions"],
+                    )
+            finally:
+                db.close()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("Position Manager background loop error: %s", exc)
+        await asyncio.sleep(interval)

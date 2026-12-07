@@ -25,6 +25,7 @@ from ..automation.position_manager import (
     manage_paper_position,
 )
 from ..automation.reconciler import reconcile_mexc_positions
+from ..automation.scheduler import clear_scheduler_trigger_cache, run_position_manager_cycle
 from ..automation.telegram_bot import (
     approve_pending_decision,
     emergency_close_all_positions,
@@ -274,6 +275,7 @@ def execute_paper_position_action(
 @router.post("/paper/reset")
 def reset_paper_account(db: Session = Depends(get_db)):
     """Reset all virtual paper positions and orders back to initial balance."""
+    clear_scheduler_trigger_cache()
     return PaperBroker.reset_account(db)
 
 
@@ -327,6 +329,15 @@ async def evaluate_paper_position_with_ai(
 def get_paper_ai_vs_static_comparison(db: Session = Depends(get_db)):
     """Compare performance of AI-managed PaperPositions vs static TP/SL exits."""
     return compute_ai_vs_static_comparison(db)
+
+
+@router.post("/position-manager/run-cycle")
+async def trigger_position_manager_cycle(
+    force_candle_close: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    """Run one event-driven Position Manager sweep across all active PaperPositions immediately."""
+    return await run_position_manager_cycle(db, force_candle_close=force_candle_close)
 
 
 @router.post("/reconcile")

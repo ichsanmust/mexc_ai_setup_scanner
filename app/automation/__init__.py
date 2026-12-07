@@ -31,6 +31,11 @@ from .position_manager import (
     manage_paper_position,
 )
 from .reconciler import ReconciliationReport, reconcile_mexc_positions
+from .scheduler import (
+    clear_scheduler_trigger_cache,
+    position_manager_background_loop,
+    run_position_manager_cycle,
+)
 from .risk_engine import (
     EntryRiskRequest,
     HardRiskEngine,

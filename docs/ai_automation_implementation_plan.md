@@ -242,6 +242,7 @@ Tambahan tabel yang perlu disiapkan di `app/models.py` dan `init_database.sql`:
 ### Phase 4: AI Position Manager Agent
 - [x] Buat prompt `prompts/automation_position_manager.txt` dengan strict actions (`HOLD`, `PARTIAL_CLOSE`, `MOVE_SL`, `CLOSE_NOW`).
 - [x] Implementasikan `position_manager.py` lengkap dengan trigger event (candle close, PnL milestone, invalidation) & aturan anti-panik.
+- [x] Implementasikan background scheduler event-driven (`app/automation/scheduler.py`) terpasang di lifespan FastAPI untuk mengelola posisi Paper/Semi-Auto secara otomatis 24/7 (dengan deduplikasi anti-spam & 2-tier model routing).
 - [x] Uji perbandingan performa di Paper Mode: apakah manajemen aktif AI menghasilkan PnL & drawdown lebih baik dibanding rule statis (TP 50% + SL to BE).
 
 ### Phase 5: Real-Time WebSocket, Reconciliation & Telegram Control
@@ -249,10 +250,17 @@ Tambahan tabel yang perlu disiapkan di `app/models.py` dan `init_database.sql`:
 - [x] Bangun notifikasi Telegram 1-arah (`app/core/telegram_notifier.py`) untuk setup baru, entry hit, TP50/BEP, TP/SL close, dan BTC reversal.
 - [x] Bangun `reconciler.py` untuk sinkronisasi berkala DB vs MEXC (termasuk deteksi posisi orphan) & proteksi wajib *exchange-side hard SL*.
 - [x] Perluas integrasi menjadi Telegram Bot 2-arah (`telegram_bot.py`: approval buttons untuk mode `SEMI_AUTO`, dan emergency commands `/status`, `/pause`, `/resume`, `/close_all`).
-- [x] Tambahkan panel kontrol automasi & audit feed di `frontend/` (`/automation`).
+- [x] Tambahkan panel kontrol automasi & audit feed di `frontend/` (`/automation` dengan auto-refresh 10s + Dark/Light mode) serta halaman panduan (`/automation/guide`).
 
-### Phase 6: Rollout ke Live Market (Bertahap & Aman)
-Jangan langsung menyalakan Full-Auto dengan modal besar. Gunakan gerbang kelulusan (*Go/No-Go Gate*):
+### Phase 6: Integrasi Live Execution & Rollout Bertahap (Belum Diaktifkan — Terkunci Aman)
+**Sisa Pekerjaan Teknis (Koding Saat Siap Masuk Live):**
+- [ ] Buka kunci `LIVE_EXECUTION_LOCKED` di `app/automation/execution_router.py` dan sambungkan `OPEN_ORDER` ke `MexcPrivateClient.submit_order()` + `order_sizing.py` (wajib proteksi ganda: `automation_config.mode == "LIVE"` + `mexc_trading_enabled == True` + batas micro-risk).
+- [ ] Sambungkan aksi Position Manager (`MOVE_SL`, `PARTIAL_CLOSE`, `CLOSE_NOW`) ke `MexcPrivateClient` (`change_stop_order_price()` & `close_position()`) untuk posisi live di tabel `order_executions`.
+- [ ] Perluas `app/automation/scheduler.py` agar juga memantau posisi live (`OrderExecution` berstatus `FILLED`/`PARTIAL`) secara event-driven, termasuk opsi toggle terpisah: **Auto Entry Live** vs **Auto Position Manager Live saja** (entry tetap manual, AI hanya mengelola posisi aktif).
+- [ ] Tambahkan background loop periodik untuk `reconcile_mexc_positions()` (tiap 2–5 menit) & Telegram long-polling listener untuk command 2-arah.
+- [ ] Tulis unit test lengkap (mock `MexcPrivateClient`) untuk seluruh alur LIVE sebelum menyalakan dengan modal kecil.
+
+**Gerbang Kelulusan Rollout (*Go/No-Go Gate*):**
 
 1. **Stage 1 — Paper / Shadow Mode (Min. 2–4 minggu / 50+ trade)**
    * *Syarat lulus:* Tidak ada bug eksekusi/double-order, profit factor > 1.2, max drawdown terkendali, alasan AI di audit log konsisten & masuk akal.
