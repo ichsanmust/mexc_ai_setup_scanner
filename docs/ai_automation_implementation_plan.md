@@ -254,9 +254,15 @@ Tambahan tabel yang perlu disiapkan di `app/models.py` dan `init_database.sql`:
 
 ### Phase 6: Integrasi Live Execution & Rollout Bertahap (Belum Diaktifkan — Terkunci Aman)
 **Sisa Pekerjaan Teknis (Koding Saat Siap Masuk Live):**
-- [ ] Buka kunci `LIVE_EXECUTION_LOCKED` di `app/automation/execution_router.py` dan sambungkan `OPEN_ORDER` ke `MexcPrivateClient.submit_order()` + `order_sizing.py` (order tipe biasa: Entry + Hard SL + Hard TP penuh tanpa rule statis 50%, dengan proteksi ganda wajib: `automation_config.mode == "LIVE"` + `mexc_trading_enabled == True` + batas micro-risk).
-- [ ] Sambungkan aksi Position Manager (`MOVE_SL`, `PARTIAL_CLOSE`, `CLOSE_NOW`) ke `MexcPrivateClient` (`change_stop_order_price()` & `close_position()`) untuk posisi live di tabel `order_executions`.
-- [ ] Perluas `app/automation/scheduler.py` agar juga memantau posisi live (`OrderExecution` berstatus `FILLED`/`PARTIAL`) secara event-driven (`position_manager_poll_seconds`), termasuk opsi toggle terpisah: **Auto Entry Live** vs **Auto Position Manager Live saja** (entry tetap manual, AI hanya mengelola posisi aktif).
+- [ ] Buka kunci `LIVE_EXECUTION_LOCKED` di `app/automation/execution_router.py` dan sambungkan `OPEN_ORDER` ke `MexcPrivateClient.submit_order()` + `order_sizing.py` (order tipe biasa: Entry + Hard SL + Hard TP penuh dengan `auto_tp50_mode = "NONE"`, proteksi ganda wajib: `automation_config.mode == "LIVE"` + `mexc_trading_enabled == True`, dan *double cap* risiko `min(equity * max_risk_per_trade_pct, mexc_max_risk_usdt)`).
+- [ ] **Aturan Anti-Bentrok (`1 posisi = 1 pengelola`):** AI Position Manager otomatis melewati (*skip*) order manual di `order_executions` yang memakai rule statis (`auto_tp50_mode` = `SL_BEP_ONLY` atau `TP50_AND_BEP`), sehingga rule statis `tracker.py` dan AI Position Manager tidak pernah saling menimpa.
+- [ ] Sambungkan aksi Position Manager ke `MexcPrivateClient` sekaligus **sinkronisasi status ke `order_executions` & `trade_setups` (Daftar Setup di menu Scanner)** + `status_history`:
+  - `HOLD` → tidak ada panggilan ke MEXC (tetap dicatat di `ai_decision_logs`).
+  - `MOVE_SL` → langsung update SL di MEXC (`change_stop_order_price()`) & perbarui `stop_loss` / `sl_bep_price` di DB.
+  - `PARTIAL_CLOSE` → langsung tutup sebagian kontrak di MEXC (`close_position()`) & update `PARTIAL` + opsi geser SL ke BEP.
+  - `CLOSE_NOW` → langsung tutup penuh di MEXC (`close_position()`), lalu sinkronkan `order_executions = CLOSED` dan status `trade_setups` di daftar setup Scanner (profit → `CLOSED_MANUAL_TP` / `HIT_TP`, rugi → `CLOSED_MANUAL_CL` / `HIT_SL`, impas → `BEP`) beserta notifikasi Telegram.
+  - `CANCEL_ORDER` → langsung batalkan order LIMIT pending di MEXC (`cancel_order()`) & sinkronkan status order/setup.
+- [ ] Perluas `app/automation/scheduler.py` agar juga memantau posisi live (`OrderExecution` berstatus `LIMIT_PENDING`/`FILLED`/`PARTIAL` dengan `auto_tp50_mode == "NONE"`) secara event-driven (`position_manager_poll_seconds`), termasuk opsi toggle terpisah: **Auto Entry Live** vs **Auto Position Manager Live saja** (entry tetap manual, AI hanya mengelola posisi aktif).
 - [ ] Tampilkan **Current Live Wallet MEXC** (`Equity`, `Available Balance`, `Position Margin`, `Frozen Margin`, `Unrealized PnL` dari `MexcPrivateClient` / `mexc_ws_private.py`) serta tabel posisi LIVE MEXC di halaman `/automation` saat `mode == "LIVE"` (terpisah jelas dari kartu `Paper Virtual Equity` yang menampilkan `Avail | Used | Frozen`).
 - [ ] Tambahkan background loop periodik untuk `reconcile_mexc_positions()` (tiap 2–5 menit) & Telegram long-polling listener untuk command 2-arah.
 - [ ] Tulis unit test lengkap (mock `MexcPrivateClient`) untuk seluruh alur LIVE sebelum menyalakan dengan modal kecil.
