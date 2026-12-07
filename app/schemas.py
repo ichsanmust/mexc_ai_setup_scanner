@@ -805,3 +805,100 @@ class OrderExecutionOut(BaseModel):
 
 
 SetupOut.model_rebuild()
+
+
+class SpotTransactionCreate(BaseModel):
+    """Create a manual Spot BUY/SELL transaction (IDR)."""
+
+    symbol: str = Field(..., min_length=3, max_length=24, description="Pair Indodax, misal BTCIDR, ETHIDR, SOLIDR")
+    side: Literal["BUY", "SELL"] = "BUY"
+    executed_at: datetime
+    price_idr: float = Field(..., gt=0)
+    quantity: Optional[float] = Field(default=None, gt=0)
+    total_idr: Optional[float] = Field(default=None, gt=0)
+    fee_idr: float = Field(default=0.0, ge=0)
+    exchange: str = Field(default="INDODAX", max_length=32)
+    notes: Optional[str] = Field(default=None, max_length=1000)
+
+
+class SpotTransactionUpdate(BaseModel):
+    """Update an existing manual Spot BUY/SELL transaction."""
+
+    symbol: Optional[str] = Field(default=None, min_length=3, max_length=24)
+    side: Optional[Literal["BUY", "SELL"]] = None
+    executed_at: Optional[datetime] = None
+    price_idr: Optional[float] = Field(default=None, gt=0)
+    quantity: Optional[float] = Field(default=None, gt=0)
+    total_idr: Optional[float] = Field(default=None, gt=0)
+    fee_idr: Optional[float] = Field(default=None, ge=0)
+    exchange: Optional[str] = Field(default=None, max_length=32)
+    notes: Optional[str] = Field(default=None, max_length=1000)
+
+
+class SpotTransactionOut(BaseModel):
+    """Serialized Spot transaction record."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    user_id: Optional[int] = None
+    symbol: str
+    base_asset: str
+    quote_asset: str
+    side: str
+    executed_at: datetime
+    price_idr: float
+    quantity: float
+    total_idr: float
+    fee_idr: float
+    exchange: str
+    notes: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SpotAssetSummary(BaseModel):
+    """Aggregated Spot holdings, weighted average buy price, and PNL for one asset."""
+
+    symbol: str
+    base_asset: str
+    quote_asset: str = "IDR"
+    buy_count: int = 0
+    sell_count: int = 0
+    held_quantity: float = 0.0
+    cost_basis_idr: float = 0.0
+    avg_buy_price_idr: Optional[float] = None
+    avg_buy_price_usdt: Optional[float] = None
+    live_price_idr: Optional[float] = None
+    current_value_idr: float = 0.0
+    unrealized_pnl_idr: Optional[float] = None
+    unrealized_pnl_pct: Optional[float] = None
+    realized_pnl_idr: float = 0.0
+    total_bought_idr: float = 0.0
+    total_sold_idr: float = 0.0
+    total_fee_idr: float = 0.0
+
+
+class SpotSummaryResponse(BaseModel):
+    """Overall Spot portfolio summary across all assets."""
+
+    usdt_idr_rate: Optional[float] = None
+    total_cost_basis_idr: float = 0.0
+    total_current_value_idr: float = 0.0
+    total_unrealized_pnl_idr: float = 0.0
+    total_unrealized_pnl_pct: Optional[float] = None
+    total_realized_pnl_idr: float = 0.0
+    total_fee_idr: float = 0.0
+    assets: list[SpotAssetSummary] = []
+
+
+class SpotChartResponse(BaseModel):
+    """Indodax OHLCV chart data with transaction markers and average buy price line."""
+
+    symbol: str
+    chart_symbol: str
+    resolution: str
+    candles: list[CandlePoint]
+    live_price: Optional[float] = None
+    avg_buy_price: Optional[float] = None
+    transactions: list[SpotTransactionOut] = []

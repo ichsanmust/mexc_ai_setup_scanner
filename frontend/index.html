@@ -123,6 +123,7 @@
 
       <button id="btn-run-scan" class="btn btn-primary">Run Scan Now</button>
       <button type="button" id="btn-stop-scan" class="btn btn-danger hidden" title="Hentikan scan yang sedang berjalan">Stop Scan</button>
+      <a href="/spot" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" title="Buka halaman Spot Portfolio &amp; DCA Tracker (Indodax IDR) di tab baru">Spot &#8599;</a>
 
       <button type="button" id="btn-toggle-theme" class="btn btn-secondary btn-icon-toggle" title="Ganti ke mode gelap" aria-label="Ganti tema tampilan" aria-pressed="false"></button>
 
@@ -137,6 +138,14 @@
           <span class="topbar-menu-caret" aria-hidden="true">&#9662;</span>
         </button>
         <div class="topbar-menu-panel hidden" id="topbar-menu-panel" role="menu" aria-label="Menu Tambahan">
+          <div class="topbar-menu-user" id="topbar-menu-user">
+            <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+            <span>User: <strong id="topbar-menu-username">-</strong></span>
+          </div>
+          <div class="topbar-menu-sep" role="separator"></div>
           <div class="topbar-menu-group-label">Konfigurasi &amp; Referensi</div>
           <button type="button" class="topbar-menu-item" data-view-tab="settings" role="menuitem" aria-selected="false">
             <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -145,6 +154,15 @@
             </svg>
             <span class="topbar-menu-item-label">Settings &amp; AI</span>
           </button>
+          <a href="/spot" target="_blank" rel="noopener noreferrer" class="topbar-menu-item" role="menuitem" title="Buka halaman terpisah: Spot Portfolio &amp; DCA Tracker (Indodax IDR)">
+            <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M12 7v10"></path>
+              <path d="M15 9.5a2.5 2.5 0 0 0-5 0c0 2 5 1.5 5 4a2.5 2.5 0 0 1-5 0"></path>
+            </svg>
+            <span class="topbar-menu-item-label">Spot Portfolio (IDR)</span>
+            <span class="topbar-menu-ext" aria-hidden="true">&#8599;</span>
+          </a>
           <a href="/flow" class="topbar-menu-item" role="menuitem" title="Buka halaman terpisah: diagram Alur Scan &amp; Audit Prompt">
             <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>

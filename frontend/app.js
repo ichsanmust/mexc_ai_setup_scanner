@@ -126,6 +126,10 @@ function setAuthSession(token, username) {
   if (logoutBtn) {
     logoutBtn.title = username ? `Keluar dari akun (${username})` : "Keluar dari akun";
   }
+  const menuUserEl = document.getElementById("topbar-menu-username");
+  if (menuUserEl) {
+    menuUserEl.textContent = username || "-";
+  }
 }
 
 function clearAuthSession() {
@@ -134,6 +138,10 @@ function clearAuthSession() {
     localStorage.removeItem(AUTH_USER_KEY);
   } catch (_err) {
     // ignore storage errors
+  }
+  const menuUserEl = document.getElementById("topbar-menu-username");
+  if (menuUserEl) {
+    menuUserEl.textContent = "-";
   }
 }
 

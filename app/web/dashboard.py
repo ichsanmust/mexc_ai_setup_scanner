@@ -61,6 +61,7 @@ from ..scanner.mexc_private import MexcPrivateClient, MexcPrivateError, mask_api
 from ..scanner.mexc_public import INTERVAL_SECONDS_MAP, MexcPublicClient
 from ..scanner.mexc_ws_private import mexc_private_ws_client
 from ..scanner.mexc_ws_public import ALLOWED_KLINE_INTERVALS, mexc_public_ws_relay
+from .spot_routes import router as spot_router
 from .ws_manager import ws_manager
 from ..seed import sync_builtin_prompts
 from ..schemas import (
@@ -966,6 +967,7 @@ app = FastAPI(
     description="Local Crypto Futures setup scanner & manual execution tracker with AI analysis",
     lifespan=lifespan,
 )
+app.include_router(spot_router)
 
 PUBLIC_API_PATHS = {
     "/api/health",
@@ -4690,3 +4692,12 @@ def serve_flow_page():
     if flow_file.exists():
         return FileResponse(str(flow_file), headers={"Cache-Control": "no-store"})
     raise HTTPException(status_code=404, detail="Halaman /flow tidak ditemukan.")
+
+
+@app.get("/spot", include_in_schema=False)
+def serve_spot_page():
+    """Serve Spot Portfolio & DCA Tracker page (Indodax IDR)."""
+    spot_file = FRONTEND_DIR / "spot.html"
+    if spot_file.exists():
+        return FileResponse(str(spot_file), headers={"Cache-Control": "no-store"})
+    raise HTTPException(status_code=404, detail="Halaman /spot tidak ditemukan.")

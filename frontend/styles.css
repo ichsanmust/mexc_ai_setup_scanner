@@ -160,6 +160,18 @@ button, a, .btn, .nav-tab, .btn-chip {
   gap: 2px;
   z-index: 80;
 }
+.topbar-menu-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.topbar-menu-user strong {
+  color: var(--text);
+  font-weight: 700;
+}
 .topbar-menu-group-label {
   padding: 6px 10px 4px;
   font-size: 10.5px;

@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spot Portfolio &amp; DCA Tracker — Indodax IDR</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261207s" />
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    .spot-auth-gate {
+      max-width: 440px;
+      margin: 90px auto;
+      padding: 28px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow-md);
+      text-align: center;
+    }
+    .spot-auth-gate h2 { margin: 0 0 8px; font-size: 20px; }
+    .spot-auth-gate p { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+    .spot-main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 18px 24px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .spot-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .spot-kpi-card {
+      background: var(--panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .spot-kpi-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .spot-kpi-value {
+      font-size: 20px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+    .spot-kpi-sub {
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .spot-card {
+      background: var(--panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 16px 18px;
+      box-shadow: var(--shadow-sm);
+    }
+    .spot-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .spot-card-head h2 {
+      margin: 0;
+      font-size: 15.5px;
+      font-weight: 700;
+    }
+    .spot-asset-chips {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .spot-asset-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .spot-asset-chip:hover {
+      border-color: var(--accent);
+    }
+    .spot-asset-chip.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .spot-asset-chip.active .chip-sub {
+      color: rgba(255, 255, 255, 0.88);
+    }
+    .chip-sub {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .spot-chart-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .spot-chart-controls select,
+    .spot-chart-controls input {
+      padding: 6px 10px;
+      border: 1px solid var(--input-border);
+      border-radius: 6px;
+      background: var(--input-bg);
+      color: var(--text);
+      font-size: 12.5px;
+    }
+    .spot-tf-group {
+      display: inline-flex;
+      align-items: center;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .spot-tf-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .spot-tf-btn:hover {
+      color: var(--text);
+      background: var(--panel-hover);
+    }
+    .spot-tf-btn.active {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .spot-chart-meta {
+      display: flex;
+      gap: 18px;
+      flex-wrap: wrap;
+      padding: 8px 12px;
+      margin-bottom: 10px;
+      border-radius: 8px;
+      background: var(--panel-2);
+      border: 1px solid var(--border-subtle);
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .spot-chart-meta-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .spot-chart-meta-item .lbl { color: var(--muted); }
+    #spot-chart-container {
+      width: 100%;
+      height: 430px;
+      position: relative;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--border-subtle);
+    }
+    .spot-chart-loading {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: rgba(255, 255, 255, 0.72);
+      backdrop-filter: blur(2px);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+    }
+    [data-theme="dark"] .spot-chart-loading {
+      background: rgba(24, 25, 26, 0.75);
+    }
+    .spot-chart-loading.hidden {
+      display: none;
+    }
+    .spot-chart-tooltip {
+      position: absolute;
+      z-index: 25;
+      pointer-events: none;
+      min-width: 210px;
+      max-width: 290px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-md);
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    .spot-chart-tooltip.hidden {
+      display: none;
+    }
+    .spot-chart-rings-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 12;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .spot-tx-ring {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      margin-left: -7px;
+      margin-top: -7px;
+      border-radius: 50%;
+      background: transparent;
+      box-sizing: border-box;
+      pointer-events: none;
+      transition: transform 0.12s ease;
+    }
+    .spot-tx-ring.is-buy {
+      border: 2px solid #2563eb;
+      box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.25);
+    }
+    .spot-tx-ring.is-sell {
+      border: 2px solid #f97316;
+      box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.25);
+    }
+    .spot-tx-ring.is-hovered {
+      transform: scale(1.22);
+    }
+    .spot-tt-item + .spot-tt-item {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border-subtle);
+    }
+    .spot-tt-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .spot-tt-time {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .spot-tt-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .spot-tt-lbl {
+      color: var(--muted);
+    }
+    .spot-tt-note {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--muted);
+      font-style: italic;
+    }
+    .spot-spinner {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent);
+      animation: spotSpin 0.75s linear infinite;
+    }
+    .spot-icon-btn {
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .spot-user-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border-subtle);
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .spot-user-pill strong {
+      color: var(--text);
+      font-weight: 700;
+    }
+    .spot-user-pill svg {
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .spot-icon-btn.is-spinning svg {
+      animation: spotSpin 0.75s linear infinite;
+    }
+    @keyframes spotSpin {
+      to { transform: rotate(360deg); }
+    }
+    .spot-sim-bar {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: var(--panel-2);
+      border: 1px dashed var(--border);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+    }
+    .spot-sim-bar input {
+      width: 155px;
+      padding: 6px 9px;
+      border: 1px solid var(--input-border);
+      border-radius: 6px;
+      background: var(--input-bg);
+      color: var(--text);
+      font-size: 12.5px;
+    }
+    .spot-sim-result {
+      font-weight: 600;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    .spot-table-wrap {
+      overflow-x: auto;
+    }
+    .spot-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    .spot-table th,
+    .spot-table td {
+      padding: 9px 10px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-subtle);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .spot-table th {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--muted);
+      background: var(--panel-2);
+    }
+    .spot-table td.notes-cell {
+      white-space: normal;
+      min-width: 140px;
+      max-width: 260px;
+      color: var(--muted);
+    }
+    .spot-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 200;
+      padding: 16px;
+    }
+    .spot-modal-backdrop.hidden { display: none; }
+    .spot-modal {
+      width: 100%;
+      max-width: 500px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+    }
+    .spot-modal-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .spot-modal-head h3 { margin: 0; font-size: 16px; }
+    .spot-modal-body {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .spot-form-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .spot-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .spot-field label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .spot-field input,
+    .spot-field select,
+    .spot-field textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--input-border);
+      border-radius: 6px;
+      background: var(--input-bg);
+      color: var(--text);
+      font-size: 13px;
+    }
+    .spot-modal-foot {
+      padding: 12px 18px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .spot-toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      background: #111827;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: var(--shadow-md);
+      z-index: 300;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    .spot-toast.show { opacity: 1; }
+    .spot-toast.error { background: var(--red); }
+    .badge-buy { background: rgba(37, 99, 235, 0.14); color: #2563eb; padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }
+    .badge-sell { background: rgba(249, 115, 22, 0.16); color: #ea580c; padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }
+    [data-theme="dark"] .badge-buy { background: rgba(59, 130, 246, 0.2); color: #60a5fa; }
+    [data-theme="dark"] .badge-sell { background: rgba(251, 146, 60, 0.2); color: #fb923c; }
+    @media (max-width: 960px) {
+      .spot-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .spot-main { padding: 14px 12px 32px; }
+    }
+    @media (max-width: 600px) {
+      .spot-kpi-grid { grid-template-columns: 1fr; }
+      .spot-form-row { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Auth Gate (shown if not logged in) -->
+  <div id="spot-auth-gate" class="spot-auth-gate hidden">
+    <h2>Login Diperlukan</h2>
+    <p>Halaman <strong>Spot Portfolio &amp; DCA Tracker</strong> dilindungi akun aplikasi ini. Silakan login terlebih dahulu di halaman utama.</p>
+    <a href="/" class="btn btn-primary">Kembali ke Halaman Login</a>
+  </div>
+
+  <!-- Main Spot App (hidden until auth verified) -->
+  <div id="spot-app" class="hidden">
+    <header class="topbar">
+      <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+        <a href="/" class="btn btn-secondary btn-sm" title="Kembali ke Dashboard Scanner Futures">&larr; Dashboard</a>
+        <div>
+          <div style="font-size:16px;font-weight:700;line-height:1.2;">Spot Portfolio &amp; DCA Tracker</div>
+          <div class="subtitle-sm">Indodax IDR &bull; Multi-Asset Avg Buy &amp; Chart Markers</div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span id="spot-user-pill" class="spot-user-pill" title="Akun yang sedang masuk">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <span>User: <strong id="spot-user-name">-</strong></span>
+        </span>
+        <button type="button" id="btn-spot-theme" class="btn btn-secondary btn-sm spot-icon-btn" title="Ganti tema terang/gelap" aria-label="Ganti tema terang/gelap"></button>
+        <button type="button" id="btn-spot-refresh" class="btn btn-secondary btn-sm spot-icon-btn" title="Refresh data Spot &amp; Chart" aria-label="Refresh data Spot &amp; Chart">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <polyline points="1 20 1 14 7 14"></polyline>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+          </svg>
+        </button>
+        <button type="button" id="btn-spot-export-csv" class="btn btn-secondary btn-sm">Export CSV</button>
+        <button type="button" id="btn-spot-add-tx" class="btn btn-primary btn-sm">+ Catat Transaksi</button>
+      </div>
+    </header>
+
+    <main class="spot-main">
+      <!-- KPI Summary Cards -->
+      <section class="spot-kpi-grid">
+        <div class="spot-kpi-card">
+          <div class="spot-kpi-label">Total Modal Aktif</div>
+          <div class="spot-kpi-value" id="kpi-cost-basis">Rp 0</div>
+          <div class="spot-kpi-sub" id="kpi-assets-count">0 aset aktif</div>
+        </div>
+        <div class="spot-kpi-card">
+          <div class="spot-kpi-label">Nilai Portofolio Sekarang</div>
+          <div class="spot-kpi-value" id="kpi-current-value">Rp 0</div>
+          <div class="spot-kpi-sub" id="kpi-usdt-rate">Kurs USDT/IDR: -</div>
+        </div>
+        <div class="spot-kpi-card">
+          <div class="spot-kpi-label">Unrealized PNL (Floating)</div>
+          <div class="spot-kpi-value" id="kpi-upnl">Rp 0</div>
+          <div class="spot-kpi-sub" id="kpi-upnl-pct">0.00%</div>
+        </div>
+        <div class="spot-kpi-card">
+          <div class="spot-kpi-label">Realized PNL &amp; Total Fee</div>
+          <div class="spot-kpi-value" id="kpi-rpnl">Rp 0</div>
+          <div class="spot-kpi-sub" id="kpi-fee">Total Fee: Rp 0</div>
+        </div>
+      </section>
+
+      <!-- Chart + Markers + Avg Buy Line + DCA Simulator -->
+      <section class="spot-card">
+        <div class="spot-card-head">
+          <h2>Chart &amp; Titik Pembelian (Indodax)</h2>
+          <div class="spot-chart-controls">
+            <input type="text" id="spot-chart-symbol-input" list="indodax-pairs-datalist" value="BTCIDR" placeholder="Pair misal BTCIDR" style="width:125px;font-weight:600;text-transform:uppercase;" />
+            <datalist id="indodax-pairs-datalist"></datalist>
+            <select id="spot-chart-quote-mode" title="Tampilan harga chart">
+              <option value="IDR" selected>Chart IDR</option>
+              <option value="USDT">Chart USDT</option>
+            </select>
+            <div class="spot-tf-group" id="spot-chart-tf-group" role="group" aria-label="Pilih timeframe chart">
+              <button type="button" class="spot-tf-btn" data-tf="1">1m</button>
+              <button type="button" class="spot-tf-btn" data-tf="15">15m</button>
+              <button type="button" class="spot-tf-btn" data-tf="30">30m</button>
+              <button type="button" class="spot-tf-btn" data-tf="60">1H</button>
+              <button type="button" class="spot-tf-btn" data-tf="240">4H</button>
+              <button type="button" class="spot-tf-btn active" data-tf="1D">1D</button>
+              <button type="button" class="spot-tf-btn" data-tf="3D">3D</button>
+              <button type="button" class="spot-tf-btn" data-tf="1W">1W</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="spot-asset-chips" class="spot-asset-chips"></div>
+
+        <div class="spot-chart-meta" id="spot-chart-meta">
+          <div class="spot-chart-meta-item"><span class="lbl">Pair:</span> <strong id="meta-pair">BTCIDR</strong></div>
+          <div class="spot-chart-meta-item"><span class="lbl">Harga Live:</span> <strong id="meta-live">-</strong></div>
+          <div class="spot-chart-meta-item"><span class="lbl">Avg Buy:</span> <strong id="meta-avg-buy" style="color:var(--amber);">-</strong></div>
+          <div class="spot-chart-meta-item"><span class="lbl">Qty Dipegang:</span> <strong id="meta-held">-</strong></div>
+          <div class="spot-chart-meta-item"><span class="lbl">Floating PNL:</span> <strong id="meta-upnl">-</strong></div>
+        </div>
+
+        <div id="spot-chart-container">
+          <div id="spot-chart-rings-layer" class="spot-chart-rings-layer"></div>
+          <div id="spot-chart-loading" class="spot-chart-loading hidden">
+            <div class="spot-spinner"></div>
+            <span id="spot-chart-loading-text">Memuat chart...</span>
+          </div>
+          <div id="spot-chart-tooltip" class="spot-chart-tooltip hidden"></div>
+        </div>
+
+        <!-- Averaging Down / DCA Simulator -->
+        <div class="spot-sim-bar">
+          <strong>Simulasi Beli / Averaging Down:</strong>
+          <label>Nominal (IDR):
+            <input type="text" inputmode="numeric" id="sim-buy-idr" placeholder="misal 2.000.000" />
+          </label>
+          <label>Di Harga (IDR):
+            <input type="text" inputmode="decimal" id="sim-buy-price" placeholder="Otomatis harga live" />
+          </label>
+          <button type="button" id="btn-sim-clear" class="btn btn-secondary btn-sm">Reset</button>
+          <span id="sim-result" class="spot-sim-result"></span>
+        </div>
+      </section>
+
+      <!-- Holdings Summary Table (Multi-Asset) -->
+      <section class="spot-card">
+        <div class="spot-card-head">
+          <h2>Ringkasan Aset Spot</h2>
+        </div>
+        <div class="spot-table-wrap">
+          <table class="spot-table">
+            <thead>
+              <tr>
+                <th>Aset</th>
+                <th>Qty Dipegang</th>
+                <th>Avg Buy (IDR)</th>
+                <th>Avg Buy (USDT)</th>
+                <th>Harga Live (IDR)</th>
+                <th>Modal Aktif</th>
+                <th>Nilai Sekarang</th>
+                <th>Unrealized PNL</th>
+                <th>Realized PNL</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="spot-holdings-tbody">
+              <tr><td colspan="10" class="empty-cell">Belum ada data transaksi spot.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Transaction History Ledger -->
+      <section class="spot-card">
+        <div class="spot-card-head">
+          <h2>Riwayat Transaksi Spot</h2>
+          <div class="spot-chart-controls">
+            <select id="spot-tx-filter-symbol">
+              <option value="ALL">Semua Aset</option>
+            </select>
+            <select id="spot-tx-filter-side">
+              <option value="ALL">Semua Tipe</option>
+              <option value="BUY">BUY saja</option>
+              <option value="SELL">SELL saja</option>
+            </select>
+          </div>
+        </div>
+        <div class="spot-table-wrap">
+          <table class="spot-table">
+            <thead>
+              <tr>
+                <th>Waktu (WIB)</th>
+                <th>Aset</th>
+                <th>Tipe</th>
+                <th>Harga (IDR)</th>
+                <th>Jumlah Koin</th>
+                <th>Total (IDR)</th>
+                <th>Fee (IDR)</th>
+                <th>Catatan</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="spot-tx-tbody">
+              <tr><td colspan="9" class="empty-cell">Belum ada transaksi tercatat. Klik "+ Catat Transaksi" untuk mulai.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Add / Edit Transaction Modal -->
+  <div id="spot-tx-modal" class="spot-modal-backdrop hidden">
+    <div class="spot-modal" role="dialog" aria-modal="true" aria-labelledby="spot-tx-modal-title">
+      <div class="spot-modal-head">
+        <h3 id="spot-tx-modal-title">Catat Transaksi Spot</h3>
+        <button type="button" id="btn-spot-modal-close" class="btn btn-secondary btn-sm">&times;</button>
+      </div>
+      <form id="spot-tx-form">
+        <input type="hidden" id="tx-edit-id" value="" />
+        <div class="spot-modal-body">
+          <div class="spot-form-row">
+            <div class="spot-field">
+              <label for="tx-symbol">Pair / Aset (Indodax IDR)</label>
+              <input type="text" id="tx-symbol" list="indodax-pairs-datalist" value="BTCIDR" required style="text-transform:uppercase;" placeholder="BTCIDR, ETHIDR, SOLIDR..." />
+            </div>
+            <div class="spot-field">
+              <label for="tx-side">Tipe Transaksi</label>
+              <select id="tx-side" required>
+                <option value="BUY" selected>BUY (Beli)</option>
+                <option value="SELL">SELL (Jual)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="spot-form-row">
+            <div class="spot-field">
+              <label for="tx-executed-at">Tanggal &amp; Jam (WIB)</label>
+              <input type="datetime-local" id="tx-executed-at" required />
+            </div>
+            <div class="spot-field">
+              <label for="tx-price-idr" style="display:flex;justify-content:space-between;align-items:center;">
+                <span>Harga per 1 Koin (IDR)</span>
+                <button type="button" id="btn-tx-use-live-price" style="border:none;background:none;color:var(--accent);font-size:11px;font-weight:600;cursor:pointer;padding:0;">Pakai Harga Live</button>
+              </label>
+              <input type="text" inputmode="decimal" id="tx-price-idr" required placeholder="misal 1.450.000.000" />
+            </div>
+          </div>
+
+          <div class="spot-form-row">
+            <div class="spot-field">
+              <label for="tx-total-idr">Total Nominal (IDR)</label>
+              <input type="text" inputmode="decimal" id="tx-total-idr" placeholder="misal 1.000.000" />
+            </div>
+            <div class="spot-field">
+              <label for="tx-quantity">Jumlah Koin (Qty)</label>
+              <input type="number" id="tx-quantity" min="0.0000000001" step="any" placeholder="Otomatis terhitung" />
+            </div>
+          </div>
+
+          <div class="spot-form-row">
+            <div class="spot-field">
+              <label for="tx-fee-idr">Fee Transaksi (IDR, opsional)</label>
+              <input type="text" inputmode="decimal" id="tx-fee-idr" value="0" placeholder="0" />
+            </div>
+            <div class="spot-field">
+              <label for="tx-exchange">Exchange</label>
+              <input type="text" id="tx-exchange" value="INDODAX" maxlength="32" />
+            </div>
+          </div>
+
+          <div class="spot-field">
+            <label for="tx-notes">Catatan (opsional)</label>
+            <textarea id="tx-notes" rows="2" placeholder="misal: DCA gajian, serok dip, TP sebagian..."></textarea>
+          </div>
+        </div>
+        <div class="spot-modal-foot">
+          <button type="button" id="btn-spot-modal-cancel" class="btn btn-secondary">Batal</button>
+          <button type="submit" id="btn-spot-modal-save" class="btn btn-primary">Simpan Transaksi</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="spot-toast" class="spot-toast"></div>
+  <script src="/static/spot.js?v=20261207g"></script>
+</body>
+</html>

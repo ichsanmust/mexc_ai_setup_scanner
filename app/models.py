@@ -403,3 +403,37 @@ class OrderExecution(Base):
             except (TypeError, ValueError):
                 pass
         return None
+
+
+class SpotTransaction(Base):
+    """Manual Spot crypto buy/sell transaction ledger (multi-asset, IDR-denominated for Indodax DCA tracking)."""
+
+    __tablename__ = "spot_transactions"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    user_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    symbol: Mapped[str] = mapped_column(String(24), nullable=False, index=True)  # e.g. BTCIDR, ETHIDR
+    base_asset: Mapped[str] = mapped_column(String(16), nullable=False, index=True)  # e.g. BTC, ETH
+    quote_asset: Mapped[str] = mapped_column(String(16), default="IDR", nullable=False)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)  # BUY | SELL
+    executed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+
+    price_idr: Mapped[Decimal] = mapped_column(Numeric(24, 4), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(24, 10), nullable=False)
+    total_idr: Mapped[Decimal] = mapped_column(Numeric(24, 2), nullable=False)
+    fee_idr: Mapped[Decimal] = mapped_column(Numeric(20, 2), default=Decimal("0"), nullable=False)
+
+    exchange: Mapped[str] = mapped_column(String(32), default="INDODAX", nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("idx_spot_tx_symbol_executed", "symbol", "executed_at"),
+    )
