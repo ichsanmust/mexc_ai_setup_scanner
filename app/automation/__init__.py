@@ -37,6 +37,7 @@ from .scheduler import (
     position_manager_background_loop,
     run_position_manager_cycle,
 )
+from .setup_sync import sync_setup_from_paper_position, sync_setup_skipped_by_ai
 from .risk_engine import (
     EntryRiskRequest,
     HardRiskEngine,

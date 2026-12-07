@@ -885,6 +885,19 @@
             <button type="button" id="btn-close-setting-info" class="btn-icon">&times;</button>
           </div>
 
+          <div id="cfg-automation-override-banner" class="auto-override-banner hidden">
+            <div class="auto-override-banner-body">
+              <div class="auto-override-banner-title">
+                <span>AI Automation Sedang Aktif</span>
+                <span id="cfg-automation-mode-pill" class="auto-hint-pill is-mode">PAPER</span>
+              </div>
+              <p id="cfg-automation-banner-desc" class="auto-override-banner-desc">
+                Posisi yang dikelola AI Automation memakai <strong>PaperBroker / AI Position Manager</strong> sebagai sumber kebenaran tunggal dan otomatis menyinkronkan status &amp; live PnL ke Trade Setup. Setting bertanda <strong>Fallback Manual</strong> hanya berlaku untuk setup manual, sedangkan <strong>Saran OFF</strong> aman dimatikan untuk hemat resource background.
+              </p>
+            </div>
+            <a href="/automation" class="btn btn-secondary btn-xs" style="white-space: nowrap; text-decoration: none;">Buka AI Automation &rarr;</a>
+          </div>
+
           <div class="scanner-settings-section">
             <h3>
               Mode Scanner &amp; Jadwal
@@ -913,6 +926,7 @@
                   <label for="cfg-tracker-mode">
                     Mode Tracker
                     <button type="button" class="info-btn" data-info-title="Mode Tracker" data-info="Live (WS): memantau harga setup aktif & event order/posisi MEXC secara realtime lewat WebSocket, dengan Tracker Interval tetap aktif sebagai safety-net rekonsiliasi REST. Interval REST Saja: hanya mengecek berkala sesuai Tracker Interval (detik).">i</button>
+                    <span class="auto-hint-pill is-fallback auto-active-only hidden" title="Posisi yang dikelola AI Automation otomatis dilewati oleh Tracker agar tidak bentrok. Setting ini hanya aktif sebagai fallback untuk setup manual.">Fallback Manual</span>
                   </label>
                   <select id="cfg-tracker-mode">
                     <option value="LIVE" selected>Live (WS + Safety Interval)</option>
@@ -923,6 +937,7 @@
                   <label for="cfg-tracker-interval">
                     Tracker Interval (Detik)
                     <button type="button" class="info-btn" data-info-title="Tracker Interval (Detik)" data-info="Seberapa sering background tracker memeriksa harga live MEXC untuk mengubah status setup OPEN menjadi HIT_TP, HIT_SL, atau EXPIRED (juga menjadi interval rekonsiliasi & fallback pada mode Live WS). Default: 60 detik.">i</button>
+                    <span class="auto-hint-pill is-fallback auto-active-only hidden" title="Setup yang dikelola AI Automation dipantau oleh Position Manager Poll di /automation.">Fallback Manual</span>
                   </label>
                   <input id="cfg-tracker-interval" type="number" min="15" max="3600" value="60" />
                 </div>
@@ -930,6 +945,7 @@
                   <label for="cfg-bep-suggest-tp-pct">
                     Saran SL&rarr;BEP (% to TP)
                     <button type="button" class="info-btn" data-info-title="Saran SL ke BEP (% to TP)" data-info="Persentase progres menuju TP (0–95%) untuk memicu penanda, notifikasi, dan saran memindahkan SL ke BEP pada posisi yang sudah Entry (ENTRY_HIT, EXTENDED, MANUAL_TAKEN). Isi 0 untuk menonaktifkan.">i</button>
+                    <span class="auto-hint-pill is-fallback auto-active-only hidden" title="Untuk posisi AI Automation, geser SL ke BEP & Partial TP diatur dinamis oleh AI Position Manager.">Fallback Manual</span>
                   </label>
                   <input id="cfg-bep-suggest-tp-pct" type="number" min="0" max="95" value="50" />
                 </div>
@@ -941,8 +957,12 @@
                     <span>
                       <strong>Auto Cek Invalidasi Setup</strong> (Gratis / Non-AI)
                       <button type="button" class="info-btn" data-info-title="Auto Cek Invalidasi Setup" data-info="Mengecek otomatis setup aktif (OPEN, ENTRY_HIT, EXTENDED, MANUAL_TAKEN) terhadap level invalidasi, Stop Loss, dan pembalikan tren HTF/LTF menggunakan candle live MEXC tanpa biaya token AI. Berjalan di loop terpisah dari Tracker.">i</button>
+                      <span class="auto-hint-pill is-suggest-off auto-active-only hidden" title="AI Position Manager di background sudah memantau invalidasi & BTC Shock secara real-time.">Saran OFF saat AI Aktif</span>
                     </span>
                   </label>
+                  <small class="auto-field-hint auto-active-only hidden">
+                    AI Position Manager (Background) sudah memantau invalidasi + BTC Shock pada posisi aktif. Disarankan <strong>OFF</strong> agar hemat proses background &amp; request MEXC (kecuali Anda juga memantau setup manual).
+                  </small>
                 </div>
                 <div>
                   <label for="cfg-invalidation-check-interval">
@@ -1117,6 +1137,9 @@
                 <button type="button" class="info-btn" data-info-title="Pre-Filter & Risk Guard" data-info="Filter deterministik di Python sebelum dan sesudah memanggil AI untuk menghemat token serta menjaga kualitas setup.">i</button>
               </h4>
               <div id="cfg-risk-mode-notice" class="settings-mode-notice hidden"></div>
+              <div id="cfg-risk-auto-notice" class="settings-mode-notice auto-active-only hidden" style="margin-top: 6px; background: rgba(59, 130, 246, 0.1); border-color: rgba(59, 130, 246, 0.32);">
+                <strong>Info AI Automation:</strong> <em>Min AI Confidence</em>, <em>SL Cooldown</em>, &amp; <em>Maks Pair Aktif Searah</em> di sini hanya berlaku sebagai <strong>pre-filter awal Scanner</strong>. Batas risiko final tetap dikunci oleh <strong>Hard Risk Engine</strong> di halaman <code>/automation</code>.
+              </div>
               <div class="field-grid-2">
                 <div id="wrap-cfg-min-vol">
                   <label for="cfg-min-vol">
@@ -1194,8 +1217,12 @@
                   <span>
                     <strong>AI Second-Opinion / Critic (Tahap 2)</strong>
                     <button type="button" class="info-btn" data-info-title="AI Second-Opinion / Critic" data-info="Menjalankan verifikasi AI tahap ke-2 (Devil's Advocate) khusus pada kandidat yang sudah lolos LONG/SHORT untuk menyaring cacat fatal (dekat S/R makro, choppy, spread lebar, atau funding/OI berlawanan) sebelum disimpan.">i</button>
+                    <span class="auto-hint-pill is-suggest-off auto-active-only hidden" title="Entry Approval Agent di /automation sudah mengevaluasi kualitas setup + BTC + portfolio.">Saran OFF saat AI Aktif</span>
                   </span>
                 </label>
+                <small class="auto-field-hint auto-active-only hidden">
+                  Entry Approval Agent di <code>/automation</code> sudah menjadi gerbang verifikasi ke-2. Matikan Critic jika ingin menghemat token AI.
+                </small>
               </div>
               <div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border);">
                 <label class="checkbox-inline" style="margin-bottom: 8px;">
@@ -1203,6 +1230,7 @@
                   <span>
                     <strong>BTC Intraday Reversal Radar &amp; Gate (0 Token AI)</strong>
                     <button type="button" class="info-btn" data-info-title="BTC Intraday Reversal Radar & Gate" data-info="Memantau BTC_USDT 15m di background (berlaku di semua mode scan). Saat BTC mendadak balik arah kuat: (1) kirim alert Telegram + banner dashboard jika ada posisi/setup berlawanan, (2) tandai WARNING di Invalidation Checker Auto & AI, dan (3) tahan sementara setup trend/pullback/breakout baru melawan arus balik BTC.">i</button>
+                    <span class="auto-hint-pill is-keep-on auto-active-only hidden" title="Dipakai langsung oleh Entry Agent & Position Manager Critical untuk deteksi BTC Shock.">Saran Tetap ON</span>
                   </span>
                 </label>
                 <div class="form-grid">
@@ -1229,6 +1257,7 @@
                 MEXC Futures Trading &amp; Private API (DB Terenkripsi)
                 <button type="button" class="info-btn" data-info-title="MEXC Futures Trading & Private API" data-info="Disimpan 100% di database (tanpa fallback .env). API Key & API Secret dienkripsi dengan Fernet sebelum disimpan ke MySQL dan tidak pernah dikirim ulang dalam bentuk plaintext ke browser.">i</button>
               </h4>
+              <div id="cfg-mexc-auto-notice" class="settings-mode-notice auto-active-only hidden" style="margin-bottom: 8px; background: rgba(59, 130, 246, 0.1); border-color: rgba(59, 130, 246, 0.32);"></div>
               <label class="checkbox-inline" style="margin-bottom: 6px;">
                 <input id="cfg-mexc-private-enabled" type="checkbox" checked />
                 <span>

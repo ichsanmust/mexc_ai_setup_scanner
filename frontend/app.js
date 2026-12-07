@@ -4587,11 +4587,60 @@ async function saveStrategyForm() {
   }
 }
 
+function syncAutomationOverrideNotices(autoCfg) {
+  const banner = document.getElementById("cfg-automation-override-banner");
+  const modePill = document.getElementById("cfg-automation-mode-pill");
+  const bannerDesc = document.getElementById("cfg-automation-banner-desc");
+  const mexcNotice = document.getElementById("cfg-mexc-auto-notice");
+  const mode = String(autoCfg?.mode || "OFF").toUpperCase();
+  const isActive = Boolean(autoCfg?.enabled) && mode !== "OFF";
+
+  document.querySelectorAll(".auto-active-only").forEach((el) => {
+    el.classList.toggle("hidden", !isActive);
+  });
+  if (banner) {
+    banner.classList.toggle("hidden", !isActive);
+  }
+  if (!isActive) return;
+
+  const modeLabel =
+    mode === "PAPER"
+      ? "PAPER (Virtual)"
+      : mode === "SEMI_AUTO"
+      ? "SEMI-AUTO (Approval)"
+      : mode === "LIVE"
+      ? "LIVE (Guarded)"
+      : mode;
+
+  if (modePill) {
+    modePill.textContent = modeLabel;
+  }
+  if (bannerDesc) {
+    if (mode === "LIVE") {
+      bannerDesc.innerHTML =
+        "Posisi yang dikelola AI Automation memakai <strong>MEXC Live + AI Position Manager</strong> sebagai sumber kebenaran tunggal dan otomatis menyinkronkan status &amp; live PnL ke Trade Setup. Setting bertanda <strong>Fallback Manual</strong> hanya berlaku untuk setup manual, sedangkan <strong>Saran OFF</strong> aman dimatikan untuk hemat resource &amp; token.";
+    } else {
+      bannerDesc.innerHTML =
+        "Posisi yang dikelola AI Automation memakai <strong>PaperBroker + AI Position Manager</strong> sebagai sumber kebenaran tunggal dan otomatis menyinkronkan status &amp; live PnL ke Trade Setup. Setting bertanda <strong>Fallback Manual</strong> hanya berlaku untuk setup manual, sedangkan <strong>Saran OFF</strong> aman dimatikan untuk hemat resource &amp; token.";
+    }
+  }
+  if (mexcNotice) {
+    if (mode === "PAPER") {
+      mexcNotice.innerHTML =
+        "<strong>Mode PAPER (Virtual) Aktif:</strong> AI Automation <strong>tidak</strong> mengirim order ke akun MEXC. Batas <em>Max Risk / Margin / Leverage</em> di sini hanya berlaku untuk order manual (dan menjadi batas atas ganda saat nanti masuk mode LIVE).";
+    } else {
+      mexcNotice.innerHTML =
+        `<strong>Mode ${escapeHtml(modeLabel)} Aktif:</strong> <em>Max Risk (USDT)</em> di sini berfungsi sebagai <strong>double-cap</strong> (batas atas ganda) bersama Hard Risk Engine di <code>/automation</code>. Order manual dengan rule statis (TP50/BEP) tetap dilewati oleh AI Position Manager agar tidak bentrok.`;
+    }
+  }
+}
+
 async function loadAIModalData(syncFilterToActiveProvider = false) {
-  const [data, scannerCfg, stratList] = await Promise.all([
+  const [data, scannerCfg, stratList, autoCfg] = await Promise.all([
     apiRequest("/api/ai/models"),
     apiRequest("/api/scanner/settings"),
     apiRequest("/api/strategies"),
+    apiRequest("/api/automation/config").catch(() => null),
   ]);
   const cfg = data.settings;
   state.aiModels = data.models || [];
@@ -4599,6 +4648,7 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   state.scannerSettings = scannerCfg;
   state.strategies = stratList || [];
   renderStrategyFilterDropdown();
+  syncAutomationOverrideNotices(autoCfg);
 
   const pairMode = String(scannerCfg.pair_selection_mode || "TOP_N").toUpperCase();
   const pairModeRadio = document.querySelector(`input[name="pair_selection_mode"][value="${pairMode}"]`);

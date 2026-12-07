@@ -21,6 +21,7 @@ from .risk_engine import (
     persist_circuit_event_if_needed,
     record_ai_decision_log,
 )
+from .setup_sync import sync_setup_skipped_by_ai
 
 log = logging.getLogger(__name__)
 
@@ -163,6 +164,14 @@ class ExecutionRouter:
 
         if not risk_res.allowed:
             persist_circuit_event_if_needed(db, risk_res)
+            if mode in ("PAPER", "SEMI_AUTO") and setup_id:
+                sync_setup_skipped_by_ai(
+                    db,
+                    setup_id,
+                    reason=f"Risk Engine REJECTED: {risk_res.reason}",
+                    event="AI_RISK_REJECTED",
+                    now=ref_now,
+                )
             log_row = record_ai_decision_log(
                 db,
                 decision_type="ENTRY",

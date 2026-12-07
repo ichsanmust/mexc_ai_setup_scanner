@@ -11,7 +11,7 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import OrderExecution, TradeSetup, utcnow
+from ..models import AutomationConfig, OrderExecution, PaperPosition, TradeSetup, utcnow
 from ..scanner.mexc_private import MexcPrivateClient, MexcPrivateError
 from ..scanner.mexc_public import MexcPublicClient
 from ..web.ws_manager import ws_manager
@@ -1066,6 +1066,43 @@ async def _sync_mexc_orders_for_setups(
     return managed_ids
 
 
+def _get_automation_paper_managed_setup_ids(
+    db: Session,
+    open_setups: list[TradeSetup],
+) -> set[int]:
+    """Return setup IDs currently managed by AI Automation PaperBroker.
+
+    When AI Automation is enabled in PAPER or SEMI_AUTO mode, PaperBroker +
+    Position Manager act as the Single Source of Truth for linked setups and
+    push lifecycle transitions back to `trade_setups` via `setup_sync`.
+    Skipping those setups here prevents double tracking or conflicting status.
+    """
+    if not open_setups:
+        return set()
+    try:
+        cfg = db.query(AutomationConfig).first()
+    except Exception:
+        return set()
+    if not cfg or not cfg.enabled:
+        return set()
+    if str(cfg.mode or "").upper() not in ("PAPER", "SEMI_AUTO"):
+        return set()
+
+    open_ids = [s.id for s in open_setups if s.id is not None]
+    if not open_ids:
+        return set()
+
+    rows = (
+        db.query(PaperPosition.setup_id)
+        .filter(
+            PaperPosition.setup_id.in_(open_ids),
+            PaperPosition.status.in_(("PENDING", "OPEN", "PARTIAL")),
+        )
+        .all()
+    )
+    return {int(r[0]) for r in rows if r[0] is not None}
+
+
 async def check_open_setups(
     db: Session,
     mexc_client: MexcPublicClient,
@@ -1099,7 +1136,9 @@ async def check_open_setups(
         private_client=private_client,
     )
 
-    local_setups = [s for s in open_setups if s.id not in mexc_managed_ids]
+    paper_managed_ids = _get_automation_paper_managed_setup_ids(db, open_setups)
+    managed_ids = mexc_managed_ids | paper_managed_ids
+    local_setups = [s for s in open_setups if s.id not in managed_ids]
 
     oldest_by_symbol: dict[str, datetime] = {}
     for setup in local_setups:

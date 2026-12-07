@@ -9,6 +9,7 @@ from typing import Any, Optional
 from sqlalchemy.orm import Session
 
 from ..models import AutomationConfig, PaperOrder, PaperPosition, utcnow
+from .setup_sync import sync_setup_from_paper_position
 
 ACTIVE_PAPER_STATUSES = ("OPEN", "PARTIAL")
 
@@ -211,6 +212,7 @@ class PaperBroker:
                 )
             )
 
+        sync_setup_from_paper_position(db, pos, event_note=notes, now=ref_now)
         db.commit()
         db.refresh(pos)
         return pos, True
@@ -286,6 +288,13 @@ class PaperBroker:
                 created_at=ref_now,
             )
         )
+        sync_setup_from_paper_position(
+            db,
+            pos,
+            event_note=notes or f"Partial close {pct:g}% @ {fill_px:g}",
+            partial_closed=True,
+            now=ref_now,
+        )
         db.commit()
         db.refresh(pos)
         return pos
@@ -337,6 +346,13 @@ class PaperBroker:
                 notes=notes or f"Move SL {old_sl:g} -> {new_stop_loss:g}",
                 created_at=ref_now,
             )
+        )
+        sync_setup_from_paper_position(
+            db,
+            pos,
+            event_note=notes or f"Move SL {old_sl:g} -> {new_stop_loss:g}",
+            sl_moved=True,
+            now=ref_now,
         )
         db.commit()
         db.refresh(pos)
@@ -413,6 +429,12 @@ class PaperBroker:
                 created_at=ref_now,
             )
         )
+        sync_setup_from_paper_position(
+            db,
+            pos,
+            event_note=notes or f"Closed ({close_reason})",
+            now=ref_now,
+        )
         db.commit()
         db.refresh(pos)
         return pos
@@ -439,6 +461,7 @@ class PaperBroker:
         for order in pos.orders:
             if order.status == "PENDING":
                 order.status = "CANCELED"
+        sync_setup_from_paper_position(db, pos, event_note=f"Canceled ({reason})", now=ref_now)
         db.commit()
         db.refresh(pos)
         return pos
@@ -497,6 +520,7 @@ class PaperBroker:
                             order.fill_price = _d8(req_entry)
                             order.fee_usdt = _d8(entry_fee)
                             order.realized_pnl_usdt = _d8(-entry_fee)
+                    sync_setup_from_paper_position(db, pos, event_note=f"Limit terisi @ {req_entry:g}", now=ref_now)
                     db.commit()
                     stats["filled"] += 1
                 else:
@@ -547,6 +571,7 @@ class PaperBroker:
                 pos.last_mark_price = _d8(price)
                 pos.unrealized_pnl_usdt = _d8(_compute_raw_pnl(pos.direction, entry_px, float(price), rem_qty))
                 pos.updated_at = ref_now
+                sync_setup_from_paper_position(db, pos, now=ref_now)
                 db.commit()
                 stats["updated"] += 1
 

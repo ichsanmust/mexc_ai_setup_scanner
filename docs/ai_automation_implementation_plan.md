@@ -95,6 +95,7 @@ app/
 │   ├── position_manager.py      # AI Position Manager Agent (hold/partial/move SL/close)
 │   ├── execution_router.py      # Router eksekusi: PAPER vs APPROVAL vs LIVE + idempotency
 │   ├── paper_broker.py          # Simulasi eksekusi order, fee, slippage, & PnL virtual
+│   ├── setup_sync.py            # Single Source of Truth sync: Automation/Paper/Live -> trade_setups
 │   ├── reconciler.py            # Sinkronisasi state lokal DB vs posisi & order aktual di MEXC
 │   ├── scheduler.py             # Loop runner terpisah (Entry Loop, Position Loop, Reconcile Loop)
 │   └── telegram_bot.py          # Notifikasi aksi AI, approval buttons, & kill switch commands
@@ -251,11 +252,24 @@ Tambahan tabel yang perlu disiapkan di `app/models.py` dan `init_database.sql`:
 - [x] Bangun `reconciler.py` untuk sinkronisasi berkala DB vs MEXC (termasuk deteksi posisi orphan) & proteksi wajib *exchange-side hard SL*.
 - [x] Perluas integrasi menjadi Telegram Bot 2-arah (`telegram_bot.py`: approval buttons untuk mode `SEMI_AUTO`, dan emergency commands `/status`, `/pause`, `/resume`, `/close_all`).
 - [x] Tambahkan panel kontrol automasi & audit feed di `frontend/` (`/automation` dengan auto-refresh 10s + Dark/Light mode) serta halaman panduan (`/automation/guide`).
+- [x] **Unified Single Source of Truth (`app/automation/setup_sync.py`) + Anti-Bentrok `tracker.py`:** Setiap keputusan AI Automation di mode `PAPER` & `SEMI_AUTO` (`SKIP` / Risk `REJECTED` → `MANUAL_SKIPPED`, `PENDING` → `OPEN`, `OPEN`/`PARTIAL` → `ENTRY_HIT` + live PnL / `sl_bep_price` / `tp50_hit_at`, `CANCELED` → `MANUAL_SKIPPED`, `CLOSED` → `HIT_TP` / `HIT_SL` / `BEP` / `CLOSED_MANUAL_TP` / `CLOSED_MANUAL_CL`) otomatis memperbarui `trade_setups` & `status_history`, sementara `app/core/tracker.py` otomatis melewati (*skip*) setup yang sedang dikelola aktif oleh `PaperPosition` agar tidak terjadi double-tracking atau konflik status.
+
+### Sinkronisasi `trade_setups` ↔ AI Automation (Single Source of Truth per Mode)
+
+| Mode Automation | Sumber Kebenaran (Tracker Aktif) | Sinkronisasi ke `trade_setups` (Scanner/Chart/Dashboard) | Perilaku `app/core/tracker.py` |
+| :--- | :--- | :--- | :--- |
+| **`OFF`** | `tracker.py` (kline/ticker MEXC + `order_executions` manual) | Diperbarui penuh oleh `tracker.py` | Berjalan normal untuk semua setup |
+| **`PAPER`** | `PaperBroker` + AI Position Manager | Diperbarui real-time oleh `setup_sync.py` (termasuk `SKIP`/Risk Reject → `MANUAL_SKIPPED`) | Otomatis **skip** setup yang punya `PaperPosition` aktif (`PENDING`/`OPEN`/`PARTIAL`) |
+| **`SEMI_AUTO` (Approval — Paper)** | `PaperBroker` + AI Position Manager setelah user klik `[Approve]` | Sama seperti `PAPER`; jika user klik `[Reject]` atau AI `SKIP` → `MANUAL_SKIPPED` | Otomatis **skip** setup yang punya `PaperPosition` aktif |
+| **`SEMI_AUTO` (Approval — Live, Phase 6)** | `MexcPrivateClient` / `OrderExecution` + AI Position Manager setelah user `[Approve]` | Diperbarui lewat `setup_sync.py` + `OrderExecution` sync; jika user `[Reject]` / AI `SKIP` → `MANUAL_SKIPPED` | Otomatis **skip** local kline tracking untuk setup yang sudah ada `OrderExecution` aktif (`mexc_managed_ids`), serta skip rule statis TP50/BEP jika `auto_tp50_mode == "NONE"` |
+| **`LIVE` (Guarded, Phase 6)** | `MexcPrivateClient` / `OrderExecution` + AI Position Manager + `reconciler.py` | Diperbarui real-time lewat `setup_sync.py` & MEXC fill/close events (termasuk `SKIP`/Risk Reject → `MANUAL_SKIPPED`) | Hanya tracking setup manual/non-MEXC; seluruh setup dengan `OrderExecution` aktif diserahkan ke MEXC + AI Position Manager |
 
 ### Phase 6: Integrasi Live Execution & Rollout Bertahap (Belum Diaktifkan — Terkunci Aman)
 **Sisa Pekerjaan Teknis (Koding Saat Siap Masuk Live):**
-- [ ] Buka kunci `LIVE_EXECUTION_LOCKED` di `app/automation/execution_router.py` dan sambungkan `OPEN_ORDER` ke `MexcPrivateClient.submit_order()` + `order_sizing.py` (order tipe biasa: Entry + Hard SL + Hard TP penuh dengan `auto_tp50_mode = "NONE"`, proteksi ganda wajib: `automation_config.mode == "LIVE"` + `mexc_trading_enabled == True`, dan *double cap* risiko `min(equity * max_risk_per_trade_pct, mexc_max_risk_usdt)`).
-- [ ] **Aturan Anti-Bentrok (`1 posisi = 1 pengelola`):** AI Position Manager otomatis melewati (*skip*) order manual di `order_executions` yang memakai rule statis (`auto_tp50_mode` = `SL_BEP_ONLY` atau `TP50_AND_BEP`), sehingga rule statis `tracker.py` dan AI Position Manager tidak pernah saling menimpa.
+- [ ] Buka kunci `LIVE_EXECUTION_LOCKED` di `app/automation/execution_router.py` dan sambungkan `OPEN_ORDER` ke `MexcPrivateClient.submit_order()` + `order_sizing.py` (order tipe biasa: Entry + Hard SL + Hard TP penuh dengan `auto_tp50_mode = "NONE"`, proteksi ganda wajib: `automation_config.mode == "LIVE"` atau `SEMI_AUTO` target Live + `mexc_trading_enabled == True`, dan *double cap* risiko `min(equity * max_risk_per_trade_pct, mexc_max_risk_usdt)`).
+- [ ] **Aturan Anti-Bentrok (`1 posisi = 1 pengelola`):**
+  - AI Position Manager otomatis melewati (*skip*) order manual di `order_executions` yang memakai rule statis (`auto_tp50_mode` = `SL_BEP_ONLY` atau `TP50_AND_BEP`), sehingga rule statis `tracker.py` dan AI Position Manager tidak pernah saling menimpa.
+  - Perluas `app/automation/setup_sync.py` dengan helper `sync_setup_from_live_execution()` agar status `trade_setups` di mode `SEMI_AUTO (Live)` & `LIVE (Guarded)` selalu 100% sinkron dengan `OrderExecution` + hasil eksekusi MEXC (termasuk saat `SKIP`, Risk `REJECTED`, `REJECT` approval Telegram, `MOVE_SL`, `PARTIAL_CLOSE`, `CLOSE_NOW`, `CANCEL_ORDER`, maupun hit TP/SL di exchange).
 - [ ] Sambungkan aksi Position Manager ke `MexcPrivateClient` sekaligus **sinkronisasi status ke `order_executions` & `trade_setups` (Daftar Setup di menu Scanner)** + `status_history`:
   - `HOLD` → tidak ada panggilan ke MEXC (tetap dicatat di `ai_decision_logs`).
   - `MOVE_SL` → langsung update SL di MEXC (`change_stop_order_price()`) & perbarui `stop_loss` / `sl_bep_price` di DB.

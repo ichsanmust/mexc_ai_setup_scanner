@@ -26,6 +26,7 @@ from .config import get_or_create_automation_config, resolve_agent_llm_config
 from .execution_router import ExecutionOutcome, ExecutionRouter, build_idempotency_key
 from .portfolio_state import PortfolioStateSnapshot, build_portfolio_state
 from .risk_engine import clamp_position_size_multiplier, record_ai_decision_log
+from .setup_sync import sync_setup_skipped_by_ai
 
 log = logging.getLogger(__name__)
 
@@ -455,6 +456,14 @@ async def approve_and_route_setup(
     idem_key = f"scanner_setup:{setup.id}" if setup.id else build_idempotency_key("OPEN_ORDER", setup.symbol, now=ref_now)
 
     if ai_dec.decision != "OPEN_ORDER":
+        if mode in ("PAPER", "SEMI_AUTO") and setup.id:
+            sync_setup_skipped_by_ai(
+                db,
+                setup.id,
+                reason=f"Entry Agent SKIP: {ai_dec.reasoning}",
+                event="AI_ENTRY_SKIPPED",
+                now=ref_now,
+            )
         log_row = record_ai_decision_log(
             db,
             decision_type="ENTRY",
