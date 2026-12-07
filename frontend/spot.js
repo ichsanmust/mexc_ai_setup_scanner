@@ -468,7 +468,7 @@ function initSpotChart() {
 
   const chart = window.LightweightCharts.createChart(container, {
     width: container.clientWidth || 800,
-    height: 430,
+    height: container.clientHeight || 430,
     ...getChartThemeOptions(),
     crosshair: { mode: window.LightweightCharts.CrosshairMode.Normal },
     localization: {
@@ -563,7 +563,10 @@ function initSpotChart() {
   const ro = new ResizeObserver((entries) => {
     for (const entry of entries) {
       if (entry.contentRect.width > 0) {
-        chart.applyOptions({ width: Math.floor(entry.contentRect.width) });
+        chart.applyOptions({
+          width: Math.floor(entry.contentRect.width),
+          height: Math.floor(entry.contentRect.height || container.clientHeight || 360),
+        });
         scheduleRenderRingOverlay();
       }
     }

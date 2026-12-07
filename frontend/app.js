@@ -322,12 +322,20 @@ function showBtcReversalBanner(alert) {
     ? alert.affected_symbols.join(", ")
     : "-";
   const count = Number(alert.affected_count || 0);
+  const detectedAtStr = alert.detected_at
+    ? (() => {
+        const dtTxt = formatJakartaDateTime(alert.detected_at, false);
+        const relTxt = formatRelativeTimeId(alert.detected_at);
+        return relTxt ? `${dtTxt} (${relTxt})` : dtTxt;
+      })()
+    : "";
   const titleEl = document.getElementById("btc-reversal-banner-title");
   const msgEl = document.getElementById("btc-reversal-banner-msg");
   if (titleEl) {
+    const timeSuffix = detectedAtStr ? ` • Terpicu: ${detectedAtStr}` : "";
     titleEl.textContent = dir === "UP"
-      ? `⚠️ BTC Balik Arah NAIK (${priceStr}, ${moveStr})`
-      : `⚠️ BTC Balik Arah TURUN (${priceStr}, ${moveStr})`;
+      ? `⚠️ BTC Balik Arah NAIK (${priceStr}, ${moveStr})${timeSuffix}`
+      : `⚠️ BTC Balik Arah TURUN (${priceStr}, ${moveStr})${timeSuffix}`;
   }
   if (msgEl) {
     msgEl.textContent =
