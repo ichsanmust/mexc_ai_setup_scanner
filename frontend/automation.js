@@ -3,14 +3,18 @@
 const AUTH_TOKEN_KEY = "mexc_auth_token";
 const THEME_STORAGE_KEY = "mexc_dash_theme";
 
+const SUN_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></svg>`;
+const MOON_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg>`;
+
 function applyTheme(theme) {
   const isDark = theme === "dark";
   document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
   localStorage.setItem(THEME_STORAGE_KEY, isDark ? "dark" : "light");
   const btn = document.getElementById("btnAutoTheme");
   if (btn) {
-    btn.textContent = isDark ? "☀️ Light" : "🌙 Dark";
+    btn.innerHTML = isDark ? SUN_ICON_SVG : MOON_ICON_SVG;
     btn.title = isDark ? "Ganti ke mode terang" : "Ganti ke mode gelap";
+    btn.setAttribute("aria-label", btn.title);
   }
 }
 
@@ -104,6 +108,40 @@ function esc(val) {
 }
 
 let currentConfig = null;
+const pagerState = {
+  paper: { page: 1, pageSize: 10, total: 0 },
+  circuit: { page: 1, pageSize: 10, total: 0 },
+  decisions: { page: 1, pageSize: 15, total: 0 },
+};
+
+function renderPager(containerId, stateKey, onPageChange) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  const st = pagerState[stateKey];
+  const totalPages = Math.max(1, Math.ceil((st.total || 0) / st.pageSize));
+  if (st.page > totalPages) st.page = totalPages;
+  const start = st.total ? (st.page - 1) * st.pageSize + 1 : 0;
+  const end = Math.min(st.total, st.page * st.pageSize);
+  el.innerHTML = `
+    <span>Menampilkan <b>${start}–${end}</b> dari <b>${st.total}</b> data (Hal ${st.page}/${totalPages})</span>
+    <div class="auto-pager-btns">
+      <button type="button" class="btn btn-secondary" data-pg="prev" ${st.page <= 1 ? "disabled" : ""}>‹ Prev</button>
+      <button type="button" class="btn btn-secondary" data-pg="next" ${st.page >= totalPages ? "disabled" : ""}>Next ›</button>
+    </div>
+  `;
+  el.querySelector('[data-pg="prev"]')?.addEventListener("click", () => {
+    if (st.page > 1) {
+      st.page -= 1;
+      onPageChange();
+    }
+  });
+  el.querySelector('[data-pg="next"]')?.addEventListener("click", () => {
+    if (st.page < totalPages) {
+      st.page += 1;
+      onPageChange();
+    }
+  });
+}
 
 function populateModelSelects(modelsPayload) {
   const list = Array.isArray(modelsPayload) ? modelsPayload : (modelsPayload?.models || []);
@@ -213,6 +251,14 @@ function fmtPrice(val) {
   return n.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
 }
 
+function fmtSignedPnl(val, bold = false) {
+  const n = Number(val || 0);
+  const cls = n > 0.00005 ? "#22c55e" : n < -0.00005 ? "#ef4444" : "var(--muted)";
+  const sign = n > 0.00005 ? "+" : n < -0.00005 ? "-" : "";
+  const txt = `${sign}$${Math.abs(n).toFixed(2)}`;
+  return `<span style="color:${cls};${bold ? "font-weight:700;" : ""}">${txt}</span>`;
+}
+
 function renderPaperPositions(items) {
   const tb = document.getElementById("paperPositionsBody");
   if (!items || !items.length) {
@@ -228,19 +274,30 @@ function renderPaperPositions(items) {
     const actionBtn = p.status === "PENDING"
       ? `<button class="btn btn-secondary" type="button" onclick="cancelPaperOrder(${p.id})">Cancel</button>`
       : "-";
+    const entryTxt = fmtPrice(p.avg_entry_price || p.requested_entry_price);
+    const markTxt = p.last_mark_price ? fmtPrice(p.last_mark_price) : "-";
     return `
       <tr>
         <td>#${p.id}</td>
         <td><strong>${esc(p.symbol)}</strong><br/><small style="color:var(--muted);">${etype} • ${lev}x</small></td>
         <td><span class="badge-pill ${p.direction === "LONG" ? "badge-ok" : "badge-err"}">${esc(p.direction)}</span></td>
-        <td>${esc(p.status)}${p.close_reason ? ` (${esc(p.close_reason)})` : ""}</td>
+        <td>${esc(p.status)}${p.close_reason ? `<br/><small style="color:var(--muted);">${esc(p.close_reason)}</small>` : ""}</td>
         <td style="white-space:nowrap;">
           Margin: <b>$${margin.toFixed(2)}</b><br/>
           <small style="color:var(--muted);">Risk: $${risk.toFixed(2)} • Qty: ${qty >= 10 ? qty.toFixed(2) : qty.toFixed(4)}</small>
         </td>
-        <td>${fmtPrice(p.avg_entry_price || p.requested_entry_price)} / ${p.last_mark_price ? fmtPrice(p.last_mark_price) : "-"}</td>
-        <td>${fmtPrice(p.stop_loss)} / ${fmtPrice(p.take_profit)}</td>
-        <td>${Number(p.unrealized_pnl_usdt || 0).toFixed(2)} / <b>${Number(p.realized_pnl_usdt || 0).toFixed(2)}</b></td>
+        <td style="white-space:nowrap;">
+          <span style="color:#60a5fa;font-weight:600;">E: ${entryTxt}</span><br/>
+          <span style="color:#f59e0b;">M: ${markTxt}</span>
+        </td>
+        <td style="white-space:nowrap;">
+          <span style="color:#ef4444;">SL: ${fmtPrice(p.stop_loss)}</span><br/>
+          <span style="color:#22c55e;">TP: ${fmtPrice(p.take_profit)}</span>
+        </td>
+        <td style="white-space:nowrap;">
+          u: ${fmtSignedPnl(p.unrealized_pnl_usdt, false)}<br/>
+          r: ${fmtSignedPnl(p.realized_pnl_usdt, true)}
+        </td>
         <td>${actionBtn}</td>
       </tr>
     `;
@@ -350,19 +407,100 @@ async function saveConfigPayload() {
   showToast("Konfigurasi automasi tersimpan.");
 }
 
+const knownDecisionSymbols = new Set();
+
+function updateSymbolDatalist(items) {
+  const dl = document.getElementById("decisionSymbolList");
+  if (!dl || !items) return;
+  let changed = false;
+  items.forEach((item) => {
+    const sym = String(item?.symbol || "").trim().toUpperCase();
+    if (sym && !knownDecisionSymbols.has(sym)) {
+      knownDecisionSymbols.add(sym);
+      changed = true;
+    }
+  });
+  if (changed) {
+    dl.innerHTML = Array.from(knownDecisionSymbols)
+      .sort()
+      .map((s) => `<option value="${esc(s)}"></option>`)
+      .join("");
+  }
+}
+
+function buildDecisionsUrl() {
+  const st = pagerState.decisions;
+  const params = new URLSearchParams({
+    limit: String(st.pageSize),
+    offset: String((st.page - 1) * st.pageSize),
+  });
+  const sym = String(document.getElementById("filterDecisionSymbol")?.value || "").trim().toUpperCase();
+  const dtype = String(document.getElementById("filterDecisionType")?.value || "").trim().toUpperCase();
+  const execSt = String(document.getElementById("filterDecisionStatus")?.value || "").trim().toUpperCase();
+  const dFrom = String(document.getElementById("filterDecisionFrom")?.value || "").trim();
+  const dTo = String(document.getElementById("filterDecisionTo")?.value || "").trim();
+  if (sym) params.set("symbol", sym);
+  if (dtype) params.set("decision_type", dtype);
+  if (execSt) params.set("execution_status", execSt);
+  if (dFrom) params.set("date_from", dFrom);
+  if (dTo) params.set("date_to", dTo);
+  return `/api/automation/decisions?${params.toString()}`;
+}
+
+async function loadPaperPositionsOnly() {
+  const st = pagerState.paper;
+  const data = await apiFetch(
+    `/api/automation/paper/positions?limit=${st.pageSize}&offset=${(st.page - 1) * st.pageSize}`
+  );
+  st.total = Number(data.total || 0);
+  updateSymbolDatalist(data.items);
+  renderPaperPositions(data.items);
+  renderPager("paperPositionsPager", "paper", () => loadPaperPositionsOnly().catch(() => {}));
+}
+
+async function loadCircuitEventsOnly() {
+  const st = pagerState.circuit;
+  const data = await apiFetch(
+    `/api/automation/circuit-events?limit=${st.pageSize}&offset=${(st.page - 1) * st.pageSize}`
+  );
+  st.total = Number(data.total || 0);
+  renderCircuitEvents(data.items);
+  renderPager("circuitEventsPager", "circuit", () => loadCircuitEventsOnly().catch(() => {}));
+}
+
+async function loadDecisionsOnly() {
+  const st = pagerState.decisions;
+  const decisions = await apiFetch(buildDecisionsUrl());
+  st.total = Number(decisions.total || 0);
+  updateSymbolDatalist(decisions.items);
+  renderDecisions(decisions);
+  renderPager("decisionsPager", "decisions", () => loadDecisionsOnly().catch(() => {}));
+}
+
 async function loadLiveData() {
+  const pSt = pagerState.paper;
+  const cSt = pagerState.circuit;
+  const dSt = pagerState.decisions;
   const [pf, summary, comp, positions, events, decisions] = await Promise.all([
     apiFetch("/api/automation/portfolio-state"),
     apiFetch("/api/automation/paper/summary"),
     apiFetch("/api/automation/paper/comparison"),
-    apiFetch("/api/automation/paper/positions?limit=30"),
-    apiFetch("/api/automation/circuit-events?limit=20"),
-    apiFetch("/api/automation/decisions?limit=40"),
+    apiFetch(`/api/automation/paper/positions?limit=${pSt.pageSize}&offset=${(pSt.page - 1) * pSt.pageSize}`),
+    apiFetch(`/api/automation/circuit-events?limit=${cSt.pageSize}&offset=${(cSt.page - 1) * cSt.pageSize}`),
+    apiFetch(buildDecisionsUrl()),
   ]);
+  pSt.total = Number(positions.total || 0);
+  cSt.total = Number(events.total || 0);
+  dSt.total = Number(decisions.total || 0);
+  updateSymbolDatalist(positions.items);
+  updateSymbolDatalist(decisions.items);
   renderPortfolioAndSummary(pf, summary, comp);
   renderPaperPositions(positions.items);
   renderCircuitEvents(events.items);
   renderDecisions(decisions);
+  renderPager("paperPositionsPager", "paper", () => loadPaperPositionsOnly().catch(() => {}));
+  renderPager("circuitEventsPager", "circuit", () => loadCircuitEventsOnly().catch(() => {}));
+  renderPager("decisionsPager", "decisions", () => loadDecisionsOnly().catch(() => {}));
 }
 
 async function loadAll() {
@@ -400,6 +538,35 @@ async function init() {
   } catch (err) {
     showToast(`Gagal memuat data automasi: ${err.message}`);
   }
+
+  // Audit Feed filter listeners (always reset to page 1 on filter change)
+  let _filterDebounce = null;
+  const triggerFilterRefresh = () => {
+    clearTimeout(_filterDebounce);
+    _filterDebounce = setTimeout(() => {
+      pagerState.decisions.page = 1;
+      loadDecisionsOnly().catch((e) => showToast(`Gagal filter audit feed: ${e.message}`));
+    }, 250);
+  };
+  const immediateFilterRefresh = () => {
+    pagerState.decisions.page = 1;
+    loadDecisionsOnly().catch((e) => showToast(`Gagal filter audit feed: ${e.message}`));
+  };
+  document.getElementById("filterDecisionSymbol")?.addEventListener("input", triggerFilterRefresh);
+  document.getElementById("filterDecisionFrom")?.addEventListener("change", immediateFilterRefresh);
+  document.getElementById("filterDecisionTo")?.addEventListener("change", immediateFilterRefresh);
+  document.getElementById("filterDecisionType")?.addEventListener("change", immediateFilterRefresh);
+  document.getElementById("filterDecisionStatus")?.addEventListener("change", immediateFilterRefresh);
+  document.getElementById("btnClearDecisionFilter")?.addEventListener("click", () => {
+    ["filterDecisionSymbol", "filterDecisionFrom", "filterDecisionTo", "filterDecisionType", "filterDecisionStatus"].forEach(
+      (id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
+      }
+    );
+    pagerState.decisions.page = 1;
+    loadDecisionsOnly().catch(() => {});
+  });
 
   // Auto-refresh live KPI, Paper Positions, Circuit Events & AI Decisions every 10s
   // (only when tab is visible; does not overwrite config form inputs while editing)

@@ -39,6 +39,17 @@ def clear_scheduler_trigger_cache() -> None:
 
 
 def _get_active_btc_reversal_direction(db: Session) -> Optional[str]:
+    # 1. Check live in-memory BTC Intraday Reversal Radar alert from dashboard background loop
+    try:
+        from ..web import dashboard as dash_mod
+
+        live_alert = getattr(dash_mod, "_last_btc_reversal_alert", None)
+        if isinstance(live_alert, dict) and live_alert.get("direction"):
+            return str(live_alert["direction"]).strip().upper()
+    except Exception:
+        pass
+
+    # 2. Fallback to persisted latest_btc_market_mover JSON in AppSetting
     row = db.query(AppSetting).filter(AppSetting.key == LATEST_BTC_MOVER_KEY).first()
     if not row or not row.value:
         return None

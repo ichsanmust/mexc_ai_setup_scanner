@@ -181,6 +181,18 @@ def _collect_macro_context(db: Session, features_snapshot: Optional[dict[str, An
                 }
         except Exception:
             pass
+
+    # Also attach live BTC Intraday Reversal Radar alert from dashboard memory if active
+    try:
+        from ..web import dashboard as dash_mod
+
+        live_alert = getattr(dash_mod, "_last_btc_reversal_alert", None)
+        if isinstance(live_alert, dict) and live_alert.get("direction"):
+            macro["live_btc_reversal_alert"] = live_alert
+            if "btc_market_mover" in macro and not macro["btc_market_mover"].get("reversal_alert"):
+                macro["btc_market_mover"]["reversal_alert"] = live_alert
+    except Exception:
+        pass
     return macro
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -110,18 +111,32 @@ def list_ai_decision_logs(
     decision_type: Optional[str] = Query(default=None),
     symbol: Optional[str] = Query(default=None),
     execution_status: Optional[str] = Query(default=None),
+    date_from: Optional[str] = Query(default=None, description="YYYY-MM-DD (inklusif)"),
+    date_to: Optional[str] = Query(default=None, description="YYYY-MM-DD (inklusif)"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
-    """List immutable AI decision audit logs with optional filters."""
+    """List immutable AI decision audit logs with optional filters and date range."""
     q = db.query(AIDecisionLog)
     if decision_type:
         q = q.filter(AIDecisionLog.decision_type == decision_type.strip().upper())
     if symbol:
-        q = q.filter(AIDecisionLog.symbol == symbol.strip().upper())
+        q = q.filter(AIDecisionLog.symbol.ilike(f"%{symbol.strip().upper()}%"))
     if execution_status:
         q = q.filter(AIDecisionLog.execution_status == execution_status.strip().upper())
+    if date_from:
+        try:
+            dt_from = datetime.strptime(date_from.strip()[:10], "%Y-%m-%d")
+            q = q.filter(AIDecisionLog.created_at >= dt_from)
+        except ValueError:
+            pass
+    if date_to:
+        try:
+            dt_to = datetime.strptime(date_to.strip()[:10], "%Y-%m-%d") + timedelta(days=1)
+            q = q.filter(AIDecisionLog.created_at < dt_to)
+        except ValueError:
+            pass
 
     total = q.count()
     rows = (
@@ -140,22 +155,24 @@ def list_ai_decision_logs(
 def list_circuit_events(
     active_only: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
-    """List risk circuit breaker events (optionally filtered to currently active pauses)."""
+    """List risk circuit breaker events (optionally filtered to currently active pauses) with pagination."""
     q = db.query(RiskCircuitEvent)
     if active_only:
-        q = q.filter(RiskCircuitEvent.resolved_at.is_(None))
+        now = utcnow()
+        q = q.filter(
+            RiskCircuitEvent.resolved_at.is_(None),
+            (RiskCircuitEvent.paused_until.is_(None)) | (RiskCircuitEvent.paused_until > now),
+        )
     total = q.count()
     rows = (
         q.order_by(desc(RiskCircuitEvent.created_at), desc(RiskCircuitEvent.id))
+        .offset(offset)
         .limit(limit)
         .all()
     )
-    if active_only:
-        now = utcnow()
-        rows = [r for r in rows if r.paused_until is None or r.paused_until > now]
-        total = len(rows)
     return RiskCircuitEventListResponse(
         total=total,
         items=[RiskCircuitEventOut.model_validate(r) for r in rows],

@@ -49,6 +49,9 @@
     .auto-modal h4 { margin: 0; font-size: 16px; }
     .auto-modal p { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.55; }
     .auto-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+    .auto-pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); padding-top: 6px; }
+    .auto-pager-btns { display: flex; align-items: center; gap: 6px; }
+    .auto-pager-btns button { padding: 4px 10px; font-size: 12px; }
     @media (max-width: 1024px) {
       .auto-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .auto-grid-2, .auto-form-grid { grid-template-columns: 1fr; }
@@ -64,7 +67,7 @@
       <span class="badge-pill badge-muted" title="Data posisi, PnL, dan Audit Feed diperbarui otomatis setiap 10 detik">Live 10s</span>
     </div>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-      <button id="btnAutoTheme" class="btn btn-secondary" type="button" title="Ganti mode terang / gelap">🌙 Dark</button>
+      <button id="btnAutoTheme" class="btn btn-secondary btn-icon-toggle" type="button" title="Ganti mode terang / gelap" aria-label="Ganti tema tampilan"></button>
       <a href="/automation/guide" class="btn btn-secondary" title="Baca panduan lengkap fitur AI Automation">📖 Panduan</a>
       <button id="btnRefreshAll" class="btn btn-secondary" type="button">↻ Refresh</button>
       <button id="btnReconcile" class="btn btn-secondary" type="button">🔄 Reconcile MEXC</button>
@@ -191,6 +194,7 @@
           <tbody id="paperPositionsBody"><tr><td colspan="9" style="color:var(--muted);">Belum ada posisi paper.</td></tr></tbody>
         </table>
       </div>
+      <div id="paperPositionsPager" class="auto-pager"></div>
     </section>
 
     <!-- Risk Circuit Breaker Events (Below Paper Positions, Full Width) -->
@@ -204,13 +208,35 @@
           <tbody id="circuitEventsBody"><tr><td colspan="5" style="color:var(--muted);">Tidak ada circuit event.</td></tr></tbody>
         </table>
       </div>
+      <div id="circuitEventsPager" class="auto-pager"></div>
     </section>
 
     <!-- AI Decision Audit Feed (Horizontally Scrollable) -->
     <section class="auto-card">
-      <h3>
+      <h3 style="flex-wrap:wrap;">
         <span>📜 AI Decision Audit Feed</span>
-        <span id="decisionsTotalBadge" class="badge-pill badge-muted">0 keputusan</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:400;">
+          <input id="filterDecisionSymbol" list="decisionSymbolList" type="text" placeholder="Filter pair (mis. RIVER_USDT)" style="padding:5px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12.5px;width:185px;" />
+          <datalist id="decisionSymbolList"></datalist>
+          <input id="filterDecisionFrom" type="date" title="Dari tanggal (UTC)" style="padding:5px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12px;" />
+          <span style="color:var(--muted);font-size:12px;">s/d</span>
+          <input id="filterDecisionTo" type="date" title="Sampai tanggal (UTC)" style="padding:5px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12px;" />
+          <select id="filterDecisionType" style="padding:5px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12.5px;">
+            <option value="">Semua Tipe</option>
+            <option value="ENTRY">ENTRY</option>
+            <option value="POSITION_MGMT">POSITION_MGMT</option>
+          </select>
+          <select id="filterDecisionStatus" style="padding:5px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12.5px;">
+            <option value="">Semua Status</option>
+            <option value="EXECUTED">EXECUTED</option>
+            <option value="PENDING_APPROVAL">PENDING_APPROVAL</option>
+            <option value="SKIPPED">SKIPPED</option>
+            <option value="REJECTED">REJECTED</option>
+            <option value="FAILED">FAILED</option>
+          </select>
+          <button id="btnClearDecisionFilter" class="btn btn-secondary" type="button" style="padding:5px 10px;font-size:12px;">Reset</button>
+          <span id="decisionsTotalBadge" class="badge-pill badge-muted">0 keputusan</span>
+        </div>
       </h3>
       <div class="auto-table-wrap">
         <table class="auto-table audit-table">
@@ -220,6 +246,7 @@
           <tbody id="decisionsBody"><tr><td colspan="9" style="color:var(--muted);">Belum ada catatan keputusan AI.</td></tr></tbody>
         </table>
       </div>
+      <div id="decisionsPager" class="auto-pager"></div>
     </section>
   </main>
 
@@ -236,6 +263,6 @@
   </div>
 
   <div id="autoToast" class="auto-toast"></div>
-  <script src="/static/automation.js?v=20261207j"></script>
+  <script src="/static/automation.js?v=20261207o"></script>
 </body>
 </html>
