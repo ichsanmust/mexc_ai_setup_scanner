@@ -1,0 +1,378 @@
+"""REST API endpoints for Automation Config, Kill Switch, Portfolio State, AI Decision Audit Logs, and Circuit Events."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import desc
+from sqlalchemy.orm import Session
+
+from ..automation.config import (
+    AGENT_MODEL_FIELD_BY_ROLE,
+    get_or_create_automation_config,
+    resolve_agent_llm_config,
+    set_kill_switch,
+    update_automation_config,
+)
+from ..automation.entry_agent import approve_and_route_setup
+from ..automation.execution_router import ExecutionRouter
+from ..automation.paper_broker import PaperBroker
+from ..automation.portfolio_state import build_portfolio_state
+from ..automation.position_manager import (
+    PositionTrigger,
+    compute_ai_vs_static_comparison,
+    manage_paper_position,
+)
+from ..automation.reconciler import reconcile_mexc_positions
+from ..automation.telegram_bot import (
+    approve_pending_decision,
+    emergency_close_all_positions,
+    handle_telegram_update,
+    reject_pending_decision,
+)
+from ..core.runtime_settings import resolve_runtime_settings
+from ..core.telegram_notifier import send_telegram_message
+from ..database import get_db
+from ..models import AIDecisionLog, AutomationConfig, PaperOrder, PaperPosition, RiskCircuitEvent, TradeSetup, utcnow
+from ..schemas import (
+    AIDecisionLogListResponse,
+    AIDecisionLogOut,
+    AutomationConfigOut,
+    AutomationConfigUpdate,
+    KillSwitchRequest,
+    PaperOrderListResponse,
+    PaperOrderOut,
+    PaperPositionActionRequest,
+    PaperPositionListResponse,
+    PaperPositionOut,
+    PaperTickRequest,
+    ResolvedAgentModelOut,
+    RiskCircuitEventListResponse,
+    RiskCircuitEventOut,
+)
+
+router = APIRouter(prefix="/api/automation", tags=["automation"])
+
+
+def _serialize_config(db: Session, cfg: AutomationConfig) -> AutomationConfigOut:
+    resolved_models: dict[str, ResolvedAgentModelOut] = {}
+    for role, field_name in AGENT_MODEL_FIELD_BY_ROLE.items():
+        llm_cfg = resolve_agent_llm_config(db, role, cfg=cfg)
+        override_val = getattr(cfg, field_name, None)
+        resolved_models[role] = ResolvedAgentModelOut(
+            provider=llm_cfg.get("provider", "commandcode"),
+            model_id=llm_cfg.get("model_id", ""),
+            model_name=llm_cfg.get("model_name", llm_cfg.get("model_id", "")),
+            is_override=bool(override_val and str(override_val).strip()),
+        )
+
+    base = AutomationConfigOut.model_validate(cfg)
+    base.resolved_models = resolved_models
+    return base
+
+
+@router.get("/config", response_model=AutomationConfigOut)
+def get_automation_config(db: Session = Depends(get_db)):
+    """Read current automation configuration, guardrails, and resolved per-role AI models."""
+    cfg = get_or_create_automation_config(db)
+    return _serialize_config(db, cfg)
+
+
+@router.post("/config", response_model=AutomationConfigOut)
+def save_automation_config(payload: AutomationConfigUpdate, db: Session = Depends(get_db)):
+    """Update automation mode, hard risk limits, and optional per-agent model overrides."""
+    try:
+        cfg = update_automation_config(db, payload.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return _serialize_config(db, cfg)
+
+
+@router.post("/kill-switch", response_model=AutomationConfigOut)
+def toggle_kill_switch(payload: KillSwitchRequest, db: Session = Depends(get_db)):
+    """Activate or release the global emergency Kill Switch."""
+    cfg = set_kill_switch(db, active=payload.active, reason=payload.reason)
+    return _serialize_config(db, cfg)
+
+
+@router.get("/portfolio-state")
+def get_portfolio_state(db: Session = Depends(get_db)):
+    """Return current normalized portfolio & risk state snapshot."""
+    cfg = get_or_create_automation_config(db)
+    snapshot = build_portfolio_state(db, mode=cfg.mode)
+    return snapshot.to_dict()
+
+
+@router.get("/decisions", response_model=AIDecisionLogListResponse)
+def list_ai_decision_logs(
+    decision_type: Optional[str] = Query(default=None),
+    symbol: Optional[str] = Query(default=None),
+    execution_status: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """List immutable AI decision audit logs with optional filters."""
+    q = db.query(AIDecisionLog)
+    if decision_type:
+        q = q.filter(AIDecisionLog.decision_type == decision_type.strip().upper())
+    if symbol:
+        q = q.filter(AIDecisionLog.symbol == symbol.strip().upper())
+    if execution_status:
+        q = q.filter(AIDecisionLog.execution_status == execution_status.strip().upper())
+
+    total = q.count()
+    rows = (
+        q.order_by(desc(AIDecisionLog.created_at), desc(AIDecisionLog.id))
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return AIDecisionLogListResponse(
+        total=total,
+        items=[AIDecisionLogOut.model_validate(r) for r in rows],
+    )
+
+
+@router.get("/circuit-events", response_model=RiskCircuitEventListResponse)
+def list_circuit_events(
+    active_only: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """List risk circuit breaker events (optionally filtered to currently active pauses)."""
+    q = db.query(RiskCircuitEvent)
+    if active_only:
+        q = q.filter(RiskCircuitEvent.resolved_at.is_(None))
+    total = q.count()
+    rows = (
+        q.order_by(desc(RiskCircuitEvent.created_at), desc(RiskCircuitEvent.id))
+        .limit(limit)
+        .all()
+    )
+    if active_only:
+        now = utcnow()
+        rows = [r for r in rows if r.paused_until is None or r.paused_until > now]
+        total = len(rows)
+    return RiskCircuitEventListResponse(
+        total=total,
+        items=[RiskCircuitEventOut.model_validate(r) for r in rows],
+    )
+
+
+@router.post("/circuit-events/{event_id}/resolve", response_model=RiskCircuitEventOut)
+def resolve_circuit_event(event_id: int, db: Session = Depends(get_db)):
+    """Manually resolve an active risk circuit breaker event."""
+    ev = db.get(RiskCircuitEvent, event_id)
+    if ev is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Circuit event tidak ditemukan")
+    if ev.resolved_at is None:
+        ev.resolved_at = utcnow()
+        db.add(ev)
+        db.commit()
+        db.refresh(ev)
+    return RiskCircuitEventOut.model_validate(ev)
+
+
+@router.get("/paper/summary")
+def get_paper_summary(db: Session = Depends(get_db)):
+    """Return Paper / Shadow Trading virtual equity, winrate, profit factor, drawdown, and equity curve."""
+    cfg = get_or_create_automation_config(db)
+    return PaperBroker.compute_account_summary(db, cfg)
+
+
+@router.get("/paper/positions", response_model=PaperPositionListResponse)
+def list_paper_positions(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    symbol: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """List virtual paper positions."""
+    q = db.query(PaperPosition)
+    if status_filter:
+        q = q.filter(PaperPosition.status == status_filter.strip().upper())
+    if symbol:
+        q = q.filter(PaperPosition.symbol == symbol.strip().upper())
+    total = q.count()
+    rows = (
+        q.order_by(desc(PaperPosition.created_at), desc(PaperPosition.id))
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return PaperPositionListResponse(
+        total=total,
+        items=[PaperPositionOut.model_validate(r) for r in rows],
+    )
+
+
+@router.get("/paper/orders", response_model=PaperOrderListResponse)
+def list_paper_orders(
+    position_id: Optional[int] = Query(default=None),
+    symbol: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """List virtual paper orders (fills, partial closes, SL updates, triggers)."""
+    q = db.query(PaperOrder)
+    if position_id is not None:
+        q = q.filter(PaperOrder.position_id == position_id)
+    if symbol:
+        q = q.filter(PaperOrder.symbol == symbol.strip().upper())
+    total = q.count()
+    rows = (
+        q.order_by(desc(PaperOrder.created_at), desc(PaperOrder.id))
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return PaperOrderListResponse(
+        total=total,
+        items=[PaperOrderOut.model_validate(r) for r in rows],
+    )
+
+
+@router.post("/paper/tick")
+def evaluate_paper_tick(payload: PaperTickRequest, db: Session = Depends(get_db)):
+    """Evaluate pending/open paper positions for a symbol against a price or candle high/low."""
+    cfg = get_or_create_automation_config(db)
+    stats = PaperBroker.evaluate_price_tick(
+        db,
+        cfg,
+        payload.symbol,
+        payload.price,
+        high=payload.high,
+        low=payload.low,
+    )
+    return {"symbol": payload.symbol.upper(), "price": payload.price, **stats}
+
+
+@router.post("/paper/positions/{position_id}/action")
+def execute_paper_position_action(
+    position_id: int,
+    payload: PaperPositionActionRequest,
+    db: Session = Depends(get_db),
+):
+    """Route a position management action through HardRiskEngine onto a PaperPosition."""
+    outcome = ExecutionRouter.route_position_action(
+        db,
+        paper_position_id=position_id,
+        action=payload.action,
+        mark_price=payload.mark_price,
+        new_stop_loss=payload.new_stop_loss,
+        partial_close_pct=payload.partial_close_pct,
+        severe_invalidation=payload.severe_invalidation,
+        reasoning=payload.reasoning,
+    )
+    return outcome.to_dict()
+
+
+@router.post("/paper/reset")
+def reset_paper_account(db: Session = Depends(get_db)):
+    """Reset all virtual paper positions and orders back to initial balance."""
+    return PaperBroker.reset_account(db)
+
+
+@router.post("/entry-agent/evaluate/{setup_id}")
+async def evaluate_setup_with_entry_agent(
+    setup_id: int,
+    current_price: Optional[float] = Query(default=None, gt=0),
+    spread_pct: Optional[float] = Query(default=None, ge=0),
+    db: Session = Depends(get_db),
+):
+    """Trigger the portfolio-aware Entry Approval Agent on an existing TradeSetup."""
+    setup = db.get(TradeSetup, setup_id)
+    if setup is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Setup tidak ditemukan")
+    outcome = await approve_and_route_setup(
+        db,
+        setup,
+        current_price=current_price,
+        spread_pct=spread_pct,
+    )
+    if outcome is None:
+        return {
+            "execution_status": "SKIPPED",
+            "reason": "Automasi nonaktif (mode OFF atau enabled=false)",
+        }
+    return outcome.to_dict()
+
+
+@router.post("/position-manager/evaluate/{position_id}")
+async def evaluate_paper_position_with_ai(
+    position_id: int,
+    mark_price: float = Query(..., gt=0),
+    trigger_type: str = Query(default="MANUAL_TRIGGER"),
+    trigger_detail: str = Query(default="Evaluasi manual Position Manager Agent"),
+    is_critical: bool = Query(default=True),
+    db: Session = Depends(get_db),
+):
+    """Run AI Position Manager Agent on an active PaperPosition and execute through HardRiskEngine."""
+    trig = PositionTrigger(
+        trigger_type=trigger_type.strip().upper(),
+        detail=trigger_detail.strip(),
+        is_critical=is_critical,
+    )
+    try:
+        return await manage_paper_position(db, position_id, mark_price, trigger=trig)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/paper/comparison")
+def get_paper_ai_vs_static_comparison(db: Session = Depends(get_db)):
+    """Compare performance of AI-managed PaperPositions vs static TP/SL exits."""
+    return compute_ai_vs_static_comparison(db)
+
+
+@router.post("/reconcile")
+async def run_mexc_reconciliation(
+    auto_repair_hard_sl: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    """Run DB vs MEXC reconciliation check (closed sync, orphan detection, exchange-side hard SL guard)."""
+    report = await reconcile_mexc_positions(db, auto_repair_hard_sl=auto_repair_hard_sl)
+    return report.to_dict()
+
+
+@router.post("/decisions/{decision_id}/approve")
+def approve_ai_decision(decision_id: int, db: Session = Depends(get_db)):
+    """Approve a PENDING_APPROVAL AI decision (SEMI_AUTO mode)."""
+    try:
+        return approve_pending_decision(db, decision_id, approver="dashboard")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/decisions/{decision_id}/reject")
+def reject_ai_decision(decision_id: int, db: Session = Depends(get_db)):
+    """Reject a PENDING_APPROVAL AI decision (SEMI_AUTO mode)."""
+    try:
+        return reject_pending_decision(db, decision_id, rejector="dashboard")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/close-all")
+def trigger_emergency_close_all(
+    reason: str = Query(default="Emergency Close All via Dashboard"),
+    db: Session = Depends(get_db),
+):
+    """Activate Global Kill Switch and close all open paper positions + cancel pending orders."""
+    return emergency_close_all_positions(db, reason=reason)
+
+
+@router.post("/telegram/webhook")
+async def handle_telegram_bot_webhook(update: dict, db: Session = Depends(get_db)):
+    """Receive Telegram Bot API updates for 2-way remote control & SEMI_AUTO inline approvals."""
+    rt_cfg = resolve_runtime_settings(db)
+    allowed_chat = str(rt_cfg.get("telegram_chat_id") or "").strip()
+    token = str(rt_cfg.get("telegram_bot_token") or "").strip()
+    res = handle_telegram_update(db, update, allowed_chat_id=allowed_chat)
+    if res.get("handled") and res.get("reply_text") and token and allowed_chat:
+        await send_telegram_message(token, allowed_chat, res["reply_text"])
+    return res

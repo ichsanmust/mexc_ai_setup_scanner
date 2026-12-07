@@ -437,3 +437,203 @@ class SpotTransaction(Base):
     __table_args__ = (
         Index("idx_spot_tx_symbol_executed", "symbol", "executed_at"),
     )
+
+
+class AutomationConfig(Base):
+    """Persistent configuration and global guardrails for autonomous AI trading."""
+
+    __tablename__ = "automation_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    mode: Mapped[str] = mapped_column(String(16), default="OFF", nullable=False)  # OFF | PAPER | SEMI_AUTO | LIVE
+    kill_switch_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    kill_switch_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    kill_switch_triggered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    max_open_positions: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    max_same_direction: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
+    max_daily_loss_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("3.00"), nullable=False)
+    max_risk_per_trade_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("1.00"), nullable=False)
+    max_spread_pct: Mapped[Decimal] = mapped_column(Numeric(6, 4), default=Decimal("0.1500"), nullable=False)
+    losing_streak_limit: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    cooldown_minutes: Mapped[int] = mapped_column(Integer, default=240, nullable=False)
+    symbol_sl_cooldown_minutes: Mapped[int] = mapped_column(Integer, default=90, nullable=False)
+    min_entry_confidence: Mapped[int] = mapped_column(Integer, default=75, nullable=False)
+    min_hold_minutes: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
+    position_action_cooldown_minutes: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+
+    # Optional per-agent model overrides (blank/null = use Active Model; supports cross-provider via ai_models)
+    entry_agent_model_id: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    position_manager_model_id: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    position_manager_routine_model_id: Mapped[str | None] = mapped_column(String(150), nullable=True)
+
+    # Paper / Shadow Trading virtual account parameters
+    paper_initial_balance_usdt: Mapped[Decimal] = mapped_column(Numeric(20, 2), default=Decimal("1000.00"), nullable=False)
+    paper_maker_fee_pct: Mapped[Decimal] = mapped_column(Numeric(6, 4), default=Decimal("0.0000"), nullable=False)
+    paper_taker_fee_pct: Mapped[Decimal] = mapped_column(Numeric(6, 4), default=Decimal("0.0200"), nullable=False)
+    paper_slippage_pct: Mapped[Decimal] = mapped_column(Numeric(6, 4), default=Decimal("0.0300"), nullable=False)
+    paper_default_leverage: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, server_default=func.now(), nullable=False
+    )
+
+
+class AIDecisionLog(Base):
+    """Immutable audit trail for every AI entry/position management decision and risk check outcome."""
+
+    __tablename__ = "ai_decision_logs"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    decision_type: Mapped[str] = mapped_column(String(24), nullable=False, index=True)  # ENTRY | POSITION_MGMT
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    setup_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        ForeignKey("trade_setups.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    position_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    mode: Mapped[str] = mapped_column(String(16), default="OFF", nullable=False)
+
+    provider_used: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    model_used: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    input_snapshot_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    ai_action: Mapped[str] = mapped_column(String(24), nullable=False)
+    confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    position_size_multiplier: Mapped[Decimal | None] = mapped_column(Numeric(5, 3), nullable=True)
+    reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
+    key_risks_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+    risk_check_passed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    risk_reject_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    execution_status: Mapped[str] = mapped_column(String(24), default="SKIPPED", nullable=False, index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        Index("idx_ai_decision_logs_type_created", "decision_type", "created_at"),
+        Index("idx_ai_decision_logs_symbol_created", "symbol", "created_at"),
+    )
+
+
+class RiskCircuitEvent(Base):
+    """Audit and active pause state for deterministic circuit breakers & emergency kill switches."""
+
+    __tablename__ = "risk_circuit_events"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    event_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, index=True
+    )  # DAILY_LOSS_HIT | LOSING_STREAK | MANUAL_KILL | API_ERROR_SPIKE
+    trigger_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True)
+    threshold_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True)
+    paused_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        Index("idx_risk_circuit_active", "event_type", "resolved_at", "paused_until"),
+    )
+
+
+class PaperPosition(Base):
+    """Virtual position ledger for Paper / Shadow Trading mode (mirrors real MEXC lifecycle)."""
+
+    __tablename__ = "paper_positions"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    setup_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        ForeignKey("trade_setups.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    direction: Mapped[str] = mapped_column(String(8), nullable=False)  # LONG | SHORT
+    entry_type: Mapped[str] = mapped_column(String(16), default="LIMIT", nullable=False)  # LIMIT | MARKET
+    leverage: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+
+    initial_qty: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    remaining_qty: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    margin_usdt: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    risk_usdt: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+
+    requested_entry_price: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    avg_entry_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    stop_loss: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    initial_stop_loss: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    take_profit: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+
+    last_mark_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    unrealized_pnl_usdt: Mapped[Decimal] = mapped_column(Numeric(20, 8), default=Decimal("0"), nullable=False)
+    realized_pnl_usdt: Mapped[Decimal] = mapped_column(Numeric(20, 8), default=Decimal("0"), nullable=False)
+    total_fee_usdt: Mapped[Decimal] = mapped_column(Numeric(20, 8), default=Decimal("0"), nullable=False)
+
+    status: Mapped[str] = mapped_column(
+        String(24), default="PENDING", nullable=False, index=True
+    )  # PENDING | OPEN | PARTIAL | CLOSED | CANCELED
+    close_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    avg_close_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_action_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    orders: Mapped[list["PaperOrder"]] = relationship(
+        "PaperOrder",
+        back_populates="position",
+        cascade="all, delete-orphan",
+        order_by="asc(PaperOrder.created_at)",
+    )
+
+    __table_args__ = (
+        Index("idx_paper_positions_symbol_status", "symbol", "status"),
+    )
+
+
+class PaperOrder(Base):
+    """Virtual order fill & lifecycle audit trail for Paper / Shadow Trading mode."""
+
+    __tablename__ = "paper_orders"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    position_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        ForeignKey("paper_positions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    setup_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        ForeignKey("trade_setups.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    order_type: Mapped[str] = mapped_column(String(16), default="MARKET", nullable=False)
+    side: Mapped[str] = mapped_column(String(16), nullable=False)
+
+    qty: Mapped[Decimal] = mapped_column(Numeric(24, 8), default=Decimal("0"), nullable=False)
+    requested_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    fill_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    slippage_pct: Mapped[Decimal] = mapped_column(Numeric(8, 5), default=Decimal("0"), nullable=False)
+    fee_usdt: Mapped[Decimal] = mapped_column(Numeric(20, 8), default=Decimal("0"), nullable=False)
+    realized_pnl_usdt: Mapped[Decimal] = mapped_column(Numeric(20, 8), default=Decimal("0"), nullable=False)
+
+    status: Mapped[str] = mapped_column(String(24), default="FILLED", nullable=False, index=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+    position: Mapped[PaperPosition] = relationship("PaperPosition", back_populates="orders")

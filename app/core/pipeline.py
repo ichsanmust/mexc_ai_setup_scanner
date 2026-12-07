@@ -1138,53 +1138,64 @@ class ScanPipeline:
                         }
                         if critic_result is not None:
                             ai_payload_dict["ai_critic"] = critic_result
-                        db.add(
-                            TradeSetup(
-                                scan_run_id=scan_run.id,
-                                symbol=normalized.symbol,
-                                strategy_used=normalized.strategy_used,
-                                decision=normalized.decision,
-                                market_regime=normalized.market_regime,
-                                entry_type=normalized.entry_type,
-                                entry_price=Decimal(f"{normalized.entry_price:.8f}"),
-                                stop_loss=Decimal(f"{normalized.stop_loss:.8f}"),
-                                take_profit=Decimal(f"{normalized.take_profit:.8f}"),
-                                risk_reward_ratio=Decimal(f"{normalized.risk_reward_ratio:.4f}"),
-                                confidence=normalized.confidence,
-                                llm_provider=llm_cfg["provider"],
-                                llm_model=llm_cfg["model_id"],
-                                invalidation_reason=normalized.invalidation_reason,
-                                invalidation_price=(
-                                    Decimal(f"{normalized.invalidation_price:.8f}")
-                                    if normalized.invalidation_price is not None and normalized.invalidation_price > 0
-                                    else None
-                                ),
-                                rationale=normalized.rationale,
-                                status="OPEN",
-                                status_history=[
-                                    {
-                                        "at": now.isoformat(),
-                                        "event": "CREATED",
-                                        "status": "OPEN",
-                                        "price": float(normalized.entry_price),
-                                        "stop_loss": float(normalized.stop_loss),
-                                        "take_profit": float(normalized.take_profit),
-                                        "note": (
-                                            f"Setup dibuat oleh sistem (AI {normalized.entry_type}) — "
-                                            f"Entry: {float(normalized.entry_price):g}, "
-                                            f"SL: {float(normalized.stop_loss):g}, "
-                                            f"TP: {float(normalized.take_profit):g}"
-                                        ),
-                                    }
-                                ],
-                                expires_at=now + timedelta(hours=int(strat_expiry_hours)),
-                                features_snapshot=snap,
-                                ai_payload=ai_payload_dict,
-                            )
+                        new_setup = TradeSetup(
+                            scan_run_id=scan_run.id,
+                            symbol=normalized.symbol,
+                            strategy_used=normalized.strategy_used,
+                            decision=normalized.decision,
+                            market_regime=normalized.market_regime,
+                            entry_type=normalized.entry_type,
+                            entry_price=Decimal(f"{normalized.entry_price:.8f}"),
+                            stop_loss=Decimal(f"{normalized.stop_loss:.8f}"),
+                            take_profit=Decimal(f"{normalized.take_profit:.8f}"),
+                            risk_reward_ratio=Decimal(f"{normalized.risk_reward_ratio:.4f}"),
+                            confidence=normalized.confidence,
+                            llm_provider=llm_cfg["provider"],
+                            llm_model=llm_cfg["model_id"],
+                            invalidation_reason=normalized.invalidation_reason,
+                            invalidation_price=(
+                                Decimal(f"{normalized.invalidation_price:.8f}")
+                                if normalized.invalidation_price is not None and normalized.invalidation_price > 0
+                                else None
+                            ),
+                            rationale=normalized.rationale,
+                            status="OPEN",
+                            status_history=[
+                                {
+                                    "at": now.isoformat(),
+                                    "event": "CREATED",
+                                    "status": "OPEN",
+                                    "price": float(normalized.entry_price),
+                                    "stop_loss": float(normalized.stop_loss),
+                                    "take_profit": float(normalized.take_profit),
+                                    "note": (
+                                        f"Setup dibuat oleh sistem (AI {normalized.entry_type}) — "
+                                        f"Entry: {float(normalized.entry_price):g}, "
+                                        f"SL: {float(normalized.stop_loss):g}, "
+                                        f"TP: {float(normalized.take_profit):g}"
+                                    ),
+                                }
+                            ],
+                            expires_at=now + timedelta(hours=int(strat_expiry_hours)),
+                            features_snapshot=snap,
+                            ai_payload=ai_payload_dict,
                         )
+                        db.add(new_setup)
                         # Flush so the duplicate/conflict guard sees this setup for later results.
                         db.flush()
                         setups_created += 1
+                        ticker_info = snap.get("ticker") if isinstance(snap, dict) else {}
+                        cur_px = None
+                        spread_pct = None
+                        if isinstance(ticker_info, dict):
+                            lp = ticker_info.get("lastPrice") or snap.get("current_price")
+                            if lp is not None:
+                                cur_px = float(lp)
+                            bid1 = ticker_info.get("bid1")
+                            ask1 = ticker_info.get("ask1")
+                            if bid1 and ask1 and float(bid1) > 0:
+                                spread_pct = ((float(ask1) - float(bid1)) / float(bid1)) * 100.0
+                        created_ref = (new_setup, cur_px, spread_pct)
                         ws_manager.broadcast_from_sync(
                             "setup_created",
                             {
@@ -1220,6 +1231,7 @@ class ScanPipeline:
                 if uncommitted >= commit_batch_size:
                     db.commit()
                     uncommitted = 0
+                return locals().get("created_ref")
 
             async def run_one_ai(snap: dict[str, Any], strat: str) -> None:
                 nonlocal ai_done, save_cpu_s
@@ -1262,8 +1274,9 @@ class ScanPipeline:
                     decision, ai_exc = None, exc
 
                 t_save0 = time.perf_counter()
+                created_ref = None
                 try:
-                    persist_ai_result(snap, strat, decision, ai_exc, critic_result=critic_result)
+                    created_ref = persist_ai_result(snap, strat, decision, ai_exc, critic_result=critic_result)
                 except Exception as exc:
                     # A DB/validation failure on one result must not kill the worker or lose other results.
                     log.exception("Failed persisting AI result %s (%s): %s", snap.get("symbol"), strat, exc)
@@ -1283,6 +1296,24 @@ class ScanPipeline:
                         total=enqueued,
                         current_symbol=snap.get("symbol"),
                     )
+                if created_ref is not None:
+                    created_setup, cur_px, spread_pct = created_ref
+                    try:
+                        from ..automation.entry_agent import approve_and_route_setup
+
+                        await approve_and_route_setup(
+                            db,
+                            created_setup,
+                            current_price=cur_px,
+                            spread_pct=spread_pct,
+                            client=llm_client,
+                        )
+                    except Exception as auto_exc:
+                        log.warning(
+                            "Automation approve_and_route_setup failed for %s: %s",
+                            created_setup.symbol,
+                            auto_exc,
+                        )
 
             async def ai_worker() -> None:
                 while True:

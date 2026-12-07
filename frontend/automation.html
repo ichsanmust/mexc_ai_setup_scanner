@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>AI Automation Control — MEXC AI Setup Scanner</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261207b" />
+  <style>
+    .auto-main { max-width: 1440px; margin: 0 auto; padding: 18px 24px 48px; display: flex; flex-direction: column; gap: 16px; }
+    .auto-auth-gate { max-width: 440px; margin: 90px auto; padding: 28px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; text-align: center; }
+    .auto-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--border); }
+    .auto-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+    .auto-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .auto-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .auto-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .auto-card h3 { margin: 0; font-size: 15px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .auto-kpi-label { font-size: 12px; color: var(--muted); }
+    .auto-kpi-val { font-size: 20px; font-weight: 700; }
+    .auto-progress { width: 100%; height: 8px; background: var(--bg); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+    .auto-progress-fill { height: 100%; background: #22c55e; transition: width 0.25s ease; }
+    .auto-progress-fill.warn { background: #f59e0b; }
+    .auto-progress-fill.danger { background: #ef4444; }
+    .auto-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .auto-field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+    .auto-field label { color: var(--muted); font-weight: 600; }
+    .auto-field input, .auto-field select { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
+    .btn-kill { background: #dc2626; color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; cursor: pointer; }
+    .btn-kill:hover { background: #b91c1c; }
+    .btn-kill.active { background: #16a34a; }
+    .badge-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge-ok { background: rgba(34,197,94,0.16); color: #22c55e; }
+    .badge-warn { background: rgba(245,158,11,0.16); color: #f59e0b; }
+    .badge-err { background: rgba(239,68,68,0.16); color: #ef4444; }
+    .badge-muted { background: rgba(148,163,184,0.16); color: var(--muted); }
+    .auto-table-wrap { overflow-x: auto; }
+    .auto-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .auto-table th, .auto-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    .auto-table th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+    .auto-toast { position: fixed; right: 20px; bottom: 20px; padding: 10px 16px; border-radius: 8px; background: #0f172a; color: #fff; font-size: 13px; z-index: 9999; display: none; box-shadow: 0 8px 24px rgba(0,0,0,0.3); }
+    @media (max-width: 1024px) {
+      .auto-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .auto-grid-2, .auto-form-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="auto-topbar">
+    <div style="display:flex;align-items:center;gap:12px;">
+      <strong>🤖 AI Automation Control</strong>
+      <span id="autoModeBadge" class="badge-pill badge-muted">OFF</span>
+      <span id="autoKillBadge" class="badge-pill badge-ok">Kill Switch OFF</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <button id="btnAutoTheme" class="btn btn-secondary" type="button" title="Ganti mode terang / gelap">🌙 Dark</button>
+      <button id="btnRefreshAll" class="btn btn-secondary" type="button">↻ Refresh</button>
+      <button id="btnReconcile" class="btn btn-secondary" type="button">🔄 Reconcile MEXC</button>
+      <a href="/" class="btn btn-secondary">← Scanner Dashboard</a>
+    </div>
+  </header>
+
+  <div id="authGate" class="auto-auth-gate" style="display:none;">
+    <h2>Login Diperlukan</h2>
+    <p>Silakan login di halaman utama Scanner terlebih dahulu untuk mengakses panel AI Automation Control.</p>
+    <a href="/" class="btn btn-primary">Buka Halaman Login</a>
+  </div>
+
+  <main id="autoApp" class="auto-main" style="display:none;">
+    <!-- Control Bar -->
+    <section class="auto-bar">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <label style="display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;">
+          <input type="checkbox" id="cfgEnabled" />
+          <span>Automation Enabled</span>
+        </label>
+        <select id="cfgMode" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-weight:600;">
+          <option value="OFF">Mode: OFF</option>
+          <option value="PAPER">Mode: PAPER (Shadow)</option>
+          <option value="SEMI_AUTO">Mode: SEMI_AUTO (Approval)</option>
+          <option value="LIVE">Mode: LIVE (Guarded)</option>
+        </select>
+        <button id="btnQuickSaveMode" class="btn btn-primary" type="button">Simpan Mode</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <button id="btnKillSwitch" class="btn-kill" type="button">🛑 Emergency Kill Switch</button>
+        <button id="btnCloseAll" class="btn btn-secondary" type="button" style="border-color:#ef4444;color:#ef4444;">⚠ Close All Paper</button>
+      </div>
+    </section>
+
+    <!-- Risk Meter KPIs -->
+    <section class="auto-grid-4">
+      <div class="auto-card">
+        <div class="auto-kpi-label">Daily PnL vs Loss Limit</div>
+        <div id="kpiDailyPnl" class="auto-kpi-val">0.00%</div>
+        <div class="auto-progress"><div id="barDailyLoss" class="auto-progress-fill" style="width:0%"></div></div>
+        <div id="kpiDailySub" class="auto-kpi-label">Batas: -3.00%</div>
+      </div>
+      <div class="auto-card">
+        <div class="auto-kpi-label">Posisi Aktif / Kuota</div>
+        <div id="kpiOpenPos" class="auto-kpi-val">0 / 3</div>
+        <div id="kpiDirSub" class="auto-kpi-label">LONG: 0 | SHORT: 0</div>
+      </div>
+      <div class="auto-card">
+        <div class="auto-kpi-label">Losing Streak &amp; Circuit Breaker</div>
+        <div id="kpiStreak" class="auto-kpi-val">0 / 3</div>
+        <div id="kpiCircuitSub" class="auto-kpi-label">0 circuit breaker aktif</div>
+      </div>
+      <div class="auto-card">
+        <div class="auto-kpi-label">Paper Virtual Equity</div>
+        <div id="kpiPaperEquity" class="auto-kpi-val">1,000.00 USDT</div>
+        <div id="kpiPaperSub" class="auto-kpi-label">Winrate: 0% | PF: 0.00</div>
+      </div>
+    </section>
+
+    <!-- Guardrails & Multi-Provider AI Model Config -->
+    <section class="auto-grid-2">
+      <div class="auto-card">
+        <h3>
+          <span>🛡 Hard Risk Guardrails &amp; Paper Params</span>
+          <button id="btnSaveConfig" class="btn btn-primary" type="button">Simpan Konfigurasi</button>
+        </h3>
+        <div class="auto-form-grid">
+          <div class="auto-field"><label>Max Open Positions</label><input id="cfgMaxOpen" type="number" min="1" max="20" /></div>
+          <div class="auto-field"><label>Max Same Direction</label><input id="cfgMaxSameDir" type="number" min="1" max="20" /></div>
+          <div class="auto-field"><label>Max Daily Loss (%)</label><input id="cfgMaxDailyLoss" type="number" step="0.1" min="0" max="50" /></div>
+          <div class="auto-field"><label>Max Risk / Trade (%)</label><input id="cfgMaxRiskTrade" type="number" step="0.1" min="0.1" max="20" /></div>
+          <div class="auto-field"><label>Max Spread (%)</label><input id="cfgMaxSpread" type="number" step="0.01" min="0" max="5" /></div>
+          <div class="auto-field"><label>Min Entry Confidence</label><input id="cfgMinConf" type="number" min="0" max="100" /></div>
+          <div class="auto-field"><label>Losing Streak Limit</label><input id="cfgStreakLimit" type="number" min="0" max="20" /></div>
+          <div class="auto-field"><label>Streak Cooldown (m)</label><input id="cfgCooldownMin" type="number" min="0" max="1440" /></div>
+          <div class="auto-field"><label>Symbol SL Cooldown (m)</label><input id="cfgSymCooldownMin" type="number" min="0" max="1440" /></div>
+          <div class="auto-field"><label>Min Hold Anti-Panik (m)</label><input id="cfgMinHoldMin" type="number" min="0" max="240" /></div>
+          <div class="auto-field"><label>Action Cooldown (m)</label><input id="cfgActionCooldownMin" type="number" min="0" max="240" /></div>
+          <div class="auto-field"><label>Paper Balance (USDT)</label><input id="cfgPaperBalance" type="number" step="10" min="10" /></div>
+        </div>
+      </div>
+
+      <div class="auto-card">
+        <h3>
+          <span>🧠 AI Model per Peran (1 AI / Multi-Provider)</span>
+        </h3>
+        <p style="margin:0;font-size:12.5px;color:var(--muted);">
+          Kosongkan untuk memakai <strong>Active Model</strong> yang sama di semua peran, atau pilih model tertentu (bisa lintas provider CommandCode / OpenRouter / Custom).
+        </p>
+        <div class="auto-field">
+          <label>Entry Approval Agent Model</label>
+          <select id="cfgModelEntry"><option value="">— Ikuti Active Model —</option></select>
+          <small id="resolvedEntry" style="color:var(--muted);"></small>
+        </div>
+        <div class="auto-field">
+          <label>Position Manager (Kritikal: BTC Shock / Invalidation / Early Close)</label>
+          <select id="cfgModelPm"><option value="">— Ikuti Active Model —</option></select>
+          <small id="resolvedPm" style="color:var(--muted);"></small>
+        </div>
+        <div class="auto-field">
+          <label>Position Manager (Rutin: Candle Close / Milestone)</label>
+          <select id="cfgModelPmRoutine"><option value="">— Ikuti Active Model —</option></select>
+          <small id="resolvedPmRoutine" style="color:var(--muted);"></small>
+        </div>
+        <div id="comparisonBox" style="padding:10px;border-radius:8px;background:var(--bg);border:1px solid var(--border);font-size:12.5px;">
+          Memuat perbandingan AI-Managed vs Static Rules...
+        </div>
+      </div>
+    </section>
+
+    <!-- Paper Positions & Circuit Events -->
+    <section class="auto-grid-2">
+      <div class="auto-card">
+        <h3>
+          <span>📄 Paper Trading Positions</span>
+          <button id="btnResetPaper" class="btn btn-secondary" type="button">Reset Paper Account</button>
+        </h3>
+        <div class="auto-table-wrap">
+          <table class="auto-table">
+            <thead>
+              <tr><th>ID</th><th>Symbol</th><th>Dir</th><th>Status</th><th>Entry / Mark</th><th>SL / TP</th><th>uPnL / rPnL</th></tr>
+            </thead>
+            <tbody id="paperPositionsBody"><tr><td colspan="7" style="color:var(--muted);">Belum ada posisi paper.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="auto-card">
+        <h3><span>⚡ Risk Circuit Breaker Events</span></h3>
+        <div class="auto-table-wrap">
+          <table class="auto-table">
+            <thead>
+              <tr><th>Tipe</th><th>Nilai / Batas</th><th>Pause Sampai</th><th>Status</th><th>Aksi</th></tr>
+            </thead>
+            <tbody id="circuitEventsBody"><tr><td colspan="5" style="color:var(--muted);">Tidak ada circuit event.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- AI Decision Audit Feed -->
+    <section class="auto-card">
+      <h3>
+        <span>📜 AI Decision Audit Feed</span>
+        <span id="decisionsTotalBadge" class="badge-pill badge-muted">0 keputusan</span>
+      </h3>
+      <div class="auto-table-wrap">
+        <table class="auto-table">
+          <thead>
+            <tr><th>Waktu</th><th>Tipe</th><th>Symbol</th><th>Aksi AI</th><th>Model / Provider</th><th>Risk Check</th><th>Status</th><th>Alasan</th><th>Approval</th></tr>
+          </thead>
+          <tbody id="decisionsBody"><tr><td colspan="9" style="color:var(--muted);">Belum ada catatan keputusan AI.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="autoToast" class="auto-toast"></div>
+  <script src="/static/automation.js?v=20261207b"></script>
+</body>
+</html>
