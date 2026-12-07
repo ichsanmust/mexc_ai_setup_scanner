@@ -338,3 +338,97 @@ async def test_tracker_sl_bep_only_never_places_limit_tp50_and_moves_sl_to_bep_o
     assert priv2.changed_stops[0]["stop_order_id"] == "so_777"
     assert priv2.changed_stops[0]["stop_loss_price"] == pytest.approx(60060.0)
     assert float(setup.sl_bep_price) == pytest.approx(60060.0)
+
+
+def test_compute_mexc_position_pnl_long_and_short():
+    from app.core.tracker import compute_mexc_position_pnl
+
+    # LONG losing position matching MEXC UI formula:
+    # entry=60000, fair=59879.3, vol=10, contractSize=0.0001 -> qty=0.001 BTC -> upnl=-0.1207 USDT
+    # margin=1.8994 USDT -> ROE = -0.1207 / 1.8994 * 100 = -6.3546%
+    upnl, roe = compute_mexc_position_pnl(
+        side="OPEN_LONG",
+        hold_vol=10.0,
+        entry_price=60000.0,
+        fair_price=59879.3,
+        contract_size=0.0001,
+        margin_usdt=1.8994,
+    )
+    assert upnl == pytest.approx(-0.1207, abs=1e-6)
+    assert roe == pytest.approx(-6.3546, abs=1e-3)
+
+    # SHORT winning position
+    upnl_s, roe_s = compute_mexc_position_pnl(
+        side="OPEN_SHORT",
+        hold_vol=10.0,
+        entry_price=60000.0,
+        fair_price=59985.0,
+        contract_size=0.0001,
+        margin_usdt=1.2442,
+    )
+    assert upnl_s == pytest.approx(0.0150, abs=1e-6)
+    assert roe_s == pytest.approx(1.2056, abs=1e-3)
+
+
+@pytest.mark.asyncio
+async def test_tracker_syncs_mexc_margin_unrealized_and_realized_pnl(db_session):
+    from app.schemas import OrderExecutionOut
+
+    db, _, _ = db_session
+    setup, order = _make_setup_with_order(db, setup_status="ENTRY_HIT", order_status="FILLED")
+
+    # Fake contract detail with contractSize=0.0001
+    pub = FakePublicClient({"BTC_USDT": {"lastPrice": "60500", "fairPrice": "60510"}})
+    priv = FakePrivateClient(
+        open_positions=[
+            {
+                "symbol": "BTC_USDT",
+                "positionType": 1,
+                "holdVol": 100,
+                "holdAvgPrice": 60010.0,
+                "im": 60.5,
+                "realised": -0.0298,
+            }
+        ]
+    )
+
+    async def _detail(symbol: str, use_cache: bool = True):
+        return {"symbol": symbol, "priceUnit": 0.1, "volUnit": 1, "minVol": 1, "contractSize": 0.0001}
+
+    priv.get_contract_detail = _detail
+
+    await check_open_setups(db, pub, private_client=priv)
+    db.refresh(order)
+
+    # qty_coin = 100 * 0.0001 = 0.01 BTC; fairPrice - holdAvgPrice = 60510 - 60010 = 500 -> upnl = +5.0 USDT
+    # ROE = 5.0 / 60.5 * 100 = 8.2645%
+    out = OrderExecutionOut.model_validate(order)
+    assert out.contract_size == pytest.approx(0.0001)
+    assert out.live_margin_usdt == pytest.approx(60.5)
+    assert out.live_realized_pnl_usdt == pytest.approx(-0.0298)
+    assert out.live_unrealized_pnl_usdt == pytest.approx(5.0)
+    assert out.live_unrealized_roe_pct == pytest.approx(8.2645, abs=1e-3)
+    assert out.live_fair_price == pytest.approx(60510.0)
+
+    # When position closes, unrealized PNL is cleared and live_realized_pnl_usdt uses realized_pnl_usdt
+    priv_closed = FakePrivateClient(
+        open_positions=[],
+        history_positions={
+            "BTC_USDT": [
+                {
+                    "symbol": "BTC_USDT",
+                    "positionType": 1,
+                    "closeAvgPrice": 62005.0,
+                    "realised": 19.85,
+                    "totalFee": -0.35,
+                }
+            ]
+        },
+    )
+    await check_open_setups(db, pub, private_client=priv_closed)
+    db.refresh(order)
+    out_closed = OrderExecutionOut.model_validate(order)
+    assert out_closed.status == "CLOSED"
+    assert out_closed.live_unrealized_pnl_usdt is None
+    assert out_closed.live_unrealized_roe_pct is None
+    assert out_closed.live_realized_pnl_usdt == pytest.approx(19.85)

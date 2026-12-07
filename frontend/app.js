@@ -244,6 +244,8 @@ const state = {
   selectedPairs: [],
   mexcPairsCatalog: [],
   mexcPairsLoading: false,
+  usdtIdrRate: null,
+  usdtIdrFetchedAt: 0,
   evalFilter: "ALL",
   evalRows: [],
   evalModalRunId: null,
@@ -2434,6 +2436,7 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
             <strong>${Number(s.risk_reward_ratio).toFixed(2)}x</strong>
             <div class="subtitle-sm">Conf: <b>${s.confidence}%</b></div>
             ${pnlHtml}
+            ${buildMexcPositionMetricsHtml(s)}
             ${tp50Html}
           </td>
           <td>
@@ -6904,8 +6907,10 @@ function handleAppWsEvent(msg) {
   if (type === "live_price") {
     const sym = String(data.symbol || "").toUpperCase();
     const px = Number(data.price);
+    const fairPxRaw = Number(data.fair_price);
+    const fairPx = Number.isFinite(fairPxRaw) && fairPxRaw > 0 ? fairPxRaw : px;
     if (!sym || !Number.isFinite(px) || px <= 0) return;
-    updateLiveSetupPnlCells(sym, px);
+    updateLiveSetupPnlCells(sym, px, fairPx);
     return;
   }
 
@@ -7042,38 +7047,72 @@ function handleAppWsEvent(msg) {
   }
 }
 
-function updateLiveSetupPnlCells(symbol, livePrice) {
+function updateLiveSetupPnlCells(symbol, livePrice, fairPrice = null) {
   if (!Array.isArray(state.setups) || !state.setups.length) return;
+  const effFairPx = Number.isFinite(Number(fairPrice)) && Number(fairPrice) > 0 ? Number(fairPrice) : livePrice;
   for (const s of state.setups) {
     if (String(s.symbol || "").toUpperCase() !== symbol) continue;
-    if (s.status !== "ENTRY_HIT" && s.status !== "EXTENDED" && s.status !== "MANUAL_TAKEN") continue;
-    const entry = Number(s.manual_entry_price ?? s.entry_price);
-    const tp = Number(s.take_profit);
-    const sl = Number(s.stop_loss);
-    if (!Number.isFinite(entry) || !Number.isFinite(tp) || !Number.isFinite(sl)) continue;
-
-    let pnl = null;
-    if (s.decision === "LONG") {
-      if (livePrice >= entry && tp > entry) {
-        pnl = ((livePrice - entry) / (tp - entry)) * 100;
-      } else if (livePrice < entry && entry > sl) {
-        pnl = -((entry - livePrice) / (entry - sl)) * 100;
-      }
-    } else {
-      if (livePrice <= entry && entry > tp) {
-        pnl = ((entry - livePrice) / (entry - tp)) * 100;
-      } else if (livePrice > entry && sl > entry) {
-        pnl = -((livePrice - entry) / (sl - entry)) * 100;
+    if (s.status === "ENTRY_HIT" || s.status === "EXTENDED" || s.status === "MANUAL_TAKEN") {
+      const entry = Number(s.manual_entry_price ?? s.entry_price);
+      const tp = Number(s.take_profit);
+      const sl = Number(s.stop_loss);
+      if (Number.isFinite(entry) && Number.isFinite(tp) && Number.isFinite(sl)) {
+        let pnl = null;
+        if (s.decision === "LONG") {
+          if (livePrice >= entry && tp > entry) {
+            pnl = ((livePrice - entry) / (tp - entry)) * 100;
+          } else if (livePrice < entry && entry > sl) {
+            pnl = -((entry - livePrice) / (entry - sl)) * 100;
+          }
+        } else {
+          if (livePrice <= entry && entry > tp) {
+            pnl = ((entry - livePrice) / (entry - tp)) * 100;
+          } else if (livePrice > entry && sl > entry) {
+            pnl = -((livePrice - entry) / (sl - entry)) * 100;
+          }
+        }
+        if (pnl !== null && Number.isFinite(pnl)) {
+          s.unrealized_pnl_pct = pnl;
+          const cell = document.querySelector(`[data-live-pnl-setup="${s.id}"]`);
+          if (cell) {
+            const toTp = pnl >= 0;
+            cell.className = toTp ? "text-green" : "text-red";
+            cell.innerHTML = `<b>${Math.abs(pnl).toFixed(2)}%</b> ${toTp ? "to TP" : "to SL"}`;
+          }
+        }
       }
     }
-    if (pnl === null || !Number.isFinite(pnl)) continue;
 
-    s.unrealized_pnl_pct = pnl;
-    const cell = document.querySelector(`[data-live-pnl-setup="${s.id}"]`);
-    if (cell) {
-      const toTp = pnl >= 0;
-      cell.className = toTp ? "text-green" : "text-red";
-      cell.innerHTML = `<b>${Math.abs(pnl).toFixed(2)}%</b> ${toTp ? "to TP" : "to SL"}`;
+    // Live update MEXC Unrealized PNL [F] (USDT, ROE%, & IDR) for active MEXC positions
+    const ord = s.latest_order;
+    if (ord && (ord.status === "FILLED" || ord.status === "PARTIAL")) {
+      const cs = Number(ord.contract_size);
+      const remVol = Number(ord.remaining_vol ?? ord.vol);
+      const ordEntry = Number(ord.avg_fill_price ?? s.manual_entry_price ?? ord.entry_price);
+      const margin = Number(ord.live_margin_usdt ?? ord.margin_usdt);
+      if (Number.isFinite(cs) && cs > 0 && Number.isFinite(remVol) && remVol > 0 && Number.isFinite(ordEntry) && ordEntry > 0) {
+        const qtyCoin = remVol * cs;
+        const isShort = String(ord.side || "").toUpperCase() === "OPEN_SHORT" || s.decision === "SHORT";
+        const upnl = isShort ? (ordEntry - effFairPx) * qtyCoin : (effFairPx - ordEntry) * qtyCoin;
+        const roe = Number.isFinite(margin) && margin > 0 ? (upnl / margin) * 100 : null;
+        ord.live_unrealized_pnl_usdt = upnl;
+        ord.live_unrealized_roe_pct = roe;
+        ord.live_fair_price = effFairPx;
+
+        const cls = upnl >= 0 ? "text-green" : "text-red";
+        const roePart = roe !== null ? ` <span class="mexc-pos-roe">${roe >= 0 ? "+" : ""}${roe.toFixed(2)}%</span>` : "";
+        document.querySelectorAll(`[data-live-mexc-upnl-setup="${s.id}"]`).forEach((el) => {
+          el.className = `mexc-pos-val ${cls}`;
+          el.innerHTML = `${fmtUsdtAmount(upnl, true)}${roePart}`;
+        });
+        const idrTxt = fmtIdrApprox(upnl, true);
+        document.querySelectorAll(`[data-live-mexc-upnl-idr-setup="${s.id}"]`).forEach((el) => {
+          el.className = `mexc-pos-idr ${cls}`;
+          el.textContent = idrTxt;
+          el.setAttribute("data-usdt-idr", String(upnl));
+          el.setAttribute("data-usdt-idr-signed", "1");
+        });
+      }
     }
   }
 }
@@ -7934,7 +7973,123 @@ let _mexcPreviewDebounce = null;
 let _mexcPreviewReqId = 0;
 let _mexcLastPreviewKey = null;
 
+async function loadUsdtIdrRate(force = false) {
+  const now = Date.now();
+  if (!force && state.usdtIdrRate && now - state.usdtIdrFetchedAt < 10 * 60 * 1000) {
+    return state.usdtIdrRate;
+  }
+  try {
+    const res = await apiRequest("/api/market/usdt-idr");
+    const rate = Number(res?.rate);
+    if (Number.isFinite(rate) && rate > 1000) {
+      state.usdtIdrRate = rate;
+      state.usdtIdrFetchedAt = now;
+      refreshVisibleIdrEquivalents();
+    }
+  } catch (_err) {
+    // Ignore silently if offline
+  }
+  return state.usdtIdrRate;
+}
+
+function fmtUsdtAmount(val, signed = false) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return "-";
+  const sign = signed && num > 0 ? "+" : "";
+  return `${sign}${num.toFixed(4)} USDT`;
+}
+
+function fmtIdrApprox(usdtVal, signed = false) {
+  const rate = Number(state.usdtIdrRate);
+  const num = Number(usdtVal);
+  if (!Number.isFinite(rate) || rate <= 0 || !Number.isFinite(num)) return "";
+  const idr = num * rate;
+  const absFormatted = Math.abs(idr).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const sign = idr < 0 ? "-" : signed && idr > 0 ? "+" : "";
+  return `\u2248 ${sign}${absFormatted} IDR`;
+}
+
+function refreshVisibleIdrEquivalents() {
+  if (!state.usdtIdrRate) return;
+  document.querySelectorAll("[data-usdt-idr]").forEach((el) => {
+    const raw = Number(el.getAttribute("data-usdt-idr"));
+    if (!Number.isFinite(raw)) return;
+    const signed = el.getAttribute("data-usdt-idr-signed") === "1";
+    el.textContent = fmtIdrApprox(raw, signed);
+  });
+}
+
+function buildMexcPositionMetricsHtml(setup) {
+  const ord = setup && setup.latest_order;
+  if (!ord || !ord.status) return "";
+  const st = String(ord.status).toUpperCase();
+  if (!["FILLED", "PARTIAL", "CLOSED", "LIMIT_PENDING"].includes(st)) return "";
+
+  const isOpen = st === "FILLED" || st === "PARTIAL";
+  const openTypeLbl = String(ord.open_type || "ISOLATED").toUpperCase() === "CROSS" ? "Cross" : "Isolated";
+  const marginVal = ord.live_margin_usdt !== null && ord.live_margin_usdt !== undefined
+    ? Number(ord.live_margin_usdt)
+    : Number(ord.margin_usdt);
+  const hasMargin = Number.isFinite(marginVal) && marginVal > 0;
+  const marginIdr = hasMargin ? fmtIdrApprox(marginVal, false) : "";
+
+  let upnlRow = "";
+  if (isOpen) {
+    const upnl = ord.live_unrealized_pnl_usdt !== null && ord.live_unrealized_pnl_usdt !== undefined
+      ? Number(ord.live_unrealized_pnl_usdt)
+      : null;
+    const roe = ord.live_unrealized_roe_pct !== null && ord.live_unrealized_roe_pct !== undefined
+      ? Number(ord.live_unrealized_roe_pct)
+      : (upnl !== null && hasMargin ? (upnl / marginVal) * 100 : null);
+    const hasUpnl = upnl !== null && Number.isFinite(upnl);
+    const upnlCls = !hasUpnl ? "subtitle-sm" : upnl >= 0 ? "text-green" : "text-red";
+    const roeTxt = roe !== null && Number.isFinite(roe)
+      ? ` <span class="mexc-pos-roe">${roe >= 0 ? "+" : ""}${roe.toFixed(2)}%</span>`
+      : "";
+    const upnlIdr = hasUpnl ? fmtIdrApprox(upnl, true) : "";
+    upnlRow = `
+      <div class="mexc-pos-row">
+        <div class="mexc-pos-lbl">Unrealized PNL <span class="mexc-fair-tag" title="Dihitung berdasarkan Fair Price (F) MEXC">F</span></div>
+        <div class="mexc-pos-val ${upnlCls}" data-live-mexc-upnl-setup="${setup.id}">${hasUpnl ? `${fmtUsdtAmount(upnl, true)}${roeTxt}` : "-"}</div>
+        <div class="mexc-pos-idr ${upnlCls}" data-live-mexc-upnl-idr-setup="${setup.id}" ${hasUpnl ? `data-usdt-idr="${upnl}" data-usdt-idr-signed="1"` : ""}>${escapeHtml(upnlIdr)}</div>
+      </div>`;
+  }
+
+  let rpnlRow = "";
+  if (isOpen || st === "CLOSED") {
+    const rpnl = ord.live_realized_pnl_usdt !== null && ord.live_realized_pnl_usdt !== undefined
+      ? Number(ord.live_realized_pnl_usdt)
+      : (ord.realized_pnl_usdt !== null && ord.realized_pnl_usdt !== undefined ? Number(ord.realized_pnl_usdt) : null);
+    if (rpnl !== null && Number.isFinite(rpnl)) {
+      const rpnlCls = rpnl >= 0 ? "text-green" : "text-red";
+      const rpnlIdr = fmtIdrApprox(rpnl, true);
+      rpnlRow = `
+        <div class="mexc-pos-row">
+          <div class="mexc-pos-lbl">Realized PNL</div>
+          <div class="mexc-pos-val mexc-pos-realized ${rpnlCls}">${fmtUsdtAmount(rpnl, true)}</div>
+          <div class="mexc-pos-idr ${rpnlCls}" data-usdt-idr="${rpnl}" data-usdt-idr-signed="1">${escapeHtml(rpnlIdr)}</div>
+        </div>`;
+    }
+  }
+
+  const marginRow = hasMargin
+    ? `
+      <div class="mexc-pos-row">
+        <div class="mexc-pos-lbl">Margin <span class="mexc-pos-mode">(${openTypeLbl}${ord.leverage ? ` ${ord.leverage}x` : ""})</span></div>
+        <div class="mexc-pos-val">${fmtUsdtAmount(marginVal, false)}</div>
+        <div class="mexc-pos-idr" data-usdt-idr="${marginVal}" data-usdt-idr-signed="0">${escapeHtml(marginIdr)}</div>
+      </div>`
+    : "";
+
+  if (!marginRow && !upnlRow && !rpnlRow) return "";
+  return `<div class="mexc-pos-metrics" title="Info posisi live dari MEXC Futures">${marginRow}${upnlRow}${rpnlRow}</div>`;
+}
+
 async function loadMexcAccountStatus() {
+  loadUsdtIdrRate().catch(() => {});
   const pill = document.getElementById("mexc-account-pill");
   const label = document.getElementById("mexc-account-label");
   try {
@@ -8096,10 +8251,35 @@ function renderSetupMexcOrderBox(setup) {
           <div class="subtitle-sm">${ord.close_reason ? escapeHtml(ord.close_reason) : `TP ${fmtPrice(ord.take_profit)} / SL ${fmtPrice(ord.stop_loss)}`}</div>
         </div>
         <div class="mexc-compare-item">
+          <span class="label">Margin (${escapeHtml(ord.open_type)})</span>
+          <strong>${fmtUsdtAmount(ord.live_margin_usdt ?? ord.margin_usdt, false)}</strong>
+          <div class="subtitle-sm" data-usdt-idr="${Number(ord.live_margin_usdt ?? ord.margin_usdt)}" data-usdt-idr-signed="0">${escapeHtml(fmtIdrApprox(ord.live_margin_usdt ?? ord.margin_usdt, false) || `Fee: ${feeTxt}`)}</div>
+        </div>
+        ${["FILLED", "PARTIAL"].includes(String(ord.status || "").toUpperCase()) ? (() => {
+          const uVal = ord.live_unrealized_pnl_usdt !== null && ord.live_unrealized_pnl_usdt !== undefined ? Number(ord.live_unrealized_pnl_usdt) : null;
+          const rPct = ord.live_unrealized_roe_pct !== null && ord.live_unrealized_roe_pct !== undefined ? Number(ord.live_unrealized_roe_pct) : null;
+          const uCls = uVal === null ? "" : uVal >= 0 ? "text-green" : "text-red";
+          const uRoe = rPct !== null ? ` (${rPct >= 0 ? "+" : ""}${rPct.toFixed(2)}%)` : "";
+          const rpLive = ord.live_realized_pnl_usdt !== null && ord.live_realized_pnl_usdt !== undefined ? Number(ord.live_realized_pnl_usdt) : pnlVal;
+          const rpCls = rpLive === null ? "" : rpLive >= 0 ? "text-green" : "text-red";
+          const rpTxt = rpLive === null ? "-" : fmtUsdtAmount(rpLive, true);
+          return `
+        <div class="mexc-compare-item">
+          <span class="label">Unrealized PNL <span class="mexc-fair-tag">F</span></span>
+          <strong class="${uCls}" data-live-mexc-upnl-setup="${setup.id}">${uVal !== null ? `${fmtUsdtAmount(uVal, true)}${uRoe}` : "-"}</strong>
+          <div class="subtitle-sm ${uCls}" data-live-mexc-upnl-idr-setup="${setup.id}" ${uVal !== null ? `data-usdt-idr="${uVal}" data-usdt-idr-signed="1"` : ""}>${escapeHtml(uVal !== null ? fmtIdrApprox(uVal, true) : "")}</div>
+        </div>
+        <div class="mexc-compare-item">
+          <span class="label">Realized PNL</span>
+          <strong class="${rpCls}">${rpTxt}</strong>
+          <div class="subtitle-sm ${rpCls}" ${rpLive !== null ? `data-usdt-idr="${rpLive}" data-usdt-idr-signed="1"` : ""}>${escapeHtml(rpLive !== null ? fmtIdrApprox(rpLive, true) : `Fee: ${feeTxt}`)}</div>
+        </div>`;
+        })() : `
+        <div class="mexc-compare-item">
           <span class="label">Realized PnL &amp; Fee</span>
           <strong class="${pnlCls}">${pnlTxt}</strong>
-          <div class="subtitle-sm">Fee: ${feeTxt} &bull; Margin: $${Number(ord.margin_usdt).toFixed(2)}</div>
-        </div>
+          <div class="subtitle-sm">Fee: ${feeTxt}${pnlVal !== null && state.usdtIdrRate ? ` &bull; ${escapeHtml(fmtIdrApprox(pnlVal, true))}` : ""}</div>
+        </div>`}
       </div>
       ${ord.error_message ? `<div class="subtitle-sm text-red">Error: ${escapeHtml(ord.error_message)}</div>` : ""}
     `;

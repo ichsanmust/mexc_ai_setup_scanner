@@ -773,7 +773,13 @@ class OrderExecutionOut(BaseModel):
     vol: float
     remaining_vol: Optional[float] = None
     remaining_pct: Optional[float] = None
+    contract_size: Optional[float] = None
     margin_usdt: float
+    live_margin_usdt: Optional[float] = None
+    live_unrealized_pnl_usdt: Optional[float] = None
+    live_unrealized_roe_pct: Optional[float] = None
+    live_realized_pnl_usdt: Optional[float] = None
+    live_fair_price: Optional[float] = None
     risk_usdt: float
     entry_price: float
     avg_fill_price: Optional[float] = None

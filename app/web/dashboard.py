@@ -53,7 +53,7 @@ from ..core.pipeline import scan_pipeline
 from ..core.runtime_settings import parse_selected_pairs, resolve_runtime_settings
 from ..core.secrets_crypto import encrypt_secret
 from ..core.telegram_notifier import notify_btc_reversal, notify_mexc_position_closed, test_telegram_connection
-from ..core.tracker import check_open_setups, ensure_created_history, tracker_sync_lock
+from ..core.tracker import check_open_setups, compute_mexc_position_pnl, ensure_created_history, tracker_sync_lock
 from ..database import Base, SessionLocal, engine, get_db
 from ..models import AIModel, AppSetting, OrderExecution, ScanEvaluation, ScanRun, Strategy, TradeSetup, User, utcnow
 from ..scanner.features import compute_indicators_df, summarize_timeframe
@@ -882,7 +882,12 @@ async def lifespan(app: FastAPI):
         last_emit = _last_live_price_emit_mono.get(symbol, 0.0)
         if (now_mono - last_emit) >= 0.4:
             _last_live_price_emit_mono[symbol] = now_mono
-            await ws_manager.broadcast("live_price", {"symbol": symbol, "price": last_price})
+            fair_px_raw = _raw.get("fairPrice") if isinstance(_raw, dict) else None
+            try:
+                fair_px = float(fair_px_raw) if fair_px_raw is not None and float(fair_px_raw) > 0 else last_price
+            except (TypeError, ValueError):
+                fair_px = last_price
+            await ws_manager.broadcast("live_price", {"symbol": symbol, "price": last_price, "fair_price": fair_px})
 
         targets = _active_setup_targets.get(symbol)
         if targets and any(_is_setup_threshold_crossed(t, last_price) for t in targets):
@@ -1701,6 +1706,57 @@ async def get_mexc_account_status(db: Session = Depends(get_db)):
     return base_resp
 
 
+_USDT_IDR_CACHE: dict[str, Any] = {"rate": None, "source": None, "fetched_at_mono": 0.0}
+_USDT_IDR_TTL_SECONDS = 900.0
+
+
+@app.get("/api/market/usdt-idr")
+async def get_usdt_idr_rate():
+    """Return cached live USDT/IDR exchange rate for displaying IDR equivalents of MEXC Margin & PNL."""
+    now_mono = time.monotonic()
+    cached_rate = _USDT_IDR_CACHE.get("rate")
+    if cached_rate is not None and (now_mono - float(_USDT_IDR_CACHE.get("fetched_at_mono") or 0.0)) < _USDT_IDR_TTL_SECONDS:
+        return {"rate": cached_rate, "source": _USDT_IDR_CACHE.get("source"), "cached": True}
+
+    rate: Optional[float] = None
+    source: Optional[str] = None
+    async with httpx.AsyncClient(timeout=httpx.Timeout(5.0)) as http:
+        try:
+            r = await http.get("https://indodax.com/api/ticker/usdtidr")
+            if r.status_code == 200:
+                payload = r.json()
+                last_val = float((payload.get("ticker") or {}).get("last") or 0.0)
+                if last_val > 1000.0:
+                    rate = last_val
+                    source = "indodax"
+        except Exception as exc:
+            log.debug("Indodax USDT/IDR fetch failed: %s", exc)
+
+        if rate is None:
+            try:
+                r = await http.get("https://open.er-api.com/v6/latest/USD")
+                if r.status_code == 200:
+                    payload = r.json()
+                    idr_val = float((payload.get("rates") or {}).get("IDR") or 0.0)
+                    if idr_val > 1000.0:
+                        rate = idr_val
+                        source = "open.er-api.com"
+            except Exception as exc:
+                log.debug("open.er-api.com USD/IDR fetch failed: %s", exc)
+
+    if rate is not None:
+        _USDT_IDR_CACHE["rate"] = round(rate, 2)
+        _USDT_IDR_CACHE["source"] = source
+        _USDT_IDR_CACHE["fetched_at_mono"] = now_mono
+        return {"rate": _USDT_IDR_CACHE["rate"], "source": source, "cached": False}
+
+    return {
+        "rate": cached_rate,
+        "source": _USDT_IDR_CACHE.get("source") or "unavailable",
+        "cached": cached_rate is not None,
+    }
+
+
 ORDER_ACTIONABLE_STATUSES = ("OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN")
 
 
@@ -2099,7 +2155,12 @@ async def execute_setup_order(
                 tp50_target_price=Decimal(f"{tp50_target_px:.8f}") if tp50_target_px is not None else None,
                 status="FILLED" if is_filled else "LIMIT_PENDING",
                 filled_at=now if is_filled else None,
-                raw_response={"submit": raw_resp, "order": order_info},
+                raw_response={
+                    "submit": raw_resp,
+                    "order": order_info,
+                    "contract_size": float(preview.contract_size),
+                    "synced_margin_usdt": round(float(preview.estimated_margin_usdt), 8),
+                },
             )
             db.add(order_row)
 
@@ -2391,6 +2452,9 @@ async def close_setup_position(
         raw["manual_close"] = close_resp
         raw["closed_position"] = hist_pos
         raw["synced_hold_vol"] = 0.0
+        raw["synced_unrealized_pnl_usdt"] = None
+        raw["synced_unrealized_roe_pct"] = None
+        raw["synced_fair_price"] = None
         order_row.raw_response = raw
 
         setup.status = new_status
@@ -2494,11 +2558,27 @@ async def sync_setup_order_from_mexc(
 
                 stop_orders: list[dict[str, Any]] = []
                 pending_orders: list[dict[str, Any]] = []
+                synced_contract_size: Optional[float] = None
+                synced_fair_price: Optional[float] = None
                 if active_pos is not None:
                     try:
                         stop_orders = await client.get_stop_orders(setup.symbol, is_finished=0)
                     except Exception as exc:
                         log.debug("Sync could not fetch stop orders for %s: %s", setup.symbol, exc)
+                    try:
+                        detail = await client.get_contract_detail(setup.symbol)
+                        cs_val = float(detail.get("contractSize") or 0.0) if isinstance(detail, dict) else 0.0
+                        if cs_val > 0:
+                            synced_contract_size = cs_val
+                    except Exception as exc:
+                        log.debug("Sync could not fetch contract detail for %s: %s", setup.symbol, exc)
+                    try:
+                        tk = await client.get_ticker(setup.symbol)
+                        fp_val = float(tk.get("fairPrice") or tk.get("lastPrice") or 0.0) if isinstance(tk, dict) else 0.0
+                        if fp_val > 0:
+                            synced_fair_price = fp_val
+                    except Exception as exc:
+                        log.debug("Sync could not fetch ticker for %s: %s", setup.symbol, exc)
                 else:
                     try:
                         pending_orders = await client.get_open_orders(setup.symbol, page_size=20)
@@ -2556,6 +2636,27 @@ async def sync_setup_order_from_mexc(
                     stop_oid = str(so.get("id") or so.get("orderId") or "") or None
                     break
 
+            synced_realised_val: Optional[float] = None
+            if active_pos.get("realised") is not None:
+                try:
+                    synced_realised_val = round(float(active_pos["realised"]), 8)
+                except (TypeError, ValueError):
+                    synced_realised_val = None
+            mexc_upnl_fb = (
+                active_pos.get("unrealised")
+                if active_pos.get("unrealised") is not None
+                else active_pos.get("unrealizedPnl")
+            )
+            synced_upnl, synced_roe = compute_mexc_position_pnl(
+                side=expected_side_str,
+                hold_vol=hold_vol,
+                entry_price=entry_px,
+                fair_price=synced_fair_price,
+                contract_size=synced_contract_size,
+                margin_usdt=margin_usdt if margin_usdt > 0 else None,
+                mexc_unrealized_fallback=mexc_upnl_fb,
+            )
+
             order_row = OrderExecution(
                 setup_id=setup.id,
                 external_oid=f"sync_pos_{setup.id}_{int(time.time() * 1000)}",
@@ -2578,6 +2679,12 @@ async def sync_setup_order_from_mexc(
                 raw_response={
                     "synced_from_mexc": True,
                     "synced_hold_vol": hold_vol,
+                    "contract_size": synced_contract_size,
+                    "synced_margin_usdt": round(margin_usdt, 8) if margin_usdt > 0 else None,
+                    "synced_realized_pnl_usdt": synced_realised_val,
+                    "synced_unrealized_pnl_usdt": synced_upnl,
+                    "synced_unrealized_roe_pct": synced_roe,
+                    "synced_fair_price": round(synced_fair_price, 8) if synced_fair_price else None,
                     "open_position": active_pos,
                 },
             )

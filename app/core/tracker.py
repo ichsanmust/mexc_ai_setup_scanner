@@ -116,6 +116,46 @@ def _append_setup_history(
     setup.status_history = [*ensure_created_history(setup), entry]
 
 
+def compute_mexc_position_pnl(
+    *,
+    side: str,
+    hold_vol: float,
+    entry_price: float,
+    fair_price: float | None,
+    contract_size: float | None,
+    margin_usdt: float | None,
+    mexc_unrealized_fallback: float | None = None,
+) -> tuple[float | None, float | None]:
+    """Compute MEXC-style (unrealized_pnl_usdt, unrealized_roe_pct) using Fair Price (F)."""
+    upnl: float | None = None
+    if (
+        fair_price is not None
+        and fair_price > 0
+        and entry_price > 0
+        and hold_vol > 0
+        and contract_size is not None
+        and contract_size > 0
+    ):
+        qty_coin = hold_vol * contract_size
+        if str(side or "").upper() in ("OPEN_SHORT", "SHORT"):
+            upnl = (entry_price - fair_price) * qty_coin
+        else:
+            upnl = (fair_price - entry_price) * qty_coin
+    elif mexc_unrealized_fallback is not None:
+        try:
+            upnl = float(mexc_unrealized_fallback)
+        except (TypeError, ValueError):
+            upnl = None
+
+    if upnl is None:
+        return None, None
+
+    roe_pct: float | None = None
+    if margin_usdt is not None and margin_usdt > 0:
+        roe_pct = (upnl / margin_usdt) * 100.0
+    return round(upnl, 8), (round(roe_pct, 4) if roe_pct is not None else None)
+
+
 def _get_tracking_since_dt(setup: TradeSetup) -> tuple[datetime, bool]:
     """Return (since_dt, is_reactivated) so extended/reset setups aren't killed by stale candles."""
     if setup.status == "MANUAL_TAKEN" and setup.manual_action_at:
@@ -648,10 +688,11 @@ async def _sync_mexc_orders_for_setups(
                     )
                     setup.unrealized_pnl_pct = Decimal(f"{pnl_pct:.4f}") if pnl_pct is not None else None
 
-                    # 1) Sync live remaining holdVol & detect partial close in MEXC app/web or via Auto TP 50% Limit
+                    # 1) Sync live remaining holdVol, margin (im), realized PNL, & unrealized PNL (Fair Price F)
                     partial_just_detected = False
                     curr_hold_vol = float(active_pos.get("holdVol") or 0.0)
                     raw_meta = dict(order.raw_response or {})
+                    raw_meta_changed = False
                     orig_vol = float(order.vol or 0.0)
                     last_synced_vol = float(raw_meta.get("synced_hold_vol") or orig_vol)
                     if curr_hold_vol > 0 and last_synced_vol > 0 and curr_hold_vol < last_synced_vol - 1e-9:
@@ -660,7 +701,7 @@ async def _sync_mexc_orders_for_setups(
                         reduced_pct = round((reduced_vol / orig_vol) * 100.0, 1) if orig_vol > 0 else 0.0
                         rem_pct = round((curr_hold_vol / orig_vol) * 100.0, 1) if orig_vol > 0 else 0.0
                         raw_meta["synced_hold_vol"] = curr_hold_vol
-                        order.raw_response = raw_meta
+                        raw_meta_changed = True
                         order.status = "PARTIAL"
                         order.updated_at = now
                         px_note = f" @ ~{last_price:g}" if last_price else ""
@@ -678,6 +719,84 @@ async def _sync_mexc_orders_for_setups(
                         setup.updated_at = now
                     elif curr_hold_vol > 0 and raw_meta.get("synced_hold_vol") != curr_hold_vol:
                         raw_meta["synced_hold_vol"] = curr_hold_vol
+                        raw_meta_changed = True
+
+                    # Sync live margin (im), realized PNL (realised), contract_size, and Unrealized PNL (Fair Price F)
+                    contract_size_val = raw_meta.get("contract_size")
+                    try:
+                        contract_size = float(contract_size_val) if contract_size_val is not None else None
+                        if contract_size is not None and contract_size <= 0:
+                            contract_size = None
+                    except (TypeError, ValueError):
+                        contract_size = None
+                    if contract_size is None:
+                        try:
+                            detail = await client.get_contract_detail(order.symbol)
+                            cs_fetched = float(detail.get("contractSize") or 0.0) if isinstance(detail, dict) else 0.0
+                            if cs_fetched > 0:
+                                contract_size = cs_fetched
+                                raw_meta["contract_size"] = cs_fetched
+                                raw_meta_changed = True
+                        except Exception as cs_exc:
+                            log.debug("Tracker could not fetch contractSize for %s: %s", order.symbol, cs_exc)
+
+                    live_margin = float(
+                        active_pos.get("im")
+                        or active_pos.get("oim")
+                        or order.margin_usdt
+                        or 0.0
+                    )
+                    if live_margin > 0 and raw_meta.get("synced_margin_usdt") != round(live_margin, 8):
+                        raw_meta["synced_margin_usdt"] = round(live_margin, 8)
+                        raw_meta_changed = True
+
+                    if active_pos.get("realised") is not None:
+                        try:
+                            live_realised = round(float(active_pos["realised"]), 8)
+                            if raw_meta.get("synced_realized_pnl_usdt") != live_realised:
+                                raw_meta["synced_realized_pnl_usdt"] = live_realised
+                                raw_meta_changed = True
+                        except (TypeError, ValueError):
+                            pass
+
+                    fair_price_raw = ticker.get("fairPrice") or ticker.get("lastPrice")
+                    try:
+                        fair_price = float(fair_price_raw) if fair_price_raw is not None else None
+                        if fair_price is not None and fair_price <= 0:
+                            fair_price = None
+                    except (TypeError, ValueError):
+                        fair_price = None
+
+                    pos_avg_entry = float(
+                        active_pos.get("holdAvgPrice")
+                        or active_pos.get("openAvgPrice")
+                        or eff_entry
+                    )
+                    mexc_upnl_fb = (
+                        active_pos.get("unrealised")
+                        if active_pos.get("unrealised") is not None
+                        else active_pos.get("unrealizedPnl")
+                    )
+                    upnl_usdt, roe_pct = compute_mexc_position_pnl(
+                        side=order.side,
+                        hold_vol=curr_hold_vol,
+                        entry_price=pos_avg_entry,
+                        fair_price=fair_price,
+                        contract_size=contract_size,
+                        margin_usdt=live_margin if live_margin > 0 else None,
+                        mexc_unrealized_fallback=mexc_upnl_fb,
+                    )
+                    if upnl_usdt is not None and raw_meta.get("synced_unrealized_pnl_usdt") != upnl_usdt:
+                        raw_meta["synced_unrealized_pnl_usdt"] = upnl_usdt
+                        raw_meta_changed = True
+                    if roe_pct is not None and raw_meta.get("synced_unrealized_roe_pct") != roe_pct:
+                        raw_meta["synced_unrealized_roe_pct"] = roe_pct
+                        raw_meta_changed = True
+                    if fair_price is not None and raw_meta.get("synced_fair_price") != round(fair_price, 8):
+                        raw_meta["synced_fair_price"] = round(fair_price, 8)
+                        raw_meta_changed = True
+
+                    if raw_meta_changed:
                         order.raw_response = raw_meta
 
                     # 2) Sync Stop Loss moved to BEP directly from MEXC app/web
@@ -889,6 +1008,9 @@ async def _sync_mexc_orders_for_setups(
                 raw = dict(order.raw_response or {})
                 raw["closed_position"] = hist_pos
                 raw["synced_hold_vol"] = 0.0
+                raw["synced_unrealized_pnl_usdt"] = None
+                raw["synced_unrealized_roe_pct"] = None
+                raw["synced_fair_price"] = None
                 order.raw_response = raw
 
                 setup.status = new_status

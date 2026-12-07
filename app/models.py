@@ -302,3 +302,104 @@ class OrderExecution(Base):
         if orig <= 0:
             return None
         return round(min(100.0, max(0.0, (rem / orig) * 100.0)), 1)
+
+    @property
+    def contract_size(self) -> float | None:
+        """Contract size (base coin per 1 contract) cached in raw_response."""
+        raw = self.raw_response if isinstance(self.raw_response, dict) else {}
+        val = raw.get("contract_size")
+        if val is not None:
+            try:
+                f = float(val)
+                return f if f > 0 else None
+            except (TypeError, ValueError):
+                pass
+        return None
+
+    @property
+    def live_margin_usdt(self) -> float | None:
+        """Live position margin in USDT synced from MEXC `im` (fallback to initial margin_usdt)."""
+        st = str(self.status or "").upper()
+        if st in ("CANCELED", "FAILED"):
+            return None
+        raw = self.raw_response if isinstance(self.raw_response, dict) else {}
+        if st in ("FILLED", "PARTIAL"):
+            synced = raw.get("synced_margin_usdt")
+            if synced is not None:
+                try:
+                    f = float(synced)
+                    if f > 0:
+                        return f
+                except (TypeError, ValueError):
+                    pass
+        try:
+            m = float(self.margin_usdt)
+            return m if m > 0 else None
+        except (TypeError, ValueError):
+            return None
+
+    @property
+    def live_unrealized_pnl_usdt(self) -> float | None:
+        """Live unrealized PNL in USDT (Fair Price F) synced by tracker for open MEXC positions."""
+        st = str(self.status or "").upper()
+        if st not in ("FILLED", "PARTIAL"):
+            return None
+        raw = self.raw_response if isinstance(self.raw_response, dict) else {}
+        val = raw.get("synced_unrealized_pnl_usdt")
+        if val is not None:
+            try:
+                return float(val)
+            except (TypeError, ValueError):
+                pass
+        return None
+
+    @property
+    def live_unrealized_roe_pct(self) -> float | None:
+        """Live unrealized ROE % = (unrealized_pnl_usdt / live_margin_usdt) * 100."""
+        st = str(self.status or "").upper()
+        if st not in ("FILLED", "PARTIAL"):
+            return None
+        raw = self.raw_response if isinstance(self.raw_response, dict) else {}
+        val = raw.get("synced_unrealized_roe_pct")
+        if val is not None:
+            try:
+                return float(val)
+            except (TypeError, ValueError):
+                pass
+        upnl = self.live_unrealized_pnl_usdt
+        margin = self.live_margin_usdt
+        if upnl is not None and margin is not None and margin > 0:
+            return round((upnl / margin) * 100.0, 2)
+        return None
+
+    @property
+    def live_realized_pnl_usdt(self) -> float | None:
+        """Realized PNL in USDT: from MEXC open_positions.realised while open, or realized_pnl_usdt when closed."""
+        st = str(self.status or "").upper()
+        if st == "CLOSED":
+            return float(self.realized_pnl_usdt) if self.realized_pnl_usdt is not None else None
+        if st in ("FILLED", "PARTIAL"):
+            raw = self.raw_response if isinstance(self.raw_response, dict) else {}
+            val = raw.get("synced_realized_pnl_usdt")
+            if val is not None:
+                try:
+                    return float(val)
+                except (TypeError, ValueError):
+                    pass
+        return None
+
+    @property
+    def live_fair_price(self) -> float | None:
+        """Latest MEXC fairPrice used for Unrealized PNL [F] calculation."""
+        st = str(self.status or "").upper()
+        if st not in ("FILLED", "PARTIAL"):
+            return None
+        raw = self.raw_response if isinstance(self.raw_response, dict) else {}
+        val = raw.get("synced_fair_price")
+        if val is not None:
+            try:
+                f = float(val)
+                return f if f > 0 else None
+            except (TypeError, ValueError):
+                pass
+        return None
