@@ -4738,3 +4738,12 @@ def serve_automation_page():
     if auto_file.exists():
         return FileResponse(str(auto_file), headers={"Cache-Control": "no-store"})
     raise HTTPException(status_code=404, detail="Halaman /automation tidak ditemukan.")
+
+
+@app.get("/automation/guide", include_in_schema=False)
+def serve_automation_guide_page():
+    """Serve AI Automation Feature Guide / Info page."""
+    guide_file = FRONTEND_DIR / "automation-guide.html"
+    if guide_file.exists():
+        return FileResponse(str(guide_file), headers={"Cache-Control": "no-store"})
+    raise HTTPException(status_code=404, detail="Halaman /automation/guide tidak ditemukan.")

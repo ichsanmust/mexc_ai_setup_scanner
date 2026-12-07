@@ -230,10 +230,14 @@ def test_phase5_api_endpoints_and_automation_ui_page(api_client, db_session):
     db, _, _ = db_session
     now = datetime(2026, 12, 7, 17, 0, 0)
 
-    # Automation Control UI HTML page serves cleanly
+    # Automation Control UI & Guide HTML pages serve cleanly
     r_html = api_client.get("/automation")
     assert r_html.status_code == 200
     assert "AI Automation Control" in r_html.text
+
+    r_guide = api_client.get("/automation/guide")
+    assert r_guide.status_code == 200
+    assert "Panduan Fitur AI Automation" in r_guide.text
 
     # SEMI_AUTO decision reject via API
     update_automation_config(db, {"enabled": True, "mode": "SEMI_AUTO"})

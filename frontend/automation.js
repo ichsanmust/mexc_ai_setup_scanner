@@ -258,10 +258,8 @@ async function saveConfigPayload() {
   showToast("Konfigurasi automasi tersimpan.");
 }
 
-async function loadAll() {
-  const [models, cfg, pf, summary, comp, positions, events, decisions] = await Promise.all([
-    apiFetch("/api/ai/models"),
-    apiFetch("/api/automation/config"),
+async function loadLiveData() {
+  const [pf, summary, comp, positions, events, decisions] = await Promise.all([
     apiFetch("/api/automation/portfolio-state"),
     apiFetch("/api/automation/paper/summary"),
     apiFetch("/api/automation/paper/comparison"),
@@ -269,12 +267,20 @@ async function loadAll() {
     apiFetch("/api/automation/circuit-events?limit=20"),
     apiFetch("/api/automation/decisions?limit=40"),
   ]);
-  populateModelSelects(models);
-  renderConfig(cfg);
   renderPortfolioAndSummary(pf, summary, comp);
   renderPaperPositions(positions.items);
   renderCircuitEvents(events.items);
   renderDecisions(decisions);
+}
+
+async function loadAll() {
+  const [models, cfg] = await Promise.all([
+    apiFetch("/api/ai/models"),
+    apiFetch("/api/automation/config"),
+  ]);
+  populateModelSelects(models);
+  renderConfig(cfg);
+  await loadLiveData();
 }
 
 async function init() {
@@ -302,6 +308,14 @@ async function init() {
   } catch (err) {
     showToast(`Gagal memuat data automasi: ${err.message}`);
   }
+
+  // Auto-refresh live KPI, Paper Positions, Circuit Events & AI Decisions every 10s
+  // (only when tab is visible; does not overwrite config form inputs while editing)
+  setInterval(() => {
+    if (document.visibilityState === "visible") {
+      loadLiveData().catch(() => {});
+    }
+  }, 10000);
 
   document.getElementById("btnRefreshAll").addEventListener("click", () => loadAll().then(() => showToast("Data diperbarui.")));
   document.getElementById("btnQuickSaveMode").addEventListener("click", () => saveConfigPayload().catch((e) => showToast(e.message)));

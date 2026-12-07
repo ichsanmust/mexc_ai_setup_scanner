@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Panduan AI Automation — MEXC AI Setup Scanner</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261207d" />
+  <style>
+    .guide-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20; }
+    .guide-main { max-width: 1080px; margin: 0 auto; padding: 24px 20px 64px; display: flex; flex-direction: column; gap: 20px; line-height: 1.65; }
+    .guide-hero { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 22px 24px; }
+    .guide-hero h1 { margin: 0 0 8px; font-size: 22px; }
+    .guide-hero p { margin: 0; color: var(--muted); font-size: 14px; }
+    .guide-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
+    .guide-card h2 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+    .guide-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); font-size: 13px; font-weight: 600; }
+    .flow-step { padding: 6px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); }
+    .flow-arrow { color: var(--muted); font-weight: 700; }
+    .guide-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .guide-box { padding: 14px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); font-size: 13.5px; }
+    .guide-box h3 { margin: 0 0 6px; font-size: 14.5px; }
+    .guide-box p, .guide-box ul { margin: 0; color: var(--muted); }
+    .guide-box ul { padding-left: 18px; margin-top: 6px; }
+    .guide-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .guide-table th, .guide-table td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    .guide-table th { color: var(--muted); font-weight: 600; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .pill-ok { background: rgba(34,197,94,0.16); color: #22c55e; }
+    .pill-warn { background: rgba(245,158,11,0.16); color: #f59e0b; }
+    .pill-err { background: rgba(239,68,68,0.16); color: #ef4444; }
+    .pill-muted { background: rgba(148,163,184,0.16); color: var(--muted); }
+    .guide-note { padding: 12px 14px; border-radius: 10px; background: rgba(59,130,246,0.10); border-left: 3px solid #3b82f6; font-size: 13px; }
+    code { background: var(--bg); padding: 2px 6px; border-radius: 5px; font-size: 12.5px; border: 1px solid var(--border); }
+    @media (max-width: 768px) {
+      .guide-grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="guide-topbar">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <strong>📖 Panduan Fitur AI Automation</strong>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <button id="btnGuideTheme" class="btn btn-secondary" type="button">☀️ Light</button>
+      <a href="/automation" class="btn btn-primary">← Kembali ke Automation</a>
+      <a href="/" class="btn btn-secondary">Scanner Dashboard</a>
+    </div>
+  </header>
+
+  <main class="guide-main">
+    <section class="guide-hero">
+      <h1>🤖 Cara Kerja Sistem AI Automation</h1>
+      <p>
+        Sistem ini menggabungkan <strong>AI Agent (Probabilistic)</strong> untuk menilai konteks market &amp; portfolio, dengan
+        <strong>Hard Risk Engine (Deterministic / Hardcoded)</strong> yang menjaga batas risiko secara ketat.
+        <strong>AI tidak pernah bisa melewati batas risiko, Kill Switch, atau aturan SL Tightening.</strong>
+      </p>
+    </section>
+
+    <!-- 1. Alur Kerja -->
+    <section class="guide-card">
+      <h2>1. Alur Kerja End-to-End</h2>
+      <div class="guide-flow">
+        <span class="flow-step">1. Scanner &amp; Validator</span>
+        <span class="flow-arrow">→</span>
+        <span class="flow-step">2. Entry Approval Agent (AI)</span>
+        <span class="flow-arrow">→</span>
+        <span class="flow-step">3. Hard Risk Engine</span>
+        <span class="flow-arrow">→</span>
+        <span class="flow-step">4. Execution Router</span>
+        <span class="flow-arrow">→</span>
+        <span class="flow-step">5. Paper Broker / Approval</span>
+        <span class="flow-arrow">→</span>
+        <span class="flow-step">6. Audit Log (MySQL)</span>
+      </div>
+      <div class="guide-note">
+        <strong>Penting:</strong> Jika <code>Automation Enabled</code> tidak dicentang atau Mode = <code>OFF</code>, sistem berjalan 100% seperti scanner biasa (0 panggilan AI tambahan dan 0 eksekusi otomatis).
+      </div>
+    </section>
+
+    <!-- 2. 4 Mode Operasi -->
+    <section class="guide-card">
+      <h2>2. Penjelasan 4 Mode Operasi</h2>
+      <div class="guide-grid-2">
+        <div class="guide-box">
+          <h3><span class="pill pill-muted">OFF</span> Nonaktif</h3>
+          <p>Automasi mati total. Scanner tetap jalan manual/auto-scan seperti biasa, tidak ada order virtual maupun asli yang dibuka otomatis.</p>
+        </div>
+        <div class="guide-box">
+          <h3><span class="pill pill-ok">PAPER (Shadow)</span> Simulasi Virtual 24/7</h3>
+          <p>Seluruh siklus berjalan otomatis memakai <strong>saldo virtual</strong>, simulasi fee &amp; slippage MEXC, dan harga live dari <strong>Public WebSocket MEXC</strong>. Aman 100% tanpa menyentuh uang asli — Private API MEXC boleh dimatikan.</p>
+        </div>
+        <div class="guide-box">
+          <h3><span class="pill pill-warn">SEMI_AUTO (Approval)</span> Persetujuan Manusia</h3>
+          <p>AI menganalisa &amp; mengecek risiko, lalu berhenti di status <code>PENDING_APPROVAL</code> pada Audit Feed (atau Telegram). Order baru dieksekusi setelah kamu klik <strong>Approve</strong>.</p>
+        </div>
+        <div class="guide-box">
+          <h3><span class="pill pill-err">LIVE (Guarded)</span> Eksekusi Real (Terkunci Aman)</h3>
+          <p>Disiapkan untuk tahap akhir setelah performa Paper &amp; Semi-Auto terbukti konsisten. Saat ini eksekusi live otomatis masih dikunci (<code>LIVE_EXECUTION_LOCKED</code>) untuk mencegah kesalahan klik.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Tombol Kontrol & Darurat -->
+    <section class="guide-card">
+      <h2>3. Fungsi Tombol Kontrol &amp; Darurat</h2>
+      <table class="guide-table">
+        <thead>
+          <tr><th>Tombol</th><th>Fungsi &amp; Efeknya</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>🛑 Emergency Kill Switch</strong></td>
+            <td>Rem darurat global. Langsung memblokir semua <code>OPEN_ORDER</code> baru di Hard Risk Engine, namun <strong>posisi yang sudah terbuka tetap aman</strong> (SL/TP dan aksi <em>reduce-only</em> tetap berjalan). Bisa dilepas lagi kapan saja.</td>
+          </tr>
+          <tr>
+            <td><strong>⚠ Close All Paper</strong></td>
+            <td>Menyalakan Kill Switch sekaligus menutup paksa semua posisi Paper yang <code>OPEN/PARTIAL</code> di harga mark terakhir dan membatalkan semua limit <code>PENDING</code>. Histori &amp; PnL tetap tersimpan.</td>
+          </tr>
+          <tr>
+            <td><strong>Reset Paper Account</strong></td>
+            <td>Menghapus seluruh histori posisi &amp; order Paper untuk memulai simulasi dari nol sesuai <em>Paper Balance</em> awal.</td>
+          </tr>
+          <tr>
+            <td><strong>🔄 Reconcile MEXC</strong></td>
+            <td>Khusus untuk posisi <strong>LIVE di akun MEXC</strong> (butuh Private API aktif): menyinkronkan posisi yang ditutup manual di MEXC, mendeteksi posisi <em>orphan</em>, dan mengecek apakah Hard SL terpasang di server MEXC. Tidak perlu dipakai saat mode Paper.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 4. Hard Risk Guardrails -->
+    <section class="guide-card">
+      <h2>4. Daftar Parameter Hard Risk Guardrails</h2>
+      <table class="guide-table">
+        <thead>
+          <tr><th>Parameter</th><th>Default</th><th>Penjelasan</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Max Open Positions</strong></td><td>3</td><td>Batas maksimal total posisi aktif bersamaan.</td></tr>
+          <tr><td><strong>Max Same Direction</strong></td><td>2</td><td>Batas maksimal posisi searah (misal maks 2 LONG sekaligus agar tidak kena SL berjamaah saat BTC dump).</td></tr>
+          <tr><td><strong>Max Daily Loss (%)</strong></td><td>3.0%</td><td>Jika Daily PnL (realized + unrealized) menyentuh batas minus ini, Circuit Breaker otomatis pause auto-entry sampai 00:00 UTC berikutnya.</td></tr>
+          <tr><td><strong>Max Risk / Trade (%)</strong></td><td>1.0%</td><td>Batas risiko maksimal per transaksi terhadap total equity.</td></tr>
+          <tr><td><strong>Max Spread (%)</strong></td><td>0.15%</td><td>Menolak order jika spread bid-ask terlalu lebar.</td></tr>
+          <tr><td><strong>Min Entry Confidence</strong></td><td>75</td><td>Batas minimal skor confidence dari Entry Approval Agent agar boleh dieksekusi.</td></tr>
+          <tr><td><strong>Losing Streak Limit &amp; Cooldown</strong></td><td>3x / 240m</td><td>Jika terkena 3x SL berturut-turut, auto-entry otomatis pause selama 240 menit (4 jam).</td></tr>
+          <tr><td><strong>Symbol SL Cooldown</strong></td><td>90m</td><td>Pair yang baru terkena SL tidak boleh di-entry ulang selama 90 menit (anti <em>revenge trading</em>).</td></tr>
+          <tr><td><strong>Min Hold Anti-Panik</strong></td><td>15m</td><td>AI dilarang melakukan <code>CLOSE_NOW</code> dalam 15 menit pertama kecuali ada invalidasi struktural berat.</td></tr>
+          <tr><td><strong>Action Cooldown</strong></td><td>10m</td><td>Jeda minimal antar aksi <code>MOVE_SL</code> / <code>PARTIAL_CLOSE</code> pada posisi yang sama.</td></tr>
+          <tr><td><strong>SL Tightening Only Rule</strong></td><td>Hardcoded</td><td>AI <strong>dilarang keras memperlebar SL</strong>. Pada aksi <code>MOVE_SL</code>, SL baru wajib lebih ketat (lebih aman) dari SL lama.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 5. Multi-Provider AI Models -->
+    <section class="guide-card">
+      <h2>5. Konfigurasi AI Model per Peran (1 AI / Multi-Provider)</h2>
+      <p style="margin:0;font-size:13.5px;color:var(--muted);">
+        Semua peran memakai daftar model yang sudah terdaftar di menu AI Settings (CommandCode, OpenRouter, atau Custom).
+        Jika dropdown dikosongkan, peran tersebut otomatis mengikuti <strong>Active Model</strong>.
+      </p>
+      <table class="guide-table">
+        <thead>
+          <tr><th>Peran AI</th><th>Tugas</th><th>Saran Tipe Model</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Entry Approval Agent</strong></td>
+            <td>Menilai setup kandidat terhadap konteks BTC, posisi aktif, &amp; 5–10 trade terakhir → memutuskan <code>OPEN_ORDER</code> (beserta multiplier 0.5–1.0) atau <code>SKIP</code>.</td>
+            <td>Model penalaran kuat (misal Qwen Plus/27B/35B, Claude Sonnet, Gemini Pro).</td>
+          </tr>
+          <tr>
+            <td><strong>Position Manager (Kritikal)</strong></td>
+            <td>Menangani kondisi darurat posisi berjalan (BTC Shock, Invalidation Warning, Drawdown -50%) untuk keputusan <code>HOLD</code> / <code>CLOSE_NOW</code>.</td>
+            <td>Model penalaran kuat.</td>
+          </tr>
+          <tr>
+            <td><strong>Position Manager (Rutin)</strong></td>
+            <td>Evaluasi rutin saat penutupan candle atau milestone profit (+25% / +50% / +75%) untuk trailing SL / partial TP.</td>
+            <td>Model cepat &amp; hemat (misal DeepSeek Flash, Gemini Flash, Qwen Flash).</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 6. Telegram & Roadmap -->
+    <section class="guide-card">
+      <h2>6. Telegram Remote Control &amp; Tahap Uji Coba Aman</h2>
+      <div class="guide-grid-2">
+        <div class="guide-box">
+          <h3>📱 Perintah Telegram 2-Arah</h3>
+          <ul>
+            <li><code>/status</code> — cek mode, equity, posisi aktif, daily PnL, &amp; circuit breaker.</li>
+            <li><code>/pause</code> — aktifkan Emergency Kill Switch seketika.</li>
+            <li><code>/resume</code> — nonaktifkan Kill Switch.</li>
+            <li><code>/close_all</code> → <code>/close_all CONFIRM</code> — konfirmasi 2 langkah untuk tutup semua posisi Paper &amp; aktifkan Kill Switch.</li>
+            <li>Tombol inline <code>[✅ Approve]</code> / <code>[❌ Reject]</code> untuk mode <code>SEMI_AUTO</code>.</li>
+          </ul>
+        </div>
+        <div class="guide-box">
+          <h3>🚀 Tahapan Rollout Aman</h3>
+          <ul>
+            <li><strong>Stage 1 — Paper (Shadow):</strong> jalankan 24/7 di VPS min. 50+ trade. Cek Profit Factor &gt; 1.2, Max Drawdown terkendali, dan alasan AI konsisten di Audit Feed.</li>
+            <li><strong>Stage 2 — Semi-Auto Approval:</strong> min. 20–30 trade dengan tingkat persetujuan manual &gt; 80%.</li>
+            <li><strong>Stage 3 — Micro-Live:</strong> risiko kecil (\$1–\$5/trade) setelah stabilitas 24/7 terbukti.</li>
+            <li><strong>Stage 4 — Scale-Up:</strong> naikkan risiko bertahap setelah 50–100 trade Micro-Live stabil.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const THEME_KEY = "mexc_dash_theme";
+    function applyGuideTheme(theme) {
+      const isDark = theme === "dark";
+      document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+      localStorage.setItem(THEME_KEY, isDark ? "dark" : "light");
+      const btn = document.getElementById("btnGuideTheme");
+      if (btn) btn.textContent = isDark ? "☀️ Light" : "🌙 Dark";
+    }
+    applyGuideTheme((localStorage.getItem(THEME_KEY) || "dark") === "light" ? "light" : "dark");
+    document.getElementById("btnGuideTheme")?.addEventListener("click", () => {
+      const curr = document.documentElement.getAttribute("data-theme");
+      applyGuideTheme(curr === "dark" ? "light" : "dark");
+    });
+  </script>
+</body>
+</html>
