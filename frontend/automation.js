@@ -259,12 +259,25 @@ function initAutoDateRangePicker(onChange) {
       });
     });
 
+    const updateHighlight = () => {
+      const s = rs.pendingStart || rs.startDate;
+      const e = rs.pendingStart ? rs.hoverDate || rs.pendingStart : rs.endDate;
+      const rMin = s && e ? (s <= e ? s : e) : null;
+      const rMax = s && e ? (s <= e ? e : s) : null;
+      grid.querySelectorAll("[data-cal-ymd]").forEach((b) => {
+        const ymd = b.getAttribute("data-cal-ymd");
+        b.classList.toggle("in-range", Boolean(rMin && rMax && ymd > rMin && ymd < rMax));
+        b.classList.toggle("is-start", Boolean(rMin && ymd === rMin));
+        b.classList.toggle("is-end", Boolean(rMax && ymd === rMax));
+      });
+    };
+
     grid.querySelectorAll("[data-cal-ymd]").forEach((btn) => {
       const ymd = btn.getAttribute("data-cal-ymd");
       btn.addEventListener("mouseenter", () => {
-        if (rs.pendingStart) {
+        if (rs.pendingStart && rs.hoverDate !== ymd) {
           rs.hoverDate = ymd;
-          renderCalendars();
+          updateHighlight();
         }
       });
       btn.addEventListener("click", (e) => {
@@ -273,7 +286,7 @@ function initAutoDateRangePicker(onChange) {
           rs.pendingStart = ymd;
           rs.hoverDate = ymd;
           renderUI();
-          renderCalendars();
+          updateHighlight();
         } else {
           const a = rs.pendingStart <= ymd ? rs.pendingStart : ymd;
           const b = rs.pendingStart <= ymd ? ymd : rs.pendingStart;
@@ -557,6 +570,25 @@ function renderCircuitEvents(items) {
   }).join("");
 }
 
+function fmtUtcToWib(isoStr) {
+  if (!isoStr) return "-";
+  const raw = isoStr.endsWith("Z") || isoStr.includes("+") ? isoStr : `${isoStr}Z`;
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return String(isoStr).replace("T", " ").slice(0, 19);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(dt);
+  const g = (t) => parts.find((p) => p.type === t)?.value || "00";
+  return `${g("year")}-${g("month")}-${g("day")} ${g("hour")}:${g("minute")}:${g("second")} WIB`;
+}
+
 function renderDecisions(data) {
   document.getElementById("decisionsTotalBadge").textContent = `${data.total || 0} keputusan`;
   const tb = document.getElementById("decisionsBody");
@@ -570,7 +602,7 @@ function renderDecisions(data) {
     const statusCls = d.execution_status === "EXECUTED" ? "badge-ok" : d.execution_status === "REJECTED" || d.execution_status === "FAILED" ? "badge-err" : isPending ? "badge-warn" : "badge-muted";
     return `
       <tr>
-        <td style="white-space:nowrap;">${esc((d.created_at || "").replace("T", " ").slice(0, 19))}</td>
+        <td style="white-space:nowrap;">${esc(fmtUtcToWib(d.created_at))}</td>
         <td>${esc(d.decision_type)}</td>
         <td><strong>${esc(d.symbol)}</strong></td>
         <td><strong>${esc(d.ai_action)}</strong>${d.confidence != null ? ` (${Number(d.confidence).toFixed(0)}%)` : ""}</td>
@@ -677,6 +709,7 @@ function buildDecisionsUrl() {
   if (execSt) params.set("execution_status", execSt);
   if (dFrom) params.set("date_from", dFrom);
   if (dTo) params.set("date_to", dTo);
+  if (dFrom || dTo) params.set("tz_offset", "-420");
   return `/api/automation/decisions?${params.toString()}`;
 }
 

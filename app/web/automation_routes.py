@@ -113,11 +113,12 @@ def list_ai_decision_logs(
     execution_status: Optional[str] = Query(default=None),
     date_from: Optional[str] = Query(default=None, description="YYYY-MM-DD (inklusif)"),
     date_to: Optional[str] = Query(default=None, description="YYYY-MM-DD (inklusif)"),
+    tz_offset_minutes: int = Query(default=-420, alias="tz_offset", ge=-840, le=840),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
-    """List immutable AI decision audit logs with optional filters and date range."""
+    """List immutable AI decision audit logs with optional filters and timezone-aware date range."""
     q = db.query(AIDecisionLog)
     if decision_type:
         q = q.filter(AIDecisionLog.decision_type == decision_type.strip().upper())
@@ -127,14 +128,19 @@ def list_ai_decision_logs(
         q = q.filter(AIDecisionLog.execution_status == execution_status.strip().upper())
     if date_from:
         try:
-            dt_from = datetime.strptime(date_from.strip()[:10], "%Y-%m-%d")
-            q = q.filter(AIDecisionLog.created_at >= dt_from)
+            # Convert local YYYY-MM-DD 00:00:00 (e.g. WIB tz_offset=-420 -> -7h) to naive UTC
+            dt_from_utc = datetime.strptime(date_from.strip()[:10], "%Y-%m-%d") + timedelta(minutes=tz_offset_minutes)
+            q = q.filter(AIDecisionLog.created_at >= dt_from_utc)
         except ValueError:
             pass
     if date_to:
         try:
-            dt_to = datetime.strptime(date_to.strip()[:10], "%Y-%m-%d") + timedelta(days=1)
-            q = q.filter(AIDecisionLog.created_at < dt_to)
+            dt_to_utc = (
+                datetime.strptime(date_to.strip()[:10], "%Y-%m-%d")
+                + timedelta(days=1)
+                + timedelta(minutes=tz_offset_minutes)
+            )
+            q = q.filter(AIDecisionLog.created_at < dt_to_utc)
         except ValueError:
             pass
 
