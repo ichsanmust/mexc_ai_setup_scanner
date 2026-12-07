@@ -61,6 +61,7 @@ from ..scanner.mexc_private import MexcPrivateClient, MexcPrivateError, mask_api
 from ..scanner.mexc_public import INTERVAL_SECONDS_MAP, MexcPublicClient
 from ..scanner.mexc_ws_private import mexc_private_ws_client
 from ..scanner.mexc_ws_public import ALLOWED_KLINE_INTERVALS, mexc_public_ws_relay
+from .automation_routes import router as automation_router
 from .spot_routes import router as spot_router
 from .ws_manager import ws_manager
 from ..seed import sync_builtin_prompts
@@ -902,6 +903,24 @@ async def lifespan(app: FastAPI):
         if targets and any(_is_setup_threshold_crossed(t, last_price) for t in targets):
             _schedule_realtime_tracker_sync("ticker_hit", delay_sec=0.8)
 
+        # Throttled PaperBroker price tick evaluation (at most once every 2s per symbol)
+        paper_tick_key = f"paper:{symbol}"
+        if (now_mono - _last_live_price_emit_mono.get(paper_tick_key, 0.0)) >= 2.0:
+            _last_live_price_emit_mono[paper_tick_key] = now_mono
+            try:
+                from ..automation.config import get_or_create_automation_config
+                from ..automation.paper_broker import PaperBroker
+
+                p_db = SessionLocal()
+                try:
+                    p_cfg = get_or_create_automation_config(p_db)
+                    if p_cfg.enabled and str(p_cfg.mode or "").upper() == "PAPER":
+                        PaperBroker.evaluate_price_tick(p_db, p_cfg, symbol, last_price)
+                finally:
+                    p_db.close()
+            except Exception as paper_exc:
+                log.debug("Paper WS tick evaluation skipped for %s: %s", symbol, paper_exc)
+
     async def _on_mexc_ws_status(connected: bool, error: Optional[str]) -> None:
         await ws_manager.broadcast(
             "mexc_ws_status",
@@ -976,6 +995,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(spot_router)
+app.include_router(automation_router)
 
 PUBLIC_API_PATHS = {
     "/api/health",
@@ -4709,3 +4729,12 @@ def serve_spot_page():
     if spot_file.exists():
         return FileResponse(str(spot_file), headers={"Cache-Control": "no-store"})
     raise HTTPException(status_code=404, detail="Halaman /spot tidak ditemukan.")
+
+
+@app.get("/automation", include_in_schema=False)
+def serve_automation_page():
+    """Serve AI Automation Control Center page."""
+    auto_file = FRONTEND_DIR / "automation.html"
+    if auto_file.exists():
+        return FileResponse(str(auto_file), headers={"Cache-Control": "no-store"})
+    raise HTTPException(status_code=404, detail="Halaman /automation tidak ditemukan.")

@@ -902,3 +902,222 @@ class SpotChartResponse(BaseModel):
     live_price: Optional[float] = None
     avg_buy_price: Optional[float] = None
     transactions: list[SpotTransactionOut] = []
+
+
+class ResolvedAgentModelOut(BaseModel):
+    """Effective provider & model resolved for an automation AI role."""
+
+    provider: str
+    model_id: str
+    model_name: str
+    is_override: bool = False
+
+
+class AutomationConfigOut(BaseModel):
+    """Serialized autonomous AI trading configuration & guardrails."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    enabled: bool
+    mode: str
+    kill_switch_active: bool
+    kill_switch_reason: Optional[str] = None
+    kill_switch_triggered_at: Optional[datetime] = None
+
+    max_open_positions: int
+    max_same_direction: int
+    max_daily_loss_pct: float
+    max_risk_per_trade_pct: float
+    max_spread_pct: float
+    losing_streak_limit: int
+    cooldown_minutes: int
+    symbol_sl_cooldown_minutes: int
+    min_entry_confidence: int
+    min_hold_minutes: int
+    position_action_cooldown_minutes: int
+
+    entry_agent_model_id: Optional[str] = None
+    position_manager_model_id: Optional[str] = None
+    position_manager_routine_model_id: Optional[str] = None
+    paper_initial_balance_usdt: float = 1000.0
+    paper_maker_fee_pct: float = 0.0
+    paper_taker_fee_pct: float = 0.02
+    paper_slippage_pct: float = 0.03
+    paper_default_leverage: int = 5
+    resolved_models: dict[str, ResolvedAgentModelOut] = Field(default_factory=dict)
+    updated_at: datetime
+
+
+class AutomationConfigUpdate(BaseModel):
+    """Partial update payload for automation_config."""
+
+    enabled: Optional[bool] = None
+    mode: Optional[Literal["OFF", "PAPER", "SEMI_AUTO", "LIVE"]] = None
+    max_open_positions: Optional[int] = Field(default=None, ge=1, le=20)
+    max_same_direction: Optional[int] = Field(default=None, ge=1, le=20)
+    max_daily_loss_pct: Optional[float] = Field(default=None, ge=0.0, le=50.0)
+    max_risk_per_trade_pct: Optional[float] = Field(default=None, ge=0.1, le=20.0)
+    max_spread_pct: Optional[float] = Field(default=None, ge=0.0, le=5.0)
+    losing_streak_limit: Optional[int] = Field(default=None, ge=0, le=20)
+    cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
+    symbol_sl_cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
+    min_entry_confidence: Optional[int] = Field(default=None, ge=0, le=100)
+    min_hold_minutes: Optional[int] = Field(default=None, ge=0, le=240)
+    position_action_cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=240)
+    entry_agent_model_id: Optional[str] = Field(default=None, max_length=150)
+    position_manager_model_id: Optional[str] = Field(default=None, max_length=150)
+    position_manager_routine_model_id: Optional[str] = Field(default=None, max_length=150)
+    paper_initial_balance_usdt: Optional[float] = Field(default=None, ge=10.0, le=10000000.0)
+    paper_maker_fee_pct: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    paper_taker_fee_pct: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    paper_slippage_pct: Optional[float] = Field(default=None, ge=0.0, le=5.0)
+    paper_default_leverage: Optional[int] = Field(default=None, ge=1, le=100)
+
+
+class KillSwitchRequest(BaseModel):
+    """Toggle global emergency kill switch."""
+
+    active: bool
+    reason: Optional[str] = Field(default=None, max_length=255)
+
+
+class AIDecisionLogOut(BaseModel):
+    """Serialized immutable AI decision audit log entry."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    decision_type: str
+    symbol: str
+    setup_id: Optional[int] = None
+    position_id: Optional[str] = None
+    mode: str
+    provider_used: Optional[str] = None
+    model_used: Optional[str] = None
+    input_snapshot_json: Optional[dict[str, Any]] = None
+    ai_action: str
+    confidence: Optional[float] = None
+    position_size_multiplier: Optional[float] = None
+    reasoning: Optional[str] = None
+    key_risks_json: Optional[list[str]] = None
+    risk_check_passed: bool
+    risk_reject_reason: Optional[str] = None
+    execution_status: str
+    idempotency_key: Optional[str] = None
+    created_at: datetime
+
+
+class AIDecisionLogListResponse(BaseModel):
+    total: int
+    items: list[AIDecisionLogOut]
+
+
+class RiskCircuitEventOut(BaseModel):
+    """Serialized risk circuit breaker event."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_type: str
+    trigger_value: Optional[float] = None
+    threshold_value: Optional[float] = None
+    paused_until: Optional[datetime] = None
+    resolved_at: Optional[datetime] = None
+    notes: Optional[str] = None
+    created_at: datetime
+
+
+class RiskCircuitEventListResponse(BaseModel):
+    total: int
+    items: list[RiskCircuitEventOut]
+
+
+class PaperPositionOut(BaseModel):
+    """Serialized virtual PaperPosition record."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    setup_id: Optional[int] = None
+    idempotency_key: Optional[str] = None
+    symbol: str
+    direction: str
+    entry_type: str
+    leverage: int
+    initial_qty: float
+    remaining_qty: float
+    margin_usdt: float
+    risk_usdt: float
+    requested_entry_price: float
+    avg_entry_price: Optional[float] = None
+    stop_loss: float
+    initial_stop_loss: float
+    take_profit: float
+    last_mark_price: Optional[float] = None
+    unrealized_pnl_usdt: float
+    realized_pnl_usdt: float
+    total_fee_usdt: float
+    status: str
+    close_reason: Optional[str] = None
+    avg_close_price: Optional[float] = None
+    opened_at: Optional[datetime] = None
+    last_action_at: Optional[datetime] = None
+    closed_at: Optional[datetime] = None
+    notes: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PaperPositionListResponse(BaseModel):
+    total: int
+    items: list[PaperPositionOut]
+
+
+class PaperOrderOut(BaseModel):
+    """Serialized virtual PaperOrder audit record."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    position_id: int
+    setup_id: Optional[int] = None
+    idempotency_key: Optional[str] = None
+    symbol: str
+    action: str
+    order_type: str
+    side: str
+    qty: float
+    requested_price: Optional[float] = None
+    fill_price: Optional[float] = None
+    slippage_pct: float
+    fee_usdt: float
+    realized_pnl_usdt: float
+    status: str
+    notes: Optional[str] = None
+    created_at: datetime
+
+
+class PaperOrderListResponse(BaseModel):
+    total: int
+    items: list[PaperOrderOut]
+
+
+class PaperTickRequest(BaseModel):
+    """Feed a price/candle tick into PaperBroker for SL/TP/Limit fill evaluation."""
+
+    symbol: str = Field(..., min_length=3, max_length=32)
+    price: float = Field(..., gt=0)
+    high: Optional[float] = Field(default=None, gt=0)
+    low: Optional[float] = Field(default=None, gt=0)
+
+
+class PaperPositionActionRequest(BaseModel):
+    """Execute a position management action on a PaperPosition through ExecutionRouter."""
+
+    action: Literal["HOLD", "PARTIAL_CLOSE", "MOVE_SL", "CLOSE_NOW"]
+    mark_price: float = Field(..., gt=0)
+    new_stop_loss: Optional[float] = Field(default=None, gt=0)
+    partial_close_pct: Optional[float] = Field(default=None, gt=0, lt=100)
+    severe_invalidation: bool = False
+    reasoning: Optional[str] = Field(default=None, max_length=1000)

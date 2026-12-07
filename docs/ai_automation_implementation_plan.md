@@ -69,14 +69,14 @@ flowchart TD
 
 ## 3. Gap Analysis (Repo Saat Ini vs Kebutuhan Full-Auto)
 
-| Komponen | Sudah Ada di Repo | Perlu Ditambahkan / Di-upgrade |
+| Komponen | Sudah Ada di Repo (Kondisi Terbaru) | Perlu Ditambahkan / Di-upgrade |
 | :--- | :--- | :--- |
-| **Market Data** | `app/scanner/mexc_public.py`, `app/scanner/features.py`, `app/core/market_mover.py` | **WebSocket client** untuk harga & update posisi real-time + aggregator konteks makro (trend BTC/ETH, funding rate). |
-| **AI Brain** | `app/ai/analyzer.py`, folder `prompts/` | **Entry Approval Agent** (portfolio-aware) & **Position Manager Agent** (keputusan aktif selama posisi berjalan) dengan strict JSON/Enum output. |
-| **Risk Management** | `app/core/validator.py`, `app/core/order_sizing.py` | **Global Risk Engine & Circuit Breaker** (daily loss limit, max concurrent positions, directional exposure cap, losing-streak cooldown, global kill switch). |
-| **Execution & Tracking** | `app/scanner/mexc_private.py`, `app/core/tracker.py`, `app/core/invalidation_checker.py` | **Execution Router** (support mode `PAPER`, `APPROVAL`, `LIVE`), **Idempotency Key** anti-double order, dan **Reconciliation Job** dengan MEXC. |
-| **Database** | MySQL via `SQLAlchemy` + `pymysql` (`app/models.py`, `init_database.sql`) | Tabel baru untuk `automation_config`, `ai_decision_logs`, `risk_circuit_events`, dan `paper_trades`. |
-| **UI & Remote Control** | `app/web/dashboard.py`, `frontend/` | Panel Automation Control (mode switch, kill switch, circuit breaker status, audit log AI) + **Telegram Bot** untuk notifikasi & remote control (`/pause`, `/close_all`, approve/reject). |
+| **Market Data & WebSocket** | `app/scanner/mexc_public.py`, `app/scanner/features.py`, `app/scanner/mexc_ws_public.py` (kline & ticker), `app/scanner/mexc_ws_private.py` (order, position, stop order, asset/equity), `app/core/market_mover.py` (BTC multi-TF + 24/7 BTC Intraday Reversal Radar), `app/core/event_radar.py` (`AI_EVENT_DRIVEN`) | **`portfolio_state.py`** sebagai snapshot terpadu (equity, margin, posisi aktif + arah, **Daily Realized + Unrealized PnL**, dan streak win/loss terbaru) untuk Risk Engine & AI Agents. |
+| **AI Brain & Model Routing** | `app/ai/analyzer.py` (`AI_AUTOPILOT` triage, `analyze_market_snapshot`, `critique_trade_setup`, `resolve_llm_config_for_model` lintas provider `commandcode` / `openrouter` / `custom`), `app/core/invalidation_checker.py`, folder `prompts/` | **Entry Approval Agent** (portfolio-aware) & **Position Manager Agent** (keputusan aktif selama posisi berjalan) dengan strict JSON/Enum output dan override model opsional per peran (bisa 1 AI, beda model, atau beda provider). |
+| **Risk Management** | `app/core/validator.py` (`sl_cooldown_minutes`, `max_active_same_direction`, `btc_reversal_guard`, `sl_sr_buffer_atr`), `app/core/order_sizing.py`, limit `mexc_max_risk_usdt` / `mexc_max_margin_usdt` / `mexc_max_leverage` | **Global Risk Engine & Circuit Breaker** (`risk_engine.py`): daily loss limit, max concurrent positions, losing-streak cooldown, spread/slippage guard, SL tightening-only rule, dan global kill switch. |
+| **Execution & Tracking** | `app/scanner/mexc_private.py`, `app/core/tracker.py` (sync live PnL/margin/vol MEXC + Auto TP50 / SL→BEP statis), `OrderExecution` dengan `external_oid` | **Execution Router** (mode `OFF`, `PAPER`, `SEMI_AUTO`, `LIVE`), **Paper Broker** (`paper_broker.py`), **Idempotency Key** per aksi AI, dan **Reconciliation Job** (deteksi posisi orphan & jaminan *exchange-side hard SL*). |
+| **Database** | MySQL via `SQLAlchemy` + `pymysql` (`app/models.py`, `init_database.sql`, `update_database/`) | Tabel baru untuk `automation_config`, `ai_decision_logs`, `risk_circuit_events`, serta `paper_positions` & `paper_orders`. |
+| **UI & Remote Control** | `app/web/dashboard.py`, `frontend/`, WebSocket `/ws/events`, dan **Telegram 1-arah** (`app/core/telegram_notifier.py`: setup baru, entry hit, TP50/BEP, TP/SL close, BTC reversal) | Panel Automation Control di UI (mode switch, kill switch, risk meter harian, audit feed AI, Paper vs Live) + **Telegram Bot 2-arah** (`/status`, `/pause`, `/resume`, `/close_all`, inline `[Approve]`/`[Reject]`). |
 
 ---
 
@@ -99,7 +99,8 @@ app/
 │   ├── scheduler.py             # Loop runner terpisah (Entry Loop, Position Loop, Reconcile Loop)
 │   └── telegram_bot.py          # Notifikasi aksi AI, approval buttons, & kill switch commands
 ├── scanner/
-│   └── mexc_ws.py               # (Baru) WebSocket client MEXC Futures (price & private stream)
+│   ├── mexc_ws_public.py        # (Sudah Ada) WebSocket publik MEXC Futures (kline & ticker)
+│   └── mexc_ws_private.py       # (Sudah Ada) WebSocket privat MEXC Futures (order, position, asset)
 prompts/
 ├── automation_entry_approval.txt        # System prompt untuk Entry Agent
 └── automation_position_manager.txt      # System prompt untuk Position Manager Agent
@@ -146,9 +147,14 @@ Menggantikan keputusan manusia saat posisi sedang berjalan: *"Tahan sampai TP fu
   * **Minimum Hold Time**: AI tidak boleh melakukan `CLOSE_NOW` dalam X menit pertama (misal 15 menit) kecuali ada invalidasi struktural berat.
   * **Action Cooldown**: Setelah AI memodifikasi posisi (misal `MOVE_SL`), ada jeda minimal sebelum boleh mengubah posisi yang sama lagi.
 
-### C. Strategi Model Tiering (Efisiensi Biaya & Latensi)
-* **Screening & Routine Position Check**: gunakan model cepat & ekonomis (misal Gemini Flash).
-* **Final Entry Approval & Early Close / Cut Loss Decision**: gunakan model dengan penalaran lebih kuat (misal Gemini Pro / Claude Sonnet).
+### C. Strategi Model Tiering & Fleksibilitas Multi-Provider
+Semua agen automasi memakai infrastruktur LLM yang sudah ada (`ai_models` + `app_settings` melalui `resolve_llm_config_for_model(db, model_id)`), sehingga mendukung penuh **CommandCode**, **OpenRouter**, dan **Custom**:
+* **1 AI untuk Semua (Default):** Jika override model per agen dikosongkan (`null` / `""`), seluruh peran otomatis memakai **Active Model** yang sedang aktif.
+* **Beda Model / Beda Provider per Peran (Opsional):** User dapat memilih `model_id` tertentu dari tabel `ai_models` (termasuk lintas provider selama API key provider terkait sudah tersimpan):
+  * `entry_agent_model_id` — model untuk **Entry Approval Agent** (disarankan model penalaran kuat).
+  * `position_manager_model_id` — model untuk **Position Manager Agent** saat keputusan kritikal (early TP / cut loss).
+  * `position_manager_routine_model_id` — model cepat & ekonomis untuk pengecekan rutin candle close / milestone.
+  * *(Triage scanner sudah memiliki override terpisah: `autopilot_triage_model_id`.)*
 
 ---
 
@@ -173,7 +179,7 @@ Semua aturan di bawah ini bersifat **deterministic (hardcoded)** dan berjalan **
 Tambahan tabel yang perlu disiapkan di `app/models.py` dan `init_database.sql`:
 
 1. **`automation_config`**
-   * `id`, `enabled` (bool), `mode` (`OFF` | `PAPER` | `SEMI_AUTO` | `LIVE`), `max_open_positions`, `max_same_direction`, `max_daily_loss_pct`, `max_risk_per_trade_pct`, `losing_streak_limit`, `cooldown_minutes`, `min_entry_confidence`, `updated_at`.
+   * `id`, `enabled` (bool), `mode` (`OFF` | `PAPER` | `SEMI_AUTO` | `LIVE`), `kill_switch_active` (bool), `kill_switch_reason`, `max_open_positions`, `max_same_direction`, `max_daily_loss_pct`, `max_risk_per_trade_pct`, `max_spread_pct`, `losing_streak_limit`, `cooldown_minutes`, `symbol_sl_cooldown_minutes`, `min_entry_confidence`, `min_hold_minutes`, `position_action_cooldown_minutes`, `entry_agent_model_id` *(opsional)*, `position_manager_model_id` *(opsional)*, `position_manager_routine_model_id` *(opsional)*, `updated_at`.
 2. **`ai_decision_logs`** *(Audit Trail Wajib)*
    * `id`, `decision_type` (`ENTRY` | `POSITION_MGMT`), `symbol`, `setup_id`, `position_id`, `model_used`, `input_snapshot_json`, `ai_action`, `confidence`, `reasoning`, `risk_check_passed` (bool), `risk_reject_reason`, `execution_status` (`EXECUTED` | `REJECTED` | `SKIPPED` | `FAILED`), `created_at`.
 3. **`risk_circuit_events`**
@@ -218,31 +224,32 @@ Tambahan tabel yang perlu disiapkan di `app/models.py` dan `init_database.sql`:
 ## 10. Roadmap Implementasi Bertahap
 
 ### Phase 1: Foundation, Hard Risk Engine & Audit Log
-- [ ] Buat tabel DB baru (`automation_config`, `ai_decision_logs`, `risk_circuit_events`).
-- [ ] Implementasikan `portfolio_state.py` untuk membaca snapshot akun & posisi aktif.
-- [ ] Implementasikan `risk_engine.py` beserta unit test lengkap di `tests/` (uji semua skenario circuit breaker & kill switch).
-- [ ] Tambahkan endpoint API di `dashboard.py` untuk baca/ubah `automation_config` dan lihat `ai_decision_logs`.
+- [x] Buat tabel DB baru (`automation_config`, `ai_decision_logs`, `risk_circuit_events`).
+- [x] Implementasikan `portfolio_state.py` untuk membaca snapshot akun & posisi aktif.
+- [x] Implementasikan `risk_engine.py` beserta unit test lengkap di `tests/` (uji semua skenario circuit breaker & kill switch).
+- [x] Tambahkan endpoint API di `app/web/automation_routes.py` (terpasang di `dashboard.py`) untuk baca/ubah `automation_config` dan lihat `ai_decision_logs`.
 
 ### Phase 2: Shadow / Paper Trading Engine
-- [ ] Implementasikan `paper_broker.py` (simulasi fill, fee MEXC, slippage, SL/TP trigger, partial close, equity tracking).
-- [ ] Implementasikan `execution_router.py` agar seluruh aksi bisa diarahkan ke `PAPER` tanpa menyentuh uang real.
-- [ ] Integrasikan dengan hasil scanner eksisting agar sistem bisa jalan otomatis penuh di mode `PAPER`.
+- [x] Implementasikan `paper_broker.py` (simulasi fill, fee MEXC, slippage, SL/TP trigger, partial close, equity tracking).
+- [x] Implementasikan `execution_router.py` agar seluruh aksi bisa diarahkan ke `PAPER` tanpa menyentuh uang real.
+- [x] Integrasikan dengan hasil scanner eksisting agar sistem bisa jalan otomatis penuh di mode `PAPER`.
 
 ### Phase 3: Entry Approval Agent
-- [ ] Buat prompt `prompts/automation_entry_approval.txt` dengan output JSON ketat.
-- [ ] Implementasikan `entry_agent.py` (menggabungkan setup scanner + konteks BTC + konteks portfolio aktif).
-- [ ] Jalankan di mode `PAPER` dan audit keputusan AI lewat `ai_decision_logs`.
+- [x] Buat prompt `prompts/automation_entry_approval.txt` dengan output JSON ketat.
+- [x] Implementasikan `entry_agent.py` (menggabungkan setup scanner + konteks BTC + konteks portfolio aktif).
+- [x] Jalankan di mode `PAPER` dan audit keputusan AI lewat `ai_decision_logs`.
 
 ### Phase 4: AI Position Manager Agent
-- [ ] Buat prompt `prompts/automation_position_manager.txt` dengan strict actions (`HOLD`, `PARTIAL_CLOSE`, `MOVE_SL`, `CLOSE_NOW`).
-- [ ] Implementasikan `position_manager.py` lengkap dengan trigger event (candle close, PnL milestone, invalidation) & aturan anti-panik.
-- [ ] Uji perbandingan performa di Paper Mode: apakah manajemen aktif AI menghasilkan PnL & drawdown lebih baik dibanding rule statis (TP 50% + SL to BE).
+- [x] Buat prompt `prompts/automation_position_manager.txt` dengan strict actions (`HOLD`, `PARTIAL_CLOSE`, `MOVE_SL`, `CLOSE_NOW`).
+- [x] Implementasikan `position_manager.py` lengkap dengan trigger event (candle close, PnL milestone, invalidation) & aturan anti-panik.
+- [x] Uji perbandingan performa di Paper Mode: apakah manajemen aktif AI menghasilkan PnL & drawdown lebih baik dibanding rule statis (TP 50% + SL to BE).
 
 ### Phase 5: Real-Time WebSocket, Reconciliation & Telegram Control
-- [ ] Bangun `app/scanner/mexc_ws.py` dengan auto-reconnect & fallback ke REST.
-- [ ] Bangun `reconciler.py` untuk sinkronisasi berkala DB vs MEXC & proteksi *exchange-side hard SL*.
-- [ ] Integrasikan `telegram_bot.py` (notifikasi, approval buttons untuk mode `SEMI_AUTO`, dan emergency commands).
-- [ ] Tambahkan panel kontrol automasi & audit feed di `frontend/`.
+- [x] Bangun WebSocket publik & privat MEXC (`app/scanner/mexc_ws_public.py` & `app/scanner/mexc_ws_private.py`) dengan auto-reconnect & fallback ke REST.
+- [x] Bangun notifikasi Telegram 1-arah (`app/core/telegram_notifier.py`) untuk setup baru, entry hit, TP50/BEP, TP/SL close, dan BTC reversal.
+- [x] Bangun `reconciler.py` untuk sinkronisasi berkala DB vs MEXC (termasuk deteksi posisi orphan) & proteksi wajib *exchange-side hard SL*.
+- [x] Perluas integrasi menjadi Telegram Bot 2-arah (`telegram_bot.py`: approval buttons untuk mode `SEMI_AUTO`, dan emergency commands `/status`, `/pause`, `/resume`, `/close_all`).
+- [x] Tambahkan panel kontrol automasi & audit feed di `frontend/` (`/automation`).
 
 ### Phase 6: Rollout ke Live Market (Bertahap & Aman)
 Jangan langsung menyalakan Full-Auto dengan modal besar. Gunakan gerbang kelulusan (*Go/No-Go Gate*):
