@@ -21,6 +21,7 @@ from .paper_broker import ACTIVE_PAPER_STATUSES, PaperBroker
 from .position_manager import (
     PositionTrigger,
     compute_position_progress,
+    detect_pending_order_trigger,
     detect_position_trigger,
     manage_paper_position,
 )
@@ -172,21 +173,21 @@ async def run_position_manager_cycle(
                 except Exception:
                     pass
 
-    # Re-query active OPEN/PARTIAL positions after price tick evaluation (some may have hit SL/TP!)
-    open_positions = (
+    # Re-query active (OPEN/PARTIAL) AND PENDING paper positions after price tick evaluation
+    monitored_positions = (
         db.query(PaperPosition)
-        .filter(PaperPosition.status.in_(ACTIVE_PAPER_STATUSES))
+        .filter(PaperPosition.status.in_(("PENDING", *ACTIVE_PAPER_STATUSES)))
         .order_by(PaperPosition.created_at.asc())
         .all()
     )
-    if not open_positions:
+    if not monitored_positions:
         return summary
 
     btc_rev = _get_active_btc_reversal_direction(db)
     is_15m_close = force_candle_close or (ref_now.minute % 15 == 0)
     cooldown_min = int(cfg.position_action_cooldown_minutes or 10)
 
-    for pos in open_positions:
+    for pos in monitored_positions:
         summary["positions_checked"] += 1
         mark_px = float(pos.last_mark_price or pos.avg_entry_price or pos.requested_entry_price or 0.0)
         if mark_px <= 0:
@@ -197,21 +198,57 @@ async def run_position_manager_cycle(
         tp = float(pos.take_profit)
 
         inv_status: Optional[str] = None
+        setup_expired = False
+        setup_skipped = False
         if pos.setup_id:
             setup = db.get(TradeSetup, pos.setup_id)
             if setup is not None:
                 inv_status = setup.invalidation_status
+                if str(setup.status or "").upper() == "SKIPPED":
+                    setup_skipped = True
+                if setup.expires_at is not None and ref_now >= setup.expires_at:
+                    setup_expired = True
 
-        trigger = detect_position_trigger(
-            direction=pos.direction,
-            entry_price=entry_px,
-            stop_loss=init_sl,
-            take_profit=tp,
-            current_price=mark_px,
-            candle_closed=is_15m_close,
-            invalidation_status=inv_status,
-            btc_reversal_direction=btc_rev,
-        )
+        # If user manually marked linked setup as SKIPPED while LIMIT is still PENDING -> cancel immediately (0 LLM tokens)
+        if pos.status == "PENDING" and setup_skipped:
+            PaperBroker.cancel_pending_position(db, pos.id, reason="SETUP_SKIPPED", now=ref_now)
+            summary["ai_actions"].append(
+                {
+                    "position_id": pos.id,
+                    "symbol": pos.symbol,
+                    "trigger": "SETUP_SKIPPED",
+                    "action": "CANCEL_ORDER",
+                    "execution_status": "EXECUTED",
+                    "bep_moved": False,
+                }
+            )
+            continue
+
+        if pos.status == "PENDING":
+            waiting_min = max(0.0, (ref_now - (pos.created_at or ref_now)).total_seconds() / 60.0)
+            trigger = detect_pending_order_trigger(
+                direction=pos.direction,
+                entry_price=entry_px,
+                stop_loss=init_sl,
+                take_profit=tp,
+                current_price=mark_px,
+                waiting_minutes=waiting_min,
+                candle_closed=is_15m_close,
+                invalidation_status=inv_status,
+                btc_reversal_direction=btc_rev,
+                setup_expired=setup_expired,
+            )
+        else:
+            trigger = detect_position_trigger(
+                direction=pos.direction,
+                entry_price=entry_px,
+                stop_loss=init_sl,
+                take_profit=tp,
+                current_price=mark_px,
+                candle_closed=is_15m_close,
+                invalidation_status=inv_status,
+                btc_reversal_direction=btc_rev,
+            )
         if trigger is None:
             continue
 

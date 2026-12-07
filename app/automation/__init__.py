@@ -25,6 +25,7 @@ from .position_manager import (
     PositionTrigger,
     compute_ai_vs_static_comparison,
     compute_position_progress,
+    detect_pending_order_trigger,
     detect_position_trigger,
     evaluate_position_with_ai,
     load_position_manager_prompt,

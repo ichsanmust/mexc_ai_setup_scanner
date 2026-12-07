@@ -445,7 +445,24 @@ class ExecutionRouter:
             )
 
         # Execute on PaperBroker
-        if act == "PARTIAL_CLOSE":
+        if act == "CANCEL_ORDER":
+            if pos.status != "PENDING":
+                return ExecutionOutcome(
+                    execution_status="REJECTED",
+                    mode=mode,
+                    risk_check_passed=False,
+                    reason=f"CANCEL_ORDER hanya berlaku untuk order PENDING (status saat ini: {pos.status})",
+                    reject_code="NOT_PENDING_ORDER",
+                    idempotency_key=idem_key,
+                    paper_position_id=pos.id,
+                )
+            PaperBroker.cancel_pending_position(
+                db,
+                pos.id,
+                reason="AI_CANCEL",
+                now=ref_now,
+            )
+        elif act == "PARTIAL_CLOSE":
             PaperBroker.partial_close(
                 db,
                 cfg,

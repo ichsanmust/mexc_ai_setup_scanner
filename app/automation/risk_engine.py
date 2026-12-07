@@ -14,7 +14,7 @@ from .portfolio_state import PortfolioStateSnapshot
 
 MIN_SIZE_MULTIPLIER = 0.5
 MAX_SIZE_MULTIPLIER = 1.0
-ALLOWED_POSITION_ACTIONS = {"HOLD", "PARTIAL_CLOSE", "MOVE_SL", "CLOSE_NOW"}
+ALLOWED_POSITION_ACTIONS = {"HOLD", "PARTIAL_CLOSE", "MOVE_SL", "CLOSE_NOW", "CANCEL_ORDER"}
 
 
 @dataclass
@@ -325,6 +325,9 @@ class HardRiskEngine:
 
         if action == "HOLD":
             return RiskCheckResult(allowed=True, reason="HOLD selalu diizinkan")
+
+        if action == "CANCEL_ORDER":
+            return RiskCheckResult(allowed=True, reason="CANCEL_ORDER diizinkan (mengurangi eksposur pending limit)")
 
         # Action cooldown for non-emergency mutations (MOVE_SL, PARTIAL_CLOSE)
         action_cooldown_min = int(config.position_action_cooldown_minutes or 0)

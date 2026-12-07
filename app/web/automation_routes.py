@@ -272,6 +272,20 @@ def execute_paper_position_action(
     return outcome.to_dict()
 
 
+@router.post("/paper/positions/{position_id}/cancel")
+def cancel_single_paper_order(
+    position_id: int,
+    reason: str = Query(default="MANUAL_CANCEL"),
+    db: Session = Depends(get_db),
+):
+    """Cancel a single PENDING limit paper order and release frozen margin."""
+    try:
+        pos = PaperBroker.cancel_pending_position(db, position_id, reason=reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return PaperPositionOut.model_validate(pos)
+
+
 @router.post("/paper/reset")
 def reset_paper_account(db: Session = Depends(get_db)):
     """Reset all virtual paper positions and orders back to initial balance."""

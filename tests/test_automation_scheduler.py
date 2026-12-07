@@ -170,3 +170,97 @@ async def test_scheduler_milestone_dedup_and_btc_shock_override(db_session):
 
     db.refresh(pos)
     assert pos.status == "CLOSED"
+
+
+@pytest.mark.asyncio
+async def test_scheduler_manages_pending_limit_price_ran_away_and_setup_skipped(db_session):
+    from decimal import Decimal
+    from app.models import TradeSetup
+
+    db, _, _ = db_session
+    now = datetime(2026, 12, 7, 11, 7, 0)
+    cfg = _seed_paper_env(db)
+
+    # 1. PENDING LONG LIMIT at 100 (SL 95, TP 110), current price already ran away to 106 (+60% toward TP!)
+    pos_run, _ = PaperBroker.open_position(
+        db,
+        cfg,
+        symbol="SOL_USDT",
+        direction="LONG",
+        entry_type="LIMIT",
+        entry_price=100.0,
+        stop_loss=95.0,
+        take_profit=110.0,
+        risk_usdt=10.0,
+        current_price=106.0,
+        now=now - timedelta(minutes=20),
+    )
+    assert pos_run.status == "PENDING"
+
+    llm_cancel = _FakeLLMClient(
+        json.dumps(
+            {
+                "action": "CANCEL_ORDER",
+                "confidence": 88.0,
+                "new_stop_loss": None,
+                "partial_close_pct": None,
+                "move_sl_to_bep": False,
+                "severe_invalidation": False,
+                "reasoning": "Harga sudah lari +60% menuju TP tanpa menjemput limit; batalkan order basi",
+                "key_risks": ["Stale limit"],
+            }
+        )
+    )
+    res_run = await run_position_manager_cycle(db, now=now, llm_client=llm_cancel)
+    assert res_run["triggers_fired"] == 1
+    assert llm_cancel.calls == 1
+    assert res_run["ai_actions"][0]["trigger"] == "PRICE_RAN_AWAY"
+    assert res_run["ai_actions"][0]["action"] == "CANCEL_ORDER"
+    db.refresh(pos_run)
+    assert pos_run.status == "CANCELED"
+    assert pos_run.close_reason == "AI_CANCEL"
+
+    # 2. PENDING LIMIT linked to a TradeSetup manually marked SKIPPED -> auto-cancels with 0 LLM calls!
+    setup = TradeSetup(
+        symbol="ARB_USDT",
+        strategy_used="TREND_PULLBACK",
+        decision="LONG",
+        market_regime="TRENDING_UP",
+        entry_type="LIMIT",
+        entry_price=Decimal("1.0"),
+        stop_loss=Decimal("0.95"),
+        take_profit=Decimal("1.15"),
+        risk_reward_ratio=Decimal("3.0"),
+        confidence=82,
+        invalidation_reason="Break 0.95",
+        rationale="Test",
+        status="SKIPPED",
+        expires_at=now + timedelta(hours=12),
+        features_snapshot={},
+        ai_payload={},
+    )
+    db.add(setup)
+    db.commit()
+    db.refresh(setup)
+
+    pos_skip, _ = PaperBroker.open_position(
+        db,
+        cfg,
+        symbol="ARB_USDT",
+        direction="LONG",
+        entry_type="LIMIT",
+        entry_price=1.0,
+        stop_loss=0.95,
+        take_profit=1.15,
+        risk_usdt=10.0,
+        current_price=1.02,
+        setup_id=setup.id,
+        now=now,
+    )
+    llm_unused = _FakeLLMClient("{}")
+    res_skip = await run_position_manager_cycle(db, now=now + timedelta(minutes=1), llm_client=llm_unused)
+    assert llm_unused.calls == 0
+    assert res_skip["ai_actions"][0]["trigger"] == "SETUP_SKIPPED"
+    db.refresh(pos_skip)
+    assert pos_skip.status == "CANCELED"
+    assert pos_skip.close_reason == "SETUP_SKIPPED"

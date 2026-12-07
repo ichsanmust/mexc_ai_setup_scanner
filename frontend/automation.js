@@ -165,7 +165,7 @@ function fmtPrice(val) {
 function renderPaperPositions(items) {
   const tb = document.getElementById("paperPositionsBody");
   if (!items || !items.length) {
-    tb.innerHTML = '<tr><td colspan="8" style="color:var(--muted);">Belum ada posisi paper.</td></tr>';
+    tb.innerHTML = '<tr><td colspan="9" style="color:var(--muted);">Belum ada posisi paper.</td></tr>';
     return;
   }
   tb.innerHTML = items.map((p) => {
@@ -174,6 +174,9 @@ function renderPaperPositions(items) {
     const risk = Number(p.risk_usdt || 0);
     const lev = Number(p.leverage || 5);
     const etype = esc(p.entry_type || "LIMIT");
+    const actionBtn = p.status === "PENDING"
+      ? `<button class="btn btn-secondary" type="button" onclick="cancelPaperOrder(${p.id})">Cancel</button>`
+      : "-";
     return `
       <tr>
         <td>#${p.id}</td>
@@ -187,6 +190,7 @@ function renderPaperPositions(items) {
         <td>${fmtPrice(p.avg_entry_price || p.requested_entry_price)} / ${p.last_mark_price ? fmtPrice(p.last_mark_price) : "-"}</td>
         <td>${fmtPrice(p.stop_loss)} / ${fmtPrice(p.take_profit)}</td>
         <td>${Number(p.unrealized_pnl_usdt || 0).toFixed(2)} / <b>${Number(p.realized_pnl_usdt || 0).toFixed(2)}</b></td>
+        <td>${actionBtn}</td>
       </tr>
     `;
   }).join("");
@@ -238,6 +242,16 @@ function renderDecisions(data) {
     `;
   }).join("");
 }
+
+window.cancelPaperOrder = async function (positionId) {
+  try {
+    await apiFetch(`/api/automation/paper/positions/${positionId}/cancel`, { method: "POST" });
+    showToast(`Order Paper #${positionId} dibatalkan & margin dilepas.`);
+    await loadLiveData();
+  } catch (err) {
+    showToast(`Gagal cancel: ${err.message}`);
+  }
+};
 
 window.resolveCircuit = async function (eventId) {
   try {

@@ -30,7 +30,14 @@ from .risk_engine import ALLOWED_POSITION_ACTIONS
 log = logging.getLogger(__name__)
 
 POSITION_MANAGER_PROMPT_FILE = PROMPTS_DIR / "automation_position_manager.txt"
-CRITICAL_TRIGGERS = {"INVALIDATION_SIGNAL", "BTC_SHOCK", "MANUAL_TRIGGER"}
+CRITICAL_TRIGGERS = {
+    "INVALIDATION_SIGNAL",
+    "BTC_SHOCK",
+    "MANUAL_TRIGGER",
+    "PRICE_RAN_AWAY",
+    "SL_BREACHED_BEFORE_FILL",
+    "SETUP_EXPIRED",
+}
 PNL_MILESTONES_TP = (25, 50, 75)
 
 _FALLBACK_PM_PROMPT = (
@@ -195,6 +202,86 @@ def detect_position_trigger(
     return None
 
 
+def detect_pending_order_trigger(
+    *,
+    direction: str,
+    entry_price: float,
+    stop_loss: float,
+    take_profit: float,
+    current_price: float,
+    waiting_minutes: float = 0.0,
+    candle_closed: bool = False,
+    invalidation_status: Optional[str] = None,
+    btc_move_15m_pct: Optional[float] = None,
+    btc_reversal_direction: Optional[str] = None,
+    setup_expired: bool = False,
+) -> Optional[PositionTrigger]:
+    """Deterministic trigger evaluator (0 LLM tokens) for PENDING unfilled LIMIT orders."""
+    dir_u = str(direction or "LONG").upper()
+
+    # 1. Setup expired past its planned horizon
+    if setup_expired:
+        return PositionTrigger(
+            trigger_type="SETUP_EXPIRED",
+            detail="Order LIMIT PENDING sudah melewati batas waktu kedaluwarsa setup",
+            is_critical=True,
+        )
+
+    # 2. Price breached SL level before LIMIT order was even filled
+    if current_price > 0 and stop_loss > 0:
+        if (dir_u == "LONG" and current_price <= stop_loss) or (
+            dir_u == "SHORT" and current_price >= stop_loss
+        ):
+            return PositionTrigger(
+                trigger_type="SL_BREACHED_BEFORE_FILL",
+                detail=f"Harga ({current_price:g}) sudah menembus level SL ({stop_loss:g}) sebelum LIMIT terisi",
+                is_critical=True,
+            )
+
+    # 3. Price ran away far toward/past TP without filling LIMIT (stale limit / missed entry)
+    tp_pct, _ = compute_position_progress(dir_u, entry_price, stop_loss, take_profit, current_price)
+    if tp_pct >= 50.0:
+        return PositionTrigger(
+            trigger_type="PRICE_RAN_AWAY",
+            detail=f"Harga sudah lari +{tp_pct:.1f}% menuju/melewati TP tanpa menjemput LIMIT entry ({entry_price:g})",
+            is_critical=True,
+        )
+
+    # 4. Opposing BTC shock / reversal
+    rev = str(btc_reversal_direction or "").strip().upper()
+    if (rev == "DOWN" and dir_u == "LONG") or (rev == "UP" and dir_u == "SHORT"):
+        return PositionTrigger(
+            trigger_type="BTC_SHOCK",
+            detail=f"BTC reversal {rev} berlawanan dengan order LIMIT {dir_u}",
+            is_critical=True,
+        )
+    if btc_move_15m_pct is not None and abs(float(btc_move_15m_pct)) >= 1.5:
+        return PositionTrigger(
+            trigger_type="BTC_SHOCK",
+            detail=f"Pergerakan tajam BTC 15m sebesar {float(btc_move_15m_pct):+.2f}%",
+            is_critical=True,
+        )
+
+    # 5. Optional deterministic invalidation signal
+    inv = str(invalidation_status or "").strip().upper()
+    if inv in ("WARNING", "INVALIDATED"):
+        return PositionTrigger(
+            trigger_type="INVALIDATION_SIGNAL",
+            detail=f"Invalidation checker melaporkan status {inv}",
+            is_critical=True,
+        )
+
+    # 6. Routine candle close check for pending limit waiting >= 30m
+    if candle_closed and waiting_minutes >= 30.0:
+        return PositionTrigger(
+            trigger_type="CANDLE_CLOSE",
+            detail=f"Evaluasi rutin order LIMIT PENDING (sudah menunggu {waiting_minutes:.0f} menit)",
+            is_critical=False,
+        )
+
+    return None
+
+
 def _build_pm_response_format() -> dict[str, Any]:
     return {
         "type": "json_schema",
@@ -205,7 +292,10 @@ def _build_pm_response_format() -> dict[str, Any]:
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "action": {"type": "string", "enum": ["HOLD", "PARTIAL_CLOSE", "MOVE_SL", "CLOSE_NOW"]},
+                    "action": {
+                        "type": "string",
+                        "enum": ["HOLD", "CANCEL_ORDER", "PARTIAL_CLOSE", "MOVE_SL", "CLOSE_NOW"],
+                    },
                     "confidence": {"type": "number"},
                     "new_stop_loss": {"type": ["number", "null"]},
                     "partial_close_pct": {"type": ["number", "null"]},
@@ -448,13 +538,14 @@ async def manage_paper_position(
     pos = db.get(PaperPosition, paper_position_id)
     if pos is None:
         raise ValueError(f"PaperPosition #{paper_position_id} tidak ditemukan")
-    if pos.status not in ACTIVE_PAPER_STATUSES:
+    if pos.status not in ("PENDING", *ACTIVE_PAPER_STATUSES):
         return {
             "position_id": pos.id,
             "skipped": True,
-            "reason": f"Posisi tidak aktif (status={pos.status})",
+            "reason": f"Posisi tidak aktif/pending (status={pos.status})",
         }
 
+    is_pending = pos.status == "PENDING"
     entry_px = float(pos.avg_entry_price or pos.requested_entry_price)
     sl = float(pos.stop_loss)
     init_sl = float(pos.initial_stop_loss)
@@ -477,6 +568,7 @@ async def manage_paper_position(
                 "invalidation_reason": setup.invalidation_reason,
                 "invalidation_status": setup.invalidation_status,
                 "invalidation_detail": setup.invalidation_detail,
+                "expires_at": setup.expires_at.isoformat() if setup.expires_at else None,
             }
 
     eff_trigger = trigger or PositionTrigger(
@@ -487,6 +579,8 @@ async def manage_paper_position(
 
     pos_payload = {
         "position_id": f"paper:{pos.id}",
+        "order_lifecycle": "PENDING_LIMIT_UNFILLED" if is_pending else "ACTIVE_POSITION",
+        "allowed_actions_now": ["HOLD", "CANCEL_ORDER"] if is_pending else ["HOLD", "PARTIAL_CLOSE", "MOVE_SL", "CLOSE_NOW"],
         "symbol": pos.symbol,
         "direction": pos.direction,
         "status": pos.status,
@@ -512,10 +606,19 @@ async def manage_paper_position(
         client=client,
     )
 
+    # Normalize action if AI evaluated a PENDING unfilled order
+    effective_action = ai_dec.action
+    if is_pending:
+        if effective_action == "CLOSE_NOW":
+            effective_action = "CANCEL_ORDER"
+        elif effective_action not in ("HOLD", "CANCEL_ORDER"):
+            effective_action = "HOLD"
+        ai_dec.action = effective_action
+
     outcome: ExecutionOutcome = ExecutionRouter.route_position_action(
         db,
         paper_position_id=pos.id,
-        action=ai_dec.action,
+        action=effective_action,
         mark_price=mark_price,
         new_stop_loss=ai_dec.new_stop_loss,
         partial_close_pct=ai_dec.partial_close_pct,
