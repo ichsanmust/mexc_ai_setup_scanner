@@ -264,7 +264,7 @@ Tambahan tabel yang perlu disiapkan di `app/models.py` dan `init_database.sql`:
   - `CANCEL_ORDER` → langsung batalkan order LIMIT pending di MEXC (`cancel_order()`) & sinkronkan status order/setup.
 - [ ] Perluas `app/automation/scheduler.py` agar juga memantau posisi live (`OrderExecution` berstatus `LIMIT_PENDING`/`FILLED`/`PARTIAL` dengan `auto_tp50_mode == "NONE"`) secara event-driven (`position_manager_poll_seconds`), termasuk opsi toggle terpisah: **Auto Entry Live** vs **Auto Position Manager Live saja** (entry tetap manual, AI hanya mengelola posisi aktif).
 - [ ] Tampilkan **Current Live Wallet MEXC** (`Equity`, `Available Balance`, `Position Margin`, `Frozen Margin`, `Unrealized PnL` dari `MexcPrivateClient` / `mexc_ws_private.py`) serta tabel posisi LIVE MEXC di halaman `/automation` saat `mode == "LIVE"` (terpisah jelas dari kartu `Paper Virtual Equity` yang menampilkan `Avail | Used | Frozen`).
-- [ ] Tambahkan background loop periodik untuk `reconcile_mexc_positions()` (tiap 2–5 menit) & Telegram long-polling listener untuk command 2-arah.
+- [ ] Tambahkan background loop periodik untuk `reconcile_mexc_positions()` (tiap 2–5 menit), pengiriman otomatis tombol inline Telegram (`send_semi_auto_approval_prompt`) setiap kali ada keputusan `PENDING_APPROVAL`, background Telegram long-polling listener untuk command 2-arah (`/status`, `/pause`, `/resume`, `/close_all CONFIRM`) & klik `[Approve]`/`[Reject]`, serta opsi target eksekusi mode **`SEMI_AUTO`** (pilih target **`PAPER` Virtual** atau **`MEXC LIVE`**).
 - [ ] Tulis unit test lengkap (mock `MexcPrivateClient`) untuk seluruh alur LIVE sebelum menyalakan dengan modal kecil.
 
 **Gerbang Kelulusan Rollout (*Go/No-Go Gate*):**
