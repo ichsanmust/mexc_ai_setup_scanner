@@ -217,6 +217,23 @@ def approve_pending_decision(
                 )
 
         log_row.execution_status = "EXECUTED"
+        # Auto-cancel any other stale/duplicate PENDING_APPROVAL for the same position to prevent double execution
+        if log_row.position_id:
+            stale_pending = (
+                db.query(AIDecisionLog)
+                .filter(
+                    AIDecisionLog.decision_type == "POSITION_MGMT",
+                    AIDecisionLog.position_id == log_row.position_id,
+                    AIDecisionLog.execution_status == "PENDING_APPROVAL",
+                    AIDecisionLog.id != log_row.id,
+                )
+                .all()
+            )
+            for stale in stale_pending:
+                stale.execution_status = "SKIPPED"
+                stale.risk_reject_reason = (
+                    f"Otomatis dibatalkan karena keputusan #{log_row.id} ({act}) pada posisi yang sama sudah disetujui."
+                )
         db.commit()
         return {
             "decision_id": log_row.id,

@@ -20,7 +20,7 @@ from ..ai.analyzer import (
 )
 from ..config import PROMPTS_DIR
 from ..core.runtime_settings import resolve_runtime_settings
-from ..models import AutomationConfig, PaperOrder, PaperPosition, TradeSetup, utcnow
+from ..models import AIDecisionLog, AutomationConfig, PaperOrder, PaperPosition, TradeSetup, utcnow
 from .config import get_or_create_automation_config, resolve_agent_llm_config
 from .entry_agent import _collect_macro_context
 from .execution_router import ExecutionOutcome, ExecutionRouter
@@ -571,6 +571,38 @@ async def manage_paper_position(
             "reason": f"Posisi tidak aktif/pending (status={pos.status})",
         }
 
+    eff_trigger = trigger or PositionTrigger(
+        trigger_type="MANUAL_TRIGGER",
+        detail="Evaluasi manual Position Manager Agent",
+        is_critical=True,
+    )
+
+    # Anti-duplicate guard in SEMI_AUTO: do not queue a second routine approval while one is still awaiting user confirmation
+    if str(cfg.mode or "").upper() in ("SEMI_AUTO", "SEMI_AUTO_LIVE") and eff_trigger.trigger_type not in (
+        "MANUAL_TRIGGER",
+        "INVALIDATION_SIGNAL",
+        "BTC_SHOCK",
+    ):
+        existing_pending = (
+            db.query(AIDecisionLog)
+            .filter(
+                AIDecisionLog.decision_type == "POSITION_MGMT",
+                AIDecisionLog.position_id == f"paper:{pos.id}",
+                AIDecisionLog.execution_status == "PENDING_APPROVAL",
+            )
+            .order_by(AIDecisionLog.id.desc())
+            .first()
+        )
+        if existing_pending is not None:
+            return {
+                "position_id": pos.id,
+                "skipped": True,
+                "reason": (
+                    f"Sudah ada keputusan #{existing_pending.id} ({existing_pending.ai_action}) "
+                    f"berstatus PENDING_APPROVAL untuk Paper #{pos.id} — menunggu konfirmasi user."
+                ),
+            }
+
     is_pending = pos.status == "PENDING"
     entry_px = float(pos.avg_entry_price or pos.requested_entry_price)
     sl = float(pos.stop_loss)
@@ -596,12 +628,6 @@ async def manage_paper_position(
                 "invalidation_detail": setup.invalidation_detail,
                 "expires_at": setup.expires_at.isoformat() if setup.expires_at else None,
             }
-
-    eff_trigger = trigger or PositionTrigger(
-        trigger_type="MANUAL_TRIGGER",
-        detail="Evaluasi manual Position Manager Agent",
-        is_critical=True,
-    )
 
     pos_payload = {
         "position_id": f"paper:{pos.id}",
