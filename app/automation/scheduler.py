@@ -151,11 +151,13 @@ async def run_position_manager_cycle(
     if not active_and_pending:
         return summary
 
-    # Ensure fresh live price for any symbol whose mark price is missing or stale (>90s)
+    # Ensure fresh live price on every poll cycle (skip only if just updated <10s ago, e.g. in unit tests or WS push)
+    poll_s = float(cfg.position_manager_poll_seconds or 60)
+    stale_limit_s = min(15.0, max(10.0, poll_s * 0.5))
     stale_symbols: set[str] = set()
     for p in active_and_pending:
         age_s = (ref_now - (p.updated_at or p.created_at)).total_seconds() if (p.updated_at or p.created_at) else 999.0
-        if p.last_mark_price is None or float(p.last_mark_price) <= 0 or age_s > 90.0:
+        if p.last_mark_price is None or float(p.last_mark_price) <= 0 or age_s >= stale_limit_s:
             stale_symbols.add(str(p.symbol).upper())
 
     if stale_symbols:
@@ -169,14 +171,22 @@ async def run_position_manager_cycle(
             )
             own_pub = True
         try:
+            all_tickers: dict[str, Any] = {}
+            if hasattr(pub, "get_all_tickers"):
+                try:
+                    all_tickers = await pub.get_all_tickers() or {}
+                except Exception as tk_exc:
+                    log.warning("PositionManager scheduler get_all_tickers failed: %s", tk_exc)
             for sym in sorted(stale_symbols):
                 try:
-                    tk = await pub.get_ticker(sym)
+                    tk = all_tickers.get(sym)
+                    if tk is None and hasattr(pub, "get_ticker"):
+                        tk = await pub.get_ticker(sym)
                     lp = float(tk.get("lastPrice") or tk.get("fairPrice") or 0.0) if isinstance(tk, dict) else 0.0
                     if lp > 0:
                         PaperBroker.evaluate_price_tick(db, cfg, sym, lp, now=ref_now)
                 except Exception as tk_exc:
-                    log.debug("PositionManager scheduler ticker fallback failed for %s: %s", sym, tk_exc)
+                    log.warning("PositionManager scheduler ticker update failed for %s: %s", sym, tk_exc)
         finally:
             if own_pub and hasattr(pub, "close"):
                 try:
