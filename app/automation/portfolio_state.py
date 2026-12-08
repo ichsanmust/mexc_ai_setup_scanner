@@ -144,6 +144,7 @@ def _build_paper_portfolio_state(
     utc_day_start: datetime,
     recent_sl_lookback_hours: int,
     active_circuit_events: list[dict[str, Any]],
+    mode: str = "PAPER",
 ) -> PortfolioStateSnapshot:
     cfg = db.query(AutomationConfig).order_by(AutomationConfig.id.asc()).first()
     initial_balance = float(cfg.paper_initial_balance_usdt) if cfg and cfg.paper_initial_balance_usdt else 1000.0
@@ -228,7 +229,7 @@ def _build_paper_portfolio_state(
 
     return PortfolioStateSnapshot(
         captured_at=ref_now,
-        mode="PAPER",
+        mode=mode,
         equity_usdt=equity_usdt,
         available_balance_usdt=available_balance,
         used_margin_usdt=used_margin,
@@ -281,13 +282,14 @@ def build_portfolio_state(
             }
         )
 
-    if eff_mode == "PAPER" and account_balance is None:
+    if eff_mode in ("PAPER", "SEMI_AUTO") and account_balance is None:
         return _build_paper_portfolio_state(
             db,
             ref_now=ref_now,
             utc_day_start=utc_day_start,
             recent_sl_lookback_hours=recent_sl_lookback_hours,
             active_circuit_events=active_circuit_events,
+            mode=eff_mode,
         )
 
     # 1. Open positions & pending limits from OrderExecution

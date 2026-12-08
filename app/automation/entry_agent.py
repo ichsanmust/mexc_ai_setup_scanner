@@ -114,7 +114,7 @@ def _collect_recent_trades(db: Session, mode: str, limit: int = 8) -> list[dict[
     """Collect last 5-10 closed trades for anti-overtrading context."""
     eff_mode = str(mode or "OFF").upper()
     out: list[dict[str, Any]] = []
-    if eff_mode == "PAPER":
+    if eff_mode in ("PAPER", "SEMI_AUTO"):
         rows = (
             db.query(PaperPosition)
             .filter(PaperPosition.status == "CLOSED")
