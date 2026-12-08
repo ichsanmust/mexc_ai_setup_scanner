@@ -5083,6 +5083,7 @@ function syncPairSelectionModeUI() {
   document.getElementById("cfg-auto-pairs-wrapper")?.classList.toggle("hidden", !(isAuto || isAutopilot || isEventDriven));
   document.getElementById("cfg-auto-use-ai-row")?.classList.toggle("hidden", !isAuto);
   document.getElementById("cfg-autopilot-wrapper")?.classList.toggle("hidden", !isAutopilot);
+  document.getElementById("cfg-triage-model-wrapper")?.classList.toggle("hidden", !(isAutopilot || isEventDriven));
   document.getElementById("cfg-event-radar-wrapper")?.classList.toggle("hidden", !isEventDriven);
   syncScanIntervalState();
 

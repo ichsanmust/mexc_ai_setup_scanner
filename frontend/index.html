@@ -1049,20 +1049,20 @@
                   </div>
                 </div>
                 <div style="margin-top: 10px;">
-                  <label for="cfg-autopilot-triage-model">
-                    Model Triage Stage-2 (Opsional)
-                    <button type="button" class="info-btn" data-info-title="Model Triage Stage-2" data-info="Opsional: pilih model yang lebih ringan/cepat khusus untuk Stage-2 Triage & Routing. Jika dibiarkan 'Gunakan Model Aktif', sistem tetap hemat token karena hanya 1x batch call + 1 strategi per pair terpilih.">i</button>
-                  </label>
-                  <select id="cfg-autopilot-triage-model">
-                    <option value="">Gunakan Model Aktif (1 Model — Tetap Hemat Token)</option>
-                  </select>
-                </div>
-                <div style="margin-top: 10px;">
                   <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
                     <input id="cfg-autopilot-auto-adapt-btc" type="checkbox" checked />
                     <span><strong>Auto-Adapt Regime BTC_USDT Live</strong> <small class="subtitle-sm" style="display: block;">Membaca kondisi BTC live di awal siklus untuk menyelaraskan routing strategi &amp; relative strength altcoin.</small></span>
                   </label>
                 </div>
+              </div>
+              <div id="cfg-triage-model-wrapper" class="settings-field hidden">
+                <label for="cfg-autopilot-triage-model">
+                  Model Triage &amp; Routing Stage-2 (Opsional)
+                  <button type="button" class="info-btn" data-info-title="Model Triage & Routing Stage-2" data-info="Opsional (dipakai oleh AI Hunter + Autopilot & AI Event Radar): pilih model yang lebih ringan/cepat khusus untuk Stage-2 Triage & pemetaan 1 strategi terbaik per pair. Jika dibiarkan 'Gunakan Model Aktif', sistem tetap hemat token karena hanya 1x batch call + 1 strategi per pair terpilih.">i</button>
+                </label>
+                <select id="cfg-autopilot-triage-model">
+                  <option value="">Gunakan Model Aktif (1 Model — Tetap Hemat Token)</option>
+                </select>
               </div>
               <div id="cfg-event-radar-wrapper" class="settings-field hidden">
                 <p class="subtitle-sm" style="margin: 0 0 8px;">
