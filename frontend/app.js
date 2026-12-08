@@ -841,10 +841,14 @@ async function loadScanRuns() {
 function renderScanRuns(scannerStatus) {
   state.lastScannerStatus = scannerStatus;
   const meta = document.getElementById("scan-runs-meta");
+  const radarInfo = scannerStatus.event_radar || {};
   const isEventRadar =
     String(scannerStatus.pair_selection_mode || "").toUpperCase() === "AI_EVENT_DRIVEN" ||
     String(scannerStatus.scan_mode || "").toUpperCase() === "EVENT_RADAR";
-  const radarInfo = scannerStatus.event_radar || {};
+  const isHybridRadar =
+    !isEventRadar &&
+    String(scannerStatus.pair_selection_mode || "").toUpperCase() === "AI_AUTOPILOT" &&
+    Boolean(radarInfo.active);
   const pendingCount = Number(radarInfo.pending_count || 0);
   const trackedCount = Number(radarInfo.tracked_symbols || 0);
   const candleIv = radarInfo.candle_interval || "Min15";
@@ -852,12 +856,16 @@ function renderScanRuns(scannerStatus) {
   const nextCloseTxt = radarInfo.next_close_at ? formatJakartaTimeOnly(radarInfo.next_close_at) : "";
 
   if (meta) {
-    if (isEventRadar) {
-      const watchBadge = `<span class="badge badge-open" style="margin-right:4px;">📡 EVENT RADAR &bull; ${trackedCount} pair dipantau</span>`;
+    if (isEventRadar || isHybridRadar) {
+      const modePrefix = isHybridRadar
+        ? `<span class="badge badge-neutral" style="margin-right:4px;">${scannerStatus.auto_scan_enabled ? `AUTO (${scannerStatus.scan_interval_minutes}m)` : "MANUAL"}</span>`
+        : "";
+      const radarTitle = isHybridRadar ? "HYBRID RADAR" : "EVENT RADAR";
+      const watchBadge = `<span class="badge badge-open" style="margin-right:4px;">📡 ${radarTitle} &bull; ${trackedCount} pair dipantau</span>`;
       const queueBadge = pendingCount > 0
         ? `<span class="badge badge-bep" style="margin-right:4px;" title="Pair menunggu candle ${escapeHtml(candleIv)} close: ${escapeHtml(pendingSyms.join(", "))}">⏳ Antre close ${escapeHtml(candleIv)}: ${pendingCount} pair${nextCloseTxt ? ` (${escapeHtml(nextCloseTxt)} WIB)` : ""}</span>`
         : `<span class="badge badge-neutral" style="margin-right:4px;">Standby (0 antrean)</span>`;
-      meta.innerHTML = `${watchBadge}${queueBadge}<span class="subtitle-sm">MEXC: ${escapeHtml(scannerStatus.mexc_base_url || "-")}</span>`;
+      meta.innerHTML = `${modePrefix}${watchBadge}${queueBadge}<span class="subtitle-sm">MEXC: ${escapeHtml(scannerStatus.mexc_base_url || "-")}</span>`;
     } else {
       const modeText = scannerStatus.auto_scan_enabled
         ? `AUTO (${scannerStatus.scan_interval_minutes}m)`
@@ -870,7 +878,7 @@ function renderScanRuns(scannerStatus) {
   const radarPill = document.getElementById("event-radar-status-pill");
   const radarLabel = document.getElementById("event-radar-status-label");
   if (radarPill && radarLabel) {
-    if (isEventRadar) {
+    if (isEventRadar || isHybridRadar) {
       radarPill.classList.remove("hidden", "warn");
       if (pendingCount > 0) radarPill.classList.add("warn");
       const symPreview = pendingSyms.length
@@ -4750,6 +4758,10 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   const pairMode = String(scannerCfg.pair_selection_mode || "TOP_N").toUpperCase();
   const pairModeRadio = document.querySelector(`input[name="pair_selection_mode"][value="${pairMode}"]`);
   if (pairModeRadio) pairModeRadio.checked = true;
+  const apHybridRadarEl = document.getElementById("cfg-autopilot-event-radar");
+  if (apHybridRadarEl) {
+    apHybridRadarEl.checked = pairMode === "AI_AUTOPILOT" && Boolean(scannerCfg.autopilot_event_radar_enabled);
+  }
   state.selectedPairs = Array.isArray(scannerCfg.selected_pairs) ? [...scannerCfg.selected_pairs] : [];
   syncPairSelectionModeUI();
   renderSelectedPairsChips();
@@ -5078,13 +5090,24 @@ function syncPairSelectionModeUI() {
   const isAuto = mode === "AUTO";
   const isAutopilot = mode === "AI_AUTOPILOT";
   const isEventDriven = mode === "AI_EVENT_DRIVEN";
+  const apHybridRadarEl = document.getElementById("cfg-autopilot-event-radar");
+  if (!isAutopilot && apHybridRadarEl && apHybridRadarEl.checked) {
+    apHybridRadarEl.checked = false;
+  }
+  const isHybridRadar = isAutopilot && Boolean(apHybridRadarEl?.checked);
   document.getElementById("cfg-top-n-wrapper")?.classList.toggle("hidden", isCustom || isAutopilot || isEventDriven);
   document.getElementById("cfg-custom-pairs-wrapper")?.classList.toggle("hidden", !isCustom);
   document.getElementById("cfg-auto-pairs-wrapper")?.classList.toggle("hidden", !(isAuto || isAutopilot || isEventDriven));
   document.getElementById("cfg-auto-use-ai-row")?.classList.toggle("hidden", !isAuto);
   document.getElementById("cfg-autopilot-wrapper")?.classList.toggle("hidden", !isAutopilot);
   document.getElementById("cfg-triage-model-wrapper")?.classList.toggle("hidden", !(isAutopilot || isEventDriven));
-  document.getElementById("cfg-event-radar-wrapper")?.classList.toggle("hidden", !isEventDriven);
+  document.getElementById("cfg-event-radar-wrapper")?.classList.toggle("hidden", !(isEventDriven || isHybridRadar));
+  const eventRadarDescEl = document.getElementById("cfg-event-radar-desc");
+  if (eventRadarDescEl) {
+    eventRadarDescEl.innerHTML = isHybridRadar
+      ? "<strong>Mode Hybrid Aktif:</strong> Auto Scan Autopilot tetap berjalan terjadwal sesuai interval. Di antara jadwal, Event Radar memantau anomali (<strong>0 token AI saat sepi</strong>), menampung antrean hingga close candle 15m, lalu scan cepat pair terpicu."
+      : "<strong>0 token AI saat market sepi!</strong> Radar memantau seluruh pair likuid secara terus-menerus. Scan AI hanya berjalan otomatis jika terdeteksi <strong>Price Burst</strong>, <strong>OI Spike</strong>, atau <strong>BTC Shock</strong>. <em>Auto/Manual &amp; Interval tidak diperlukan pada mode ini.</em>";
+  }
   syncScanIntervalState();
 
   // Min/Max 24h Quote Volume only apply to TOP_N mode
@@ -5103,6 +5126,10 @@ function syncPairSelectionModeUI() {
     if (isEventDriven) {
       noticeEl.innerHTML =
         "Mode <strong>AI Event Radar</strong> aktif: Auto/Manual &amp; Scan Interval dinonaktifkan otomatis — radar memantau anomali (Price Burst / OI Spike / BTC Shock) 24/7 dengan 0 token AI saat sepi, lalu langsung scan pair terpicu. Likuiditas diatur lewat <strong>Batas Minimal Likuiditas 24h</strong>.";
+      noticeEl.classList.remove("hidden");
+    } else if (isHybridRadar) {
+      noticeEl.innerHTML =
+        "Mode <strong>AI Hunter + Autopilot + Event Radar (Hybrid 24/7)</strong> aktif: Auto Scan terjadwal menyapu pool luas secara berkala, sementara Event Radar menjaga sela jadwal jika muncul anomali (antrean close candle 15m otomatis dibersihkan saat Autopilot baru selesai scan agar tidak double-scan).";
       noticeEl.classList.remove("hidden");
     } else if (isAutopilot) {
       noticeEl.innerHTML =
@@ -5233,6 +5260,7 @@ function bindPairPickerEvents() {
   document.querySelectorAll('input[name="pair_selection_mode"]').forEach((el) => {
     el.addEventListener("change", syncPairSelectionModeUI);
   });
+  document.getElementById("cfg-autopilot-event-radar")?.addEventListener("change", syncPairSelectionModeUI);
   const searchEl = document.getElementById("cfg-pair-search");
   const sugBox = document.getElementById("cfg-pair-suggestions");
   if (searchEl) {
@@ -5434,6 +5462,10 @@ async function saveScannerSettings() {
     autopilot_pool_size: parseNumField("cfg-autopilot-pool-size") ?? 40,
     autopilot_max_picks: parseNumField("cfg-autopilot-max-picks") ?? 8,
     autopilot_auto_adapt_btc: document.getElementById("cfg-autopilot-auto-adapt-btc")?.checked ?? true,
+    autopilot_event_radar_enabled:
+      pairSelectionMode === "AI_AUTOPILOT"
+        ? Boolean(document.getElementById("cfg-autopilot-event-radar")?.checked)
+        : false,
     autopilot_triage_model_id: (document.getElementById("cfg-autopilot-triage-model")?.value || "").trim(),
     event_radar_poll_seconds: parseNumField("cfg-event-poll-sec") ?? 20,
     event_max_pairs_per_trigger: parseNumField("cfg-event-max-pairs") ?? 5,
@@ -5527,7 +5559,7 @@ async function saveScannerSettings() {
       : saved.pair_selection_mode === "AI_EVENT_DRIVEN"
         ? `AI Event Radar (Poll ${saved.event_radar_poll_seconds ?? 20}s • Burst ${saved.event_price_burst_pct ?? 1.2}%)`
         : saved.pair_selection_mode === "AI_AUTOPILOT"
-        ? `AI Hunter + Autopilot (Pool ${saved.autopilot_pool_size ?? 40} → Maks ${saved.autopilot_max_picks ?? 8})`
+        ? `AI Hunter + Autopilot${saved.autopilot_event_radar_enabled ? " + Hybrid Radar" : ""} (Pool ${saved.autopilot_pool_size ?? 40} → Maks ${saved.autopilot_max_picks ?? 8})`
         : saved.pair_selection_mode === "AUTO"
           ? `Auto Opportunity (${saved.top_n_pairs} pair)`
           : `Top ${saved.top_n_pairs}`;

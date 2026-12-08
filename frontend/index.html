@@ -1054,6 +1054,12 @@
                     <span><strong>Auto-Adapt Regime BTC_USDT Live</strong> <small class="subtitle-sm" style="display: block;">Membaca kondisi BTC live di awal siklus untuk menyelaraskan routing strategi &amp; relative strength altcoin.</small></span>
                   </label>
                 </div>
+                <div style="margin-top: 10px;">
+                  <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                    <input id="cfg-autopilot-event-radar" type="checkbox" />
+                    <span><strong>Aktifkan juga AI Event Radar (Hybrid 24/7)</strong> <small class="subtitle-sm" style="display: block;">Di sela-sela jadwal Auto Scan Autopilot (mis. 45 menit), Event Radar ikut memantau Price Burst / OI Spike / BTC Shock (0 token AI saat sepi) tanpa bentrok.</small></span>
+                  </label>
+                </div>
               </div>
               <div id="cfg-triage-model-wrapper" class="settings-field hidden">
                 <label for="cfg-autopilot-triage-model">
@@ -1065,7 +1071,7 @@
                 </select>
               </div>
               <div id="cfg-event-radar-wrapper" class="settings-field hidden">
-                <p class="subtitle-sm" style="margin: 0 0 8px;">
+                <p id="cfg-event-radar-desc" class="subtitle-sm" style="margin: 0 0 8px;">
                   Radar memantau ticker &amp; OI seluruh pair likuid secara berkala (<strong>0 token AI saat market sepi</strong>). Begitu anomali terpicu, AI langsung menganalisa pair terkait dengan 1 strategi terbaik. Mode Auto/Manual &amp; Interval otomatis dinonaktifkan.
                 </p>
                 <div class="settings-inline-2">

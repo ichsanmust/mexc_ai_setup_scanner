@@ -452,6 +452,7 @@ class ScannerSettingsOut(BaseModel):
     autopilot_pool_size: int = 40
     autopilot_max_picks: int = 8
     autopilot_auto_adapt_btc: bool = True
+    autopilot_event_radar_enabled: bool = False
     autopilot_triage_model_id: str = ""
     event_radar_poll_seconds: int = 20
     event_price_burst_pct: float = 1.2
@@ -515,6 +516,7 @@ class ScannerSettingsUpdate(BaseModel):
     autopilot_pool_size: Optional[int] = Field(default=None, ge=10, le=100)
     autopilot_max_picks: Optional[int] = Field(default=None, ge=1, le=30)
     autopilot_auto_adapt_btc: Optional[bool] = None
+    autopilot_event_radar_enabled: Optional[bool] = None
     autopilot_triage_model_id: Optional[str] = Field(default=None, max_length=150)
     event_radar_poll_seconds: Optional[int] = Field(default=None, ge=10, le=120)
     event_price_burst_pct: Optional[float] = Field(default=None, ge=0.3, le=15.0)

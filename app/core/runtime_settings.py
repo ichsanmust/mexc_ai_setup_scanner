@@ -51,6 +51,7 @@ RUNTIME_SETTING_KEYS = [
     "autopilot_pool_size",
     "autopilot_max_picks",
     "autopilot_auto_adapt_btc",
+    "autopilot_event_radar_enabled",
     "autopilot_triage_model_id",
     "event_radar_poll_seconds",
     "event_price_burst_pct",
@@ -231,6 +232,9 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         ),
         "autopilot_auto_adapt_btc": _parse_bool(
             rows.get("autopilot_auto_adapt_btc"), settings.autopilot_auto_adapt_btc
+        ),
+        "autopilot_event_radar_enabled": _parse_bool(
+            rows.get("autopilot_event_radar_enabled"), False
         ),
         "autopilot_triage_model_id": (
             rows.get("autopilot_triage_model_id")

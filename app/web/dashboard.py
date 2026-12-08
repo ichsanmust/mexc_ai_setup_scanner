@@ -463,6 +463,11 @@ async def _scheduler_scan_loop() -> None:
             ):
                 await scan_pipeline.run_once()
                 last_auto_scan_at = time.monotonic()
+                if (
+                    scanner_cfg.get("pair_selection_mode") == "AI_AUTOPILOT"
+                    and bool(scanner_cfg.get("autopilot_event_radar_enabled", False))
+                ):
+                    event_radar._pending_queue.clear()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -491,7 +496,14 @@ async def _event_radar_loop() -> None:
                 db.close()
 
             poll_sec = max(10, min(120, int(rt_cfg.get("event_radar_poll_seconds", 20))))
-            if rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN":
+            is_radar_active = (
+                rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN"
+                or (
+                    rt_cfg.get("pair_selection_mode") == "AI_AUTOPILOT"
+                    and bool(rt_cfg.get("autopilot_event_radar_enabled", False))
+                )
+            )
+            if is_radar_active:
                 # Pick smallest active LTF interval (capped at Min15=900s) for candle-close confirmation
                 ltf_candidates = [
                     (r.suggested_ltf, INTERVAL_SECONDS_MAP.get(r.suggested_ltf or "", 900))
@@ -1232,7 +1244,15 @@ def get_scanner_status(db: Session = Depends(get_db)):
         "auto_scan_enabled": rt_cfg["auto_scan_enabled"],
         "scan_mode": "EVENT_RADAR" if rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN" else rt_cfg["scan_mode"],
         "pair_selection_mode": rt_cfg.get("pair_selection_mode", "TOP_N"),
-        "event_radar": event_radar.get_status(active=rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN"),
+        "event_radar": event_radar.get_status(
+            active=(
+                rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN"
+                or (
+                    rt_cfg.get("pair_selection_mode") == "AI_AUTOPILOT"
+                    and bool(rt_cfg.get("autopilot_event_radar_enabled", False))
+                )
+            )
+        ),
         "scan_interval_minutes": rt_cfg["scan_interval_minutes"],
         "top_n_pairs": rt_cfg["top_n_pairs"],
         "tracker_mode": rt_cfg["tracker_mode"],
@@ -1485,6 +1505,12 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
             db,
             "autopilot_auto_adapt_btc",
             "true" if body.autopilot_auto_adapt_btc else "false",
+        )
+    if body.autopilot_event_radar_enabled is not None:
+        _upsert_setting(
+            db,
+            "autopilot_event_radar_enabled",
+            "true" if body.autopilot_event_radar_enabled else "false",
         )
     if body.autopilot_triage_model_id is not None:
         _upsert_setting(db, "autopilot_triage_model_id", body.autopilot_triage_model_id.strip())
