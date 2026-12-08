@@ -557,15 +557,21 @@ function renderPaperPositions(items) {
     const risk = Number(p.risk_usdt || 0);
     const lev = Number(p.leverage || 5);
     const etype = esc(p.entry_type || "LIMIT");
+    const symEsc = esc(p.symbol);
     const actionBtn = p.status === "PENDING"
-      ? `<button class="btn btn-secondary" type="button" onclick="cancelPaperOrder(${p.id})">Cancel</button>`
+      ? `<button class="btn btn-secondary" type="button" onclick="cancelPaperOrder(${p.id}, '${symEsc}')">Cancel</button>`
       : "-";
     const entryTxt = fmtPrice(p.avg_entry_price || p.requested_entry_price);
     const markTxt = p.last_mark_price ? fmtPrice(p.last_mark_price) : "-";
     return `
       <tr>
         <td>#${p.id}</td>
-        <td><strong>${esc(p.symbol)}</strong><br/><small style="color:var(--muted);">${etype} • ${lev}x</small></td>
+        <td>
+          <button type="button" class="paper-pair-link" onclick="jumpToAuditForSymbol('${symEsc}')" title="Klik untuk filter &amp; lihat AI Decision Audit Feed ${symEsc}">
+            <span>${symEsc}</span><span style="font-size:10.5px;opacity:0.75;">↗</span>
+          </button>
+          <br/><small style="color:var(--muted);">${etype} • ${lev}x</small>
+        </td>
         <td><span class="badge-pill ${p.direction === "LONG" ? "badge-ok" : "badge-err"}">${esc(p.direction)}</span></td>
         <td>${esc(p.status)}${p.close_reason ? `<br/><small style="color:var(--muted);">${esc(p.close_reason)}</small>` : ""}</td>
         <td style="white-space:nowrap;">
@@ -688,10 +694,42 @@ function renderDecisions(data) {
   }).join("");
 }
 
-window.cancelPaperOrder = async function (positionId) {
+window.jumpToAuditForSymbol = async function (symbol) {
+  const sym = String(symbol || "").trim().toUpperCase();
+  const symInput = document.getElementById("filterDecisionSymbol");
+  if (symInput) {
+    symInput.value = sym;
+  }
+  pagerState.decisions.page = 1;
+  try {
+    await loadDecisionsOnly();
+  } catch (err) {
+    showToast(`Gagal memuat audit ${sym}: ${err.message}`);
+  }
+  const sec = document.getElementById("auditFeedSection");
+  if (sec) {
+    sec.scrollIntoView({ behavior: "smooth", block: "start" });
+    sec.classList.remove("audit-flash");
+    void sec.offsetWidth;
+    sec.classList.add("audit-flash");
+  }
+  showToast(`Menampilkan AI Decision Audit Feed untuk ${sym}`);
+};
+
+window.cancelPaperOrder = async function (positionId, symbol = "") {
+  const symLabel = symbol ? ` (${symbol})` : "";
+  const ok = await showConfirmModal({
+    title: `Batalkan Order Pending #${positionId}${symLabel}?`,
+    message:
+      "Order LIMIT yang masih PENDING ini akan dibatalkan, margin virtual yang tertahan (frozen) akan dilepas kembali ke Available Balance, dan status Trade Setup terkait akan diubah ke MANUAL_SKIPPED.",
+    confirmText: "Ya, Batalkan Order",
+    danger: true,
+  });
+  if (!ok) return;
+
   try {
     await apiFetch(`/api/automation/paper/positions/${positionId}/cancel`, { method: "POST" });
-    showToast(`Order Paper #${positionId} dibatalkan & margin dilepas.`);
+    showToast(`Order Paper #${positionId}${symLabel} dibatalkan & margin dilepas.`);
     await loadLiveData();
   } catch (err) {
     showToast(`Gagal cancel: ${err.message}`);
@@ -841,13 +879,41 @@ async function loadLiveData() {
   renderPager("decisionsPager", "decisions", () => loadDecisionsOnly().catch(() => {}));
 }
 
+function renderScannerRef(scannerCfg) {
+  const sumEl = document.getElementById("scannerRefSummary");
+  const hintConf = document.getElementById("refHintMinConf");
+  const hintSl = document.getElementById("refHintSlCooldown");
+  const hintDir = document.getElementById("refHintSameDir");
+  if (!scannerCfg) {
+    if (sumEl) sumEl.textContent = "Tidak tersedia";
+    return;
+  }
+  const minConf = scannerCfg.min_confidence ?? "-";
+  const slCd = scannerCfg.sl_cooldown_minutes ?? 0;
+  const maxDir = scannerCfg.max_active_same_direction ?? 0;
+  const maxDirTxt = Number(maxDir) === 0 ? "0 (Bebas)" : String(maxDir);
+  const slCdTxt = Number(slCd) === 0 ? "0m (OFF)" : `${slCd}m`;
+
+  if (sumEl) {
+    sumEl.innerHTML =
+      `Min AI Conf: <b>${esc(String(minConf))}%</b> &bull; ` +
+      `SL Cooldown: <b>${esc(slCdTxt)}</b> &bull; ` +
+      `Maks Pair Searah: <b>${esc(maxDirTxt)}</b>`;
+  }
+  if (hintConf) hintConf.textContent = `Scanner: ${minConf}%`;
+  if (hintSl) hintSl.textContent = `Scanner: ${slCdTxt}`;
+  if (hintDir) hintDir.textContent = `Scanner: ${maxDirTxt}`;
+}
+
 async function loadAll() {
-  const [models, cfg] = await Promise.all([
+  const [models, cfg, scannerCfg] = await Promise.all([
     apiFetch("/api/ai/models"),
     apiFetch("/api/automation/config"),
+    apiFetch("/api/scanner/settings").catch(() => null),
   ]);
   populateModelSelects(models);
   renderConfig(cfg);
+  renderScannerRef(scannerCfg);
   await loadLiveData();
 }
 
@@ -881,6 +947,40 @@ async function init() {
   document.getElementById("btnToggleConfigSection")?.addEventListener("click", () => {
     const sec = document.getElementById("autoConfigSection");
     applyConfigCollapse(sec ? !sec.classList.contains("hidden") : false);
+  });
+
+  // Interactive (i) info buttons for Automation settings
+  const infoBox = document.getElementById("autoFieldInfoBox");
+  const infoTitle = document.getElementById("autoFieldInfoTitle");
+  const infoDesc = document.getElementById("autoFieldInfoDesc");
+  let activeInfoBtn = null;
+  document.querySelectorAll(".auto-info-btn").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (activeInfoBtn === btn && infoBox && !infoBox.classList.contains("hidden")) {
+        infoBox.classList.add("hidden");
+        btn.classList.remove("active");
+        activeInfoBtn = null;
+        return;
+      }
+      if (activeInfoBtn) activeInfoBtn.classList.remove("active");
+      activeInfoBtn = btn;
+      btn.classList.add("active");
+      if (infoTitle) infoTitle.textContent = btn.getAttribute("data-info-title") || "Info Pengaturan";
+      if (infoDesc) infoDesc.textContent = btn.getAttribute("data-info") || "";
+      if (infoBox) {
+        infoBox.classList.remove("hidden");
+        infoBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+  });
+  document.getElementById("btnCloseAutoInfo")?.addEventListener("click", () => {
+    if (infoBox) infoBox.classList.add("hidden");
+    if (activeInfoBtn) {
+      activeInfoBtn.classList.remove("active");
+      activeInfoBtn = null;
+    }
   });
 
   if (!getToken()) {

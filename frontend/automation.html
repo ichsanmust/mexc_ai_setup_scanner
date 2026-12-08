@@ -10,6 +10,11 @@
     .auto-main { max-width: 1440px; margin: 0 auto; padding: 18px 24px 48px; display: flex; flex-direction: column; gap: 16px; }
     .auto-auth-gate { max-width: 440px; margin: 90px auto; padding: 28px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; text-align: center; }
     .auto-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--border); }
+    .auto-topbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+    .auto-topbar-title { font-size: 15.5px; font-weight: 700; white-space: nowrap; }
+    .auto-topbar-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .auto-topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .auto-topbar-actions a.btn { text-decoration: none; }
     .auto-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
     .auto-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
     .auto-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
@@ -23,12 +28,23 @@
     .auto-progress-fill.danger { background: #ef4444; }
     .auto-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
     .auto-field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
-    .auto-field label { color: var(--muted); font-weight: 600; }
+    .auto-field label { color: var(--muted); font-weight: 600; display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
     .auto-field input, .auto-field select { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
+    .auto-info-btn { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 10.5px; font-weight: 700; cursor: pointer; padding: 0; line-height: 1; flex-shrink: 0; }
+    .auto-info-btn:hover, .auto-info-btn.active { border-color: #3b82f6; color: #3b82f6; background: rgba(59,130,246,0.12); }
+    .auto-info-box { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 8px; background: rgba(59,130,246,0.1); border: 1px solid rgba(59,130,246,0.34); font-size: 12px; line-height: 1.45; }
+    .auto-info-box.hidden { display: none; }
+    .auto-ref-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 11px; border-radius: 8px; background: var(--bg); border: 1px dashed var(--border); font-size: 12px; color: var(--muted); }
+    .auto-ref-bar strong { color: var(--text); }
+    .auto-ref-hint { font-size: 11px; color: #60a5fa; }
+    .paper-pair-link { background: none; border: none; padding: 0; margin: 0; color: #60a5fa; font-weight: 700; font-size: inherit; cursor: pointer; text-align: left; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+    .paper-pair-link:hover { text-decoration: underline; color: #93c5fd; }
+    .audit-flash { animation: auditCardFlash 1.4s ease; }
+    @keyframes auditCardFlash { 0% { box-shadow: 0 0 0 2px rgba(59,130,246,0.85); } 100% { box-shadow: 0 0 0 0 rgba(59,130,246,0); } }
     .btn-kill { background: #dc2626; color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; cursor: pointer; }
     .btn-kill:hover { background: #b91c1c; }
     .btn-kill.active { background: #16a34a; }
-    .badge-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; line-height: 1.3; }
     .badge-ok { background: rgba(34,197,94,0.16); color: #22c55e; }
     .badge-warn { background: rgba(245,158,11,0.16); color: #f59e0b; }
     .badge-err { background: rgba(239,68,68,0.16); color: #ef4444; }
@@ -73,8 +89,17 @@
     @media (max-width: 560px) {
       .auto-topbar {
         padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
-        gap: 8px;
+        gap: 10px;
+        flex-direction: column;
+        align-items: stretch;
       }
+      .auto-topbar-left { flex-direction: column; align-items: flex-start; gap: 7px; width: 100%; }
+      .auto-topbar-title { font-size: 15px; }
+      .auto-topbar-badges { width: 100%; gap: 6px; }
+      .auto-topbar-badges .badge-pill { font-size: 10.5px; padding: 3px 8px; }
+      .auto-topbar-actions { width: 100%; gap: 6px; }
+      .auto-topbar-actions .btn { font-size: 12.5px; padding: 7px 10px; min-height: 36px; flex: 1 1 auto; justify-content: center; text-align: center; }
+      .auto-topbar-actions .btn-icon-toggle { flex: 0 0 38px; padding: 7px; }
       .auto-main {
         padding: 12px max(12px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
         gap: 12px;
@@ -121,13 +146,15 @@
 </head>
 <body>
   <header id="autoTopbar" class="auto-topbar" style="display:none;">
-    <div style="display:flex;align-items:center;gap:12px;">
-      <strong>🤖 AI Automation Control</strong>
-      <span id="autoModeBadge" class="badge-pill badge-muted">OFF</span>
-      <span id="autoKillBadge" class="badge-pill badge-ok">Kill Switch OFF</span>
-      <span class="badge-pill badge-muted" title="Data posisi, PnL, dan Audit Feed diperbarui otomatis setiap 10 detik">Live 10s</span>
+    <div class="auto-topbar-left">
+      <strong class="auto-topbar-title">🤖 AI Automation Control</strong>
+      <div class="auto-topbar-badges">
+        <span id="autoModeBadge" class="badge-pill badge-muted">OFF</span>
+        <span id="autoKillBadge" class="badge-pill badge-ok">Kill Switch OFF</span>
+        <span class="badge-pill badge-muted" title="Data posisi, PnL, dan Audit Feed diperbarui otomatis setiap 10 detik">Live 10s</span>
+      </div>
     </div>
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+    <div class="auto-topbar-actions">
       <button id="btnAutoTheme" class="btn btn-secondary btn-icon-toggle" type="button" title="Ganti mode terang / gelap" aria-label="Ganti tema tampilan"></button>
       <a href="/automation/guide" class="btn btn-secondary" title="Baca panduan lengkap fitur AI Automation">📖 Panduan</a>
       <button id="btnRefreshAll" class="btn btn-secondary" type="button">↻ Refresh</button>
@@ -205,20 +232,73 @@
           <span>🛡 Hard Risk Guardrails &amp; Paper Params</span>
           <button id="btnSaveConfig" class="btn btn-primary" type="button">Simpan Konfigurasi</button>
         </h3>
+        <div id="autoFieldInfoBox" class="auto-info-box hidden">
+          <div>
+            <strong id="autoFieldInfoTitle">Info Pengaturan</strong>
+            <div id="autoFieldInfoDesc" style="margin-top:2px;color:var(--muted);">-</div>
+          </div>
+          <button type="button" id="btnCloseAutoInfo" class="btn-icon" aria-label="Tutup info" style="background:none;border:none;color:var(--muted);font-size:16px;cursor:pointer;line-height:1;">&times;</button>
+        </div>
+        <div id="scannerRefBar" class="auto-ref-bar">
+          <span>📌 <strong>Referensi Scanner Settings:</strong> <span id="scannerRefSummary">Memuat...</span></span>
+          <a href="/" style="color:#60a5fa;text-decoration:none;font-weight:600;white-space:nowrap;">Ubah di Scanner &rarr;</a>
+        </div>
         <div class="auto-form-grid">
-          <div class="auto-field"><label>Max Open Positions</label><input id="cfgMaxOpen" type="number" min="1" max="20" /></div>
-          <div class="auto-field"><label>Max Same Direction</label><input id="cfgMaxSameDir" type="number" min="1" max="20" /></div>
-          <div class="auto-field"><label>Max Daily Loss (%)</label><input id="cfgMaxDailyLoss" type="number" step="0.1" min="0" max="50" /></div>
-          <div class="auto-field"><label>Max Risk / Trade (%)</label><input id="cfgMaxRiskTrade" type="number" step="0.1" min="0.1" max="20" /></div>
-          <div class="auto-field"><label>Max Spread (%)</label><input id="cfgMaxSpread" type="number" step="0.01" min="0" max="5" /></div>
-          <div class="auto-field"><label>Min Entry Confidence</label><input id="cfgMinConf" type="number" min="0" max="100" /></div>
-          <div class="auto-field"><label>Losing Streak Limit</label><input id="cfgStreakLimit" type="number" min="0" max="20" /></div>
-          <div class="auto-field"><label>Streak Cooldown (m)</label><input id="cfgCooldownMin" type="number" min="0" max="1440" /></div>
-          <div class="auto-field"><label>Symbol SL Cooldown (m)</label><input id="cfgSymCooldownMin" type="number" min="0" max="1440" /></div>
-          <div class="auto-field"><label>Min Hold Anti-Panik (m)</label><input id="cfgMinHoldMin" type="number" min="0" max="240" /></div>
-          <div class="auto-field"><label>Action Cooldown (m)</label><input id="cfgActionCooldownMin" type="number" min="0" max="240" /></div>
-          <div class="auto-field"><label>PM Poll Interval (detik)</label><input id="cfgPmPollSec" type="number" min="15" max="600" /></div>
-          <div class="auto-field"><label>Paper Balance (USDT)</label><input id="cfgPaperBalance" type="number" step="10" min="10" /></div>
+          <div class="auto-field">
+            <label>Max Open Positions <button type="button" class="auto-info-btn" data-info-title="Max Open Positions" data-info="Batas maksimal total posisi aktif (OPEN / PARTIAL / PENDING) secara bersamaan di akun Automation. Order baru otomatis ditolak jika kuota penuh.">i</button></label>
+            <input id="cfgMaxOpen" type="number" min="1" max="20" />
+          </div>
+          <div class="auto-field">
+            <label>Max Same Direction <button type="button" class="auto-info-btn" data-info-title="Max Same Direction" data-info="Batas maksimal posisi aktif searah (LONG saja atau SHORT saja) agar eksposur tidak menumpuk satu arah terhadap pergerakan BTC.">i</button></label>
+            <input id="cfgMaxSameDir" type="number" min="1" max="20" />
+            <small id="refHintSameDir" class="auto-ref-hint"></small>
+          </div>
+          <div class="auto-field">
+            <label>Max Daily Loss (%) <button type="button" class="auto-info-btn" data-info-title="Max Daily Loss (%)" data-info="Batas rugi harian (Realized + Unrealized) terhadap equity. Jika terlewati, Circuit Breaker otomatis aktif dan memblokir entry baru sampai di-resolve atau hari berganti.">i</button></label>
+            <input id="cfgMaxDailyLoss" type="number" step="0.1" min="0" max="50" />
+          </div>
+          <div class="auto-field">
+            <label>Max Risk / Trade (%) <button type="button" class="auto-info-btn" data-info-title="Max Risk / Trade (%)" data-info="Persentase maksimal dari equity yang boleh dipertaruhkan jika 1 posisi menyentuh Stop Loss. Dipakai untuk menghitung ukuran posisi (qty) otomatis.">i</button></label>
+            <input id="cfgMaxRiskTrade" type="number" step="0.1" min="0.1" max="20" />
+          </div>
+          <div class="auto-field">
+            <label>Max Spread (%) <button type="button" class="auto-info-btn" data-info-title="Max Spread (%)" data-info="Batas maksimal selisih bid-ask (spread) saat akan membuka order. Jika spread pasar terlalu lebar/illiquid, entry otomatis ditolak.">i</button></label>
+            <input id="cfgMaxSpread" type="number" step="0.01" min="0" max="5" />
+          </div>
+          <div class="auto-field">
+            <label>Min Entry Confidence <button type="button" class="auto-info-btn" data-info-title="Min Entry Confidence (%)" data-info="Skor keyakinan minimal (0–100%) dari Entry Approval Agent agar order boleh dibuka. Setup di bawah nilai ini otomatis ditolak Hard Risk Engine.">i</button></label>
+            <input id="cfgMinConf" type="number" min="0" max="100" />
+            <small id="refHintMinConf" class="auto-ref-hint"></small>
+          </div>
+          <div class="auto-field">
+            <label>Losing Streak Limit <button type="button" class="auto-info-btn" data-info-title="Losing Streak Limit" data-info="Jumlah kekalahan beruntun (SL/CL) yang memicu Circuit Breaker cooldown global untuk mencegah overtrading saat market choppy. Isi 0 untuk nonaktif.">i</button></label>
+            <input id="cfgStreakLimit" type="number" min="0" max="20" />
+          </div>
+          <div class="auto-field">
+            <label>Streak Cooldown (m) <button type="button" class="auto-info-btn" data-info-title="Streak Cooldown (Menit)" data-info="Durasi jeda (menit) seluruh entry baru dihentikan sementara setelah Losing Streak Limit tercapai.">i</button></label>
+            <input id="cfgCooldownMin" type="number" min="0" max="1440" />
+          </div>
+          <div class="auto-field">
+            <label>Symbol SL Cooldown (m) <button type="button" class="auto-info-btn" data-info-title="Symbol SL Cooldown (Menit)" data-info="Jeda waktu (menit) melarang entry ulang pada pair yang sama setelah baru saja terkena Stop Loss / Cut Loss agar terhindar dari chop loop.">i</button></label>
+            <input id="cfgSymCooldownMin" type="number" min="0" max="1440" />
+            <small id="refHintSlCooldown" class="auto-ref-hint"></small>
+          </div>
+          <div class="auto-field">
+            <label>Min Hold Anti-Panik (m) <button type="button" class="auto-info-btn" data-info-title="Min Hold Anti-Panik (Menit)" data-info="Durasi minimum sebuah posisi harus ditahan sebelum AI boleh melakukan CLOSE_NOW rutin (kecuali terjadi invalidasi berat / BTC Shock). Mencegah AI panik keluar terlalu cepat.">i</button></label>
+            <input id="cfgMinHoldMin" type="number" min="0" max="240" />
+          </div>
+          <div class="auto-field">
+            <label>Action Cooldown (m) <button type="button" class="auto-info-btn" data-info-title="Action Cooldown (Menit)" data-info="Jeda minimum antar-aksi MOVE_SL atau PARTIAL_CLOSE pada posisi yang sama agar AI tidak terlalu sering mengutak-atik posisi. Tidak memblokir CLOSE_NOW darurat.">i</button></label>
+            <input id="cfgActionCooldownMin" type="number" min="0" max="240" />
+          </div>
+          <div class="auto-field">
+            <label>PM Poll Interval (detik) <button type="button" class="auto-info-btn" data-info-title="Position Manager Poll Interval (Detik)" data-info="Seberapa sering background loop mengecek harga live MEXC untuk posisi aktif (Paper/Semi-Auto) dan mengevaluasi trigger AI Position Manager. Default: 60 detik.">i</button></label>
+            <input id="cfgPmPollSec" type="number" min="15" max="600" />
+          </div>
+          <div class="auto-field">
+            <label>Paper Balance (USDT) <button type="button" class="auto-info-btn" data-info-title="Paper Initial Balance (USDT)" data-info="Saldo modal awal virtual (USDT) yang dipakai sebagai dasar perhitungan Equity, Margin, dan Risk/Trade pada simulasi Paper Trading.">i</button></label>
+            <input id="cfgPaperBalance" type="number" step="10" min="10" />
+          </div>
         </div>
       </div>
 
@@ -230,17 +310,17 @@
           Kosongkan untuk memakai <strong>Active Model</strong> yang sama di semua peran, atau pilih model tertentu (bisa lintas provider CommandCode / OpenRouter / Custom).
         </p>
         <div class="auto-field">
-          <label>Entry Approval Agent Model</label>
+          <label>Entry Approval Agent Model <button type="button" class="auto-info-btn" data-info-title="Entry Approval Agent Model" data-info="Model AI yang menilai apakah kandidat setup dari Scanner layak dibuka (OPEN_ORDER) atau dilewati (SKIP) berdasarkan konteks BTC & portfolio aktif.">i</button></label>
           <select id="cfgModelEntry"><option value="">— Ikuti Active Model —</option></select>
           <small id="resolvedEntry" style="color:var(--muted);"></small>
         </div>
         <div class="auto-field">
-          <label>Position Manager (Kritikal: BTC Shock / Invalidation / Early Close)</label>
+          <label>Position Manager (Kritikal: BTC Shock / Invalidation / Early Close) <button type="button" class="auto-info-btn" data-info-title="Position Manager Model (Kritikal)" data-info="Model AI berkemampuan tinggi (reasoning kuat) khusus dipanggil saat terjadi kondisi darurat: BTC Shock, harga mendekati SL, atau invalidasi berat.">i</button></label>
           <select id="cfgModelPm"><option value="">— Ikuti Active Model —</option></select>
           <small id="resolvedPm" style="color:var(--muted);"></small>
         </div>
         <div class="auto-field">
-          <label>Position Manager (Rutin: Candle Close / Milestone)</label>
+          <label>Position Manager (Rutin: Candle Close / Milestone) <button type="button" class="auto-info-btn" data-info-title="Position Manager Model (Rutin)" data-info="Model AI yang lebih cepat & hemat biaya untuk evaluasi rutin saat posisi mencapai milestone profit (mis. +50% / +75% ke TP) atau penutupan candle.">i</button></label>
           <select id="cfgModelPmRoutine"><option value="">— Ikuti Active Model —</option></select>
           <small id="resolvedPmRoutine" style="color:var(--muted);"></small>
         </div>
@@ -268,7 +348,7 @@
     </section>
 
     <!-- AI Decision Audit Feed (Horizontally Scrollable) -->
-    <section class="auto-card">
+    <section id="auditFeedSection" class="auto-card">
       <div class="table-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
         <div style="display:flex;align-items:center;gap:10px;">
           <h3 style="margin:0;">📜 AI Decision Audit Feed</h3>
