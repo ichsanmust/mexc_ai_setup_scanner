@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from ..automation.config import (
     AGENT_MODEL_FIELD_BY_ROLE,
     get_or_create_automation_config,
+    get_semi_auto_reject_cooldown_minutes,
     resolve_agent_llm_config,
     set_kill_switch,
     update_automation_config,
@@ -31,6 +32,7 @@ from ..automation.scheduler import clear_scheduler_trigger_cache, run_position_m
 from ..automation.telegram_bot import (
     approve_pending_decision,
     emergency_close_all_positions,
+    fetch_live_symbol_price,
     handle_telegram_update,
     reject_pending_decision,
     sync_web_decision_to_telegram,
@@ -73,6 +75,7 @@ def _serialize_config(db: Session, cfg: AutomationConfig) -> AutomationConfigOut
 
     base = AutomationConfigOut.model_validate(cfg)
     base.resolved_models = resolved_models
+    base.semi_auto_reject_cooldown_minutes = get_semi_auto_reject_cooldown_minutes(db)
     return base
 
 
@@ -683,16 +686,31 @@ def prune_ai_decision_logs(
 
 
 @router.post("/decisions/{decision_id}/approve")
-async def approve_ai_decision(decision_id: int, db: Session = Depends(get_db)):
+async def approve_ai_decision(
+    decision_id: int,
+    entry_type: Optional[str] = Query(default=None, description="Opsional override untuk ENTRY: LIMIT atau MARKET"),
+    db: Session = Depends(get_db),
+):
     """Approve a PENDING_APPROVAL AI decision (SEMI_AUTO mode) and sync to Telegram."""
+    live_px: Optional[float] = None
+    row_peek = db.get(AIDecisionLog, decision_id)
+    if row_peek is not None and row_peek.decision_type == "ENTRY":
+        live_px = await fetch_live_symbol_price(db, row_peek.symbol)
     try:
-        res = approve_pending_decision(db, decision_id, approver="dashboard")
+        res = approve_pending_decision(
+            db,
+            decision_id,
+            approver="dashboard",
+            entry_type_override=entry_type,
+            live_price=live_px,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    try:
-        await sync_web_decision_to_telegram(db, decision_id, verb="APPROVE", result=res)
-    except Exception:
-        pass
+    if res.get("execution_status") == "EXECUTED":
+        try:
+            await sync_web_decision_to_telegram(db, decision_id, verb="APPROVE", result=res)
+        except Exception:
+            pass
     return res
 
 

@@ -8,9 +8,11 @@ from typing import Any, Optional
 from sqlalchemy.orm import Session
 
 from ..ai.analyzer import resolve_llm_config_for_model
-from ..models import AutomationConfig, RiskCircuitEvent, utcnow
+from ..models import AppSetting, AutomationConfig, RiskCircuitEvent, utcnow
 
 AUTOMATION_MODES = {"OFF", "PAPER", "SEMI_AUTO", "SEMI_AUTO_LIVE", "LIVE"}
+SEMI_AUTO_REJECT_COOLDOWN_KEY = "automation_semi_auto_reject_cooldown_minutes"
+DEFAULT_SEMI_AUTO_REJECT_COOLDOWN_MINUTES = 30
 AGENT_MODEL_FIELD_BY_ROLE = {
     "entry_agent": "entry_agent_model_id",
     "position_manager": "position_manager_model_id",
@@ -27,6 +29,28 @@ def get_or_create_automation_config(db: Session) -> AutomationConfig:
         db.commit()
         db.refresh(cfg)
     return cfg
+
+
+def get_semi_auto_reject_cooldown_minutes(db: Session) -> int:
+    """Read SEMI_AUTO reject cooldown (minutes) from app_settings (0 = disabled)."""
+    row = db.query(AppSetting).filter(AppSetting.key == SEMI_AUTO_REJECT_COOLDOWN_KEY).first()
+    if row is None or row.value is None or str(row.value).strip() == "":
+        return DEFAULT_SEMI_AUTO_REJECT_COOLDOWN_MINUTES
+    try:
+        return max(0, min(1440, int(float(str(row.value).strip()))))
+    except Exception:
+        return DEFAULT_SEMI_AUTO_REJECT_COOLDOWN_MINUTES
+
+
+def set_semi_auto_reject_cooldown_minutes(db: Session, minutes: int) -> int:
+    """Persist SEMI_AUTO reject cooldown (minutes) in app_settings (clamped 0..1440)."""
+    val = max(0, min(1440, int(minutes)))
+    row = db.query(AppSetting).filter(AppSetting.key == SEMI_AUTO_REJECT_COOLDOWN_KEY).first()
+    if row is None:
+        db.add(AppSetting(key=SEMI_AUTO_REJECT_COOLDOWN_KEY, value=str(val)))
+    else:
+        row.value = str(val)
+    return val
 
 
 def _clean_optional_model_id(val: Any) -> Optional[str]:
@@ -90,6 +114,9 @@ def update_automation_config(db: Session, updates: dict[str, Any]) -> Automation
     ):
         if model_field in updates:
             setattr(cfg, model_field, _clean_optional_model_id(updates[model_field]))
+
+    if "semi_auto_reject_cooldown_minutes" in updates and updates["semi_auto_reject_cooldown_minutes"] is not None:
+        set_semi_auto_reject_cooldown_minutes(db, int(updates["semi_auto_reject_cooldown_minutes"]))
 
     # Keep max_same_direction <= max_open_positions for logical consistency
     if cfg.max_same_direction > cfg.max_open_positions:

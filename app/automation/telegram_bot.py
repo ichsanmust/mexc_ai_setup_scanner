@@ -64,11 +64,42 @@ def emergency_close_all_positions(
     }
 
 
+async def fetch_live_symbol_price(db: Session, symbol: str) -> Optional[float]:
+    """Best-effort fetch of live MEXC mark/last price for a single symbol during SEMI_AUTO approval."""
+    sym = str(symbol or "").strip().upper()
+    if not sym:
+        return None
+    try:
+        from ..scanner.mexc_public import MexcPublicClient
+
+        rt_cfg = resolve_runtime_settings(db)
+        pub = MexcPublicClient(
+            base_url=rt_cfg.get("mexc_base_url") or None,
+            proxy_url=rt_cfg.get("mexc_proxy_url") or None,
+        )
+        try:
+            tickers = await pub.get_all_tickers()
+        finally:
+            if hasattr(pub, "aclose"):
+                await pub.aclose()
+        if isinstance(tickers, list):
+            for t in tickers:
+                if str(t.get("symbol") or "").strip().upper() == sym:
+                    px = float(t.get("lastPrice") or t.get("fairPrice") or 0.0)
+                    if px > 0:
+                        return px
+    except Exception as exc:
+        log.debug("fetch_live_symbol_price(%s) failed: %s", sym, exc)
+    return None
+
+
 def approve_pending_decision(
     db: Session,
     decision_id: int,
     *,
     approver: str = "manual",
+    entry_type_override: Optional[str] = None,
+    live_price: Optional[float] = None,
 ) -> dict[str, Any]:
     """Approve a PENDING_APPROVAL AI decision log and execute it on PaperBroker."""
     log_row = db.get(AIDecisionLog, decision_id)
@@ -95,6 +126,44 @@ def approve_pending_decision(
                 "execution_status": "FAILED",
                 "message": "Setup terkait tidak ditemukan",
             }
+        snap = log_row.input_snapshot_json if isinstance(log_row.input_snapshot_json, dict) else {}
+        setup_snap = snap.get("setup") if isinstance(snap.get("setup"), dict) else {}
+
+        override_u = str(entry_type_override or "").strip().upper()
+        rec_u = str(snap.get("recommended_entry_type") or setup.entry_type or "LIMIT").strip().upper()
+        eff_etype = override_u if override_u in ("LIMIT", "MARKET") else (rec_u if rec_u in ("LIMIT", "MARKET") else "LIMIT")
+
+        dir_u = str(setup.decision or "LONG").strip().upper()
+        sl_px = float(setup.stop_loss)
+        tp_px = float(setup.take_profit)
+        eff_entry_price = float(setup.entry_price)
+        eff_current_price: Optional[float] = None
+        if live_price is not None and float(live_price) > 0:
+            eff_current_price = float(live_price)
+        elif setup_snap.get("current_price") is not None:
+            try:
+                cp = float(setup_snap["current_price"])
+                if cp > 0:
+                    eff_current_price = cp
+            except (TypeError, ValueError):
+                pass
+
+        if eff_etype == "MARKET" and eff_current_price is not None and eff_current_price > 0:
+            valid_side = (
+                (dir_u == "LONG" and sl_px < eff_current_price < tp_px)
+                or (dir_u == "SHORT" and tp_px < eff_current_price < sl_px)
+            )
+            if not valid_side:
+                return {
+                    "decision_id": log_row.id,
+                    "execution_status": "REJECTED",
+                    "message": (
+                        f"Gagal Approve MARKET: harga live {eff_current_price:g} sudah melewati "
+                        f"batas SL ({sl_px:g}) / TP ({tp_px:g})."
+                    ),
+                }
+            eff_entry_price = eff_current_price
+
         portfolio = build_portfolio_state(db, mode="PAPER", now=now)
         base_equity = portfolio.equity_usdt if portfolio.equity_usdt > 0 else float(cfg.paper_initial_balance_usdt or 1000.0)
         mult = float(log_row.position_size_multiplier or 1.0)
@@ -104,15 +173,16 @@ def approve_pending_decision(
             db,
             cfg,
             symbol=setup.symbol,
-            direction=setup.decision,
-            entry_type=setup.entry_type,
-            entry_price=float(setup.entry_price),
-            stop_loss=float(setup.stop_loss),
-            take_profit=float(setup.take_profit),
+            direction=dir_u,
+            entry_type=eff_etype,
+            entry_price=eff_entry_price,
+            stop_loss=sl_px,
+            take_profit=tp_px,
             risk_usdt=risk_usdt,
+            current_price=eff_current_price,
             setup_id=setup.id,
             idempotency_key=f"approved_decision:{log_row.id}",
-            notes=f"Approved by {approver}: {log_row.reasoning or ''}"[:500],
+            notes=f"Approved by {approver} ({eff_etype}): {log_row.reasoning or ''}"[:500],
             now=now,
         )
         log_row.position_id = f"paper:{pos.id}"
@@ -122,7 +192,8 @@ def approve_pending_decision(
             "decision_id": log_row.id,
             "execution_status": "EXECUTED",
             "paper_position_id": pos.id,
-            "message": f"Disetujui ({approver}) — Paper position #{pos.id} dibuat ({pos.status})",
+            "entry_type": eff_etype,
+            "message": f"Disetujui ({approver} • {eff_etype}) — Paper position #{pos.id} dibuat ({pos.status})",
         }
 
     # Position management approvals: execute actual PaperBroker mutation
@@ -308,6 +379,7 @@ def handle_telegram_update(
     update: dict[str, Any],
     *,
     allowed_chat_id: str,
+    live_price: Optional[float] = None,
 ) -> dict[str, Any]:
     """Process a single Telegram Bot API Update object (message command or inline callback_query)."""
     target_chat = str(allowed_chat_id or "").strip()
@@ -321,14 +393,25 @@ def handle_telegram_update(
         if not target_chat or cb_chat != target_chat:
             return {"handled": False, "unauthorized": True, "reply_text": ""}
         data = str(cb.get("data") or "").strip()
-        if data.startswith("approve:"):
+        if data.startswith(("approve:", "approve_limit:", "approve_market:")):
             try:
-                dec_id = int(data.split(":", 1)[1])
-                res = approve_pending_decision(db, dec_id, approver="telegram")
+                prefix, raw_id = data.split(":", 1)
+                dec_id = int(raw_id)
+                etype_override = (
+                    "LIMIT" if prefix == "approve_limit"
+                    else ("MARKET" if prefix == "approve_market" else None)
+                )
+                res = approve_pending_decision(
+                    db,
+                    dec_id,
+                    approver="telegram",
+                    entry_type_override=etype_override,
+                    live_price=live_price,
+                )
                 st_header = "✅ <b>APPROVED</b>" if res.get("execution_status") == "EXECUTED" else f"ℹ️ <b>{html_escape(str(res.get('execution_status') or 'INFO'))}</b>"
                 return {
                     "handled": True,
-                    "action": "APPROVE",
+                    "action": "APPROVE" if res.get("execution_status") == "EXECUTED" else "APPROVE_REJECTED",
                     "callback_query_id": cb.get("id"),
                     "message_id": cb_msg_id,
                     "chat_id": cb_chat,
@@ -449,7 +532,22 @@ async def send_semi_auto_approval_prompt(
         lines.append(f"Confidence: <b>{float(decision_log.confidence):.1f}%</b>")
     snap = decision_log.input_snapshot_json if isinstance(decision_log.input_snapshot_json, dict) else {}
     params = snap.get("pending_action_params") if isinstance(snap.get("pending_action_params"), dict) else {}
-    if params:
+    is_entry_approval = str(decision_log.decision_type or "").upper() == "ENTRY"
+    if is_entry_approval:
+        setup_snap = snap.get("setup") if isinstance(snap.get("setup"), dict) else {}
+        rec_etype = str(snap.get("recommended_entry_type") or setup_snap.get("entry_type") or "LIMIT").upper()
+        entry_parts = []
+        if setup_snap.get("direction"):
+            entry_parts.append(f"Arah: <b>{html_escape(str(setup_snap['direction']))}</b>")
+        if setup_snap.get("entry_price") is not None:
+            entry_parts.append(f"Entry: <code>{float(setup_snap['entry_price']):g}</code>")
+        if setup_snap.get("stop_loss") is not None:
+            entry_parts.append(f"SL: <code>{float(setup_snap['stop_loss']):g}</code>")
+        if setup_snap.get("take_profit") is not None:
+            entry_parts.append(f"TP: <code>{float(setup_snap['take_profit']):g}</code>")
+        entry_parts.append(f"Saran AI: <b>{html_escape(rec_etype)}</b>")
+        lines.append(" | ".join(entry_parts))
+    elif params:
         detail_parts = []
         if params.get("mark_price") is not None:
             detail_parts.append(f"Mark: <code>{float(params['mark_price']):g}</code>")
@@ -468,18 +566,29 @@ async def send_semi_auto_approval_prompt(
     if decision_log.reasoning:
         lines.append(f"<i>{html_escape(decision_log.reasoning[:300])}</i>")
 
+    if is_entry_approval:
+        inline_keyboard = [
+            [
+                {"text": "✅ Approve Limit", "callback_data": f"approve_limit:{decision_log.id}"},
+                {"text": "⚡ Approve Market", "callback_data": f"approve_market:{decision_log.id}"},
+            ],
+            [
+                {"text": "❌ Reject", "callback_data": f"reject:{decision_log.id}"},
+            ],
+        ]
+    else:
+        inline_keyboard = [
+            [
+                {"text": "✅ Approve", "callback_data": f"approve:{decision_log.id}"},
+                {"text": "❌ Reject", "callback_data": f"reject:{decision_log.id}"},
+            ]
+        ]
+
     payload = {
         "chat_id": target,
         "text": "\n".join(lines),
         "parse_mode": "HTML",
-        "reply_markup": {
-            "inline_keyboard": [
-                [
-                    {"text": "✅ Approve", "callback_data": f"approve:{decision_log.id}"},
-                    {"text": "❌ Reject", "callback_data": f"reject:{decision_log.id}"},
-                ]
-            ]
-        },
+        "reply_markup": {"inline_keyboard": inline_keyboard},
     }
 
     own_client = False
@@ -621,7 +730,20 @@ async def process_telegram_polling_updates(
             if isinstance(uid, int) and uid + 1 > next_offset:
                 next_offset = uid + 1
 
-            res = handle_telegram_update(db, upd, allowed_chat_id=chat_id)
+            live_px: Optional[float] = None
+            cb_obj = upd.get("callback_query")
+            if isinstance(cb_obj, dict):
+                cb_data = str(cb_obj.get("data") or "").strip()
+                if cb_data.startswith(("approve:", "approve_limit:", "approve_market:")):
+                    try:
+                        dec_id = int(cb_data.split(":", 1)[1])
+                        row_peek = db.get(AIDecisionLog, dec_id)
+                        if row_peek is not None and row_peek.decision_type == "ENTRY":
+                            live_px = await fetch_live_symbol_price(db, row_peek.symbol)
+                    except Exception:
+                        pass
+
+            res = handle_telegram_update(db, upd, allowed_chat_id=chat_id, live_price=live_px)
             cb_id = res.get("callback_query_id")
             if cb_id and bot_token:
                 try:

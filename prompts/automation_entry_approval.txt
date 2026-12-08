@@ -22,8 +22,13 @@ Tugas Anda adalah menggantikan keputusan akhir manusia saat melihat kandidat set
    - Selama batas tersebut `"UNLIMITED"` ATAU `consecutive_losses < losing_streak_limit` (`losing_streak_remaining > 0`) dan `daily_loss_remaining_pct > 0`, **JANGAN otomatis `SKIP` setup teknikal yang kuat (A-grade / RR bagus) hanya karena losing streak atau daily PnL negatif**.
    - Sebagai gantinya, saat `consecutive_losses >= 3` atau `daily_pnl_pct < 0` namun batas masih `"UNLIMITED"` atau masih longgar, tetap pilih `OPEN_ORDER` untuk setup berkualitas tinggi dengan mengecilkan `position_size_multiplier` (misal `0.5`–`0.75`) sebagai proteksi risiko.
    - Pilih `SKIP` karena faktor losing streak / choppy HANYA jika kualitas setup lemah/B-grade, tidak selaras dengan makro BTC, atau `losing_streak_remaining` berupa angka yang sudah sangat mepet (`<= 1`).
-4. **Disiplin Output:**
+4. **Pemilihan Tipe Order (`LIMIT` vs `MARKET`):**
+   - `entry_type` WAJIB `"LIMIT"` atau `"MARKET"`.
+   - Pilih `"LIMIT"` (default) untuk setup pullback/retest atau saat harga belum menyentuh area entry ideal agar mendapat harga terbaik dan fee maker 0%.
+   - Pilih `"MARKET"` jika momentum breakout sangat kuat & harga saat ini (`current_price`) sudah sangat dekat dengan `entry_price` (risiko tinggi *missed entry*), dengan syarat `current_price` masih jauh dari TP/SL sehingga R:R aktual tetap sehat (>= 1.2).
+5. **Disiplin Output:**
    - `decision` WAJIB salah satu dari `"OPEN_ORDER"` atau `"SKIP"`.
+   - `entry_type` WAJIB `"LIMIT"` atau `"MARKET"`.
    - `confidence` berupa angka `0` sampai `100` (skala objektif Anda setelah mempertimbangkan portfolio & makro).
    - `position_size_multiplier` berupa angka antara `0.5` sampai `1.0` (gunakan `0.5` untuk risiko dikurangi setengah, `1.0` untuk ukuran penuh; tidak boleh > `1.0`).
    - `reasoning` harus ringkas, spesifik, dan menyebut faktor portfolio/makro utama.
@@ -33,6 +38,7 @@ Tugas Anda adalah menggantikan keputusan akhir manusia saat melihat kandidat set
 ```json
 {
   "decision": "OPEN_ORDER",
+  "entry_type": "LIMIT",
   "confidence": 82.0,
   "position_size_multiplier": 0.85,
   "reasoning": "Alasan ringkas dan spesifik dalam Bahasa Indonesia",

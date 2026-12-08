@@ -335,6 +335,10 @@
             <label>Paper Leverage (x) <button type="button" class="auto-info-btn" data-info-title="Paper Default Leverage (x)" data-info="Leverage virtual (1–100x, default 5x) yang dipakai menghitung Margin = Notional / Leverage pada mode Paper / Semi-Auto Shadow. Order otomatis ditolak jika Margin melebihi Available Balance.">i</button></label>
             <input id="cfgPaperLeverage" type="number" step="1" min="1" max="100" />
           </div>
+          <div class="auto-field" id="wrapRejectCooldown" style="display:none;">
+            <label>Reject Cooldown (m) <button type="button" class="auto-info-btn" data-info-title="Reject Cooldown — Khusus Semi-Auto (Menit)" data-info="Hanya berlaku di mode SEMI_AUTO / SEMI_AUTO_LIVE: jeda (menit) agar AI tidak mengusulkan ulang aksi Position Mgmt yang sama (MOVE_SL / PARTIAL_CLOSE / CANCEL_ORDER / CLOSE_NOW) pada posisi yang sama setelah kamu klik Reject. Aksi berbeda atau kondisi darurat (BTC Shock / Invalidasi berat) tetap boleh masuk. Isi 0 untuk nonaktif.">i</button></label>
+            <input id="cfgRejectCooldownMin" type="number" min="0" max="1440" />
+          </div>
         </div>
       </div>
 

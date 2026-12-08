@@ -11,7 +11,7 @@ from typing import Any, Optional
 from sqlalchemy.orm import Session
 
 from ..models import AIDecisionLog, PaperPosition, TradeSetup, utcnow
-from .config import get_or_create_automation_config
+from .config import get_or_create_automation_config, get_semi_auto_reject_cooldown_minutes
 from .paper_broker import PaperBroker
 from .portfolio_state import build_portfolio_state
 from .risk_engine import (
@@ -252,6 +252,8 @@ class ExecutionRouter:
             )
 
         if mode == "SEMI_AUTO":
+            snap_semi = dict(input_snapshot or portfolio.to_dict())
+            snap_semi["recommended_entry_type"] = str(entry_type or "LIMIT").strip().upper()
             log_row = record_ai_decision_log(
                 db,
                 decision_type="ENTRY",
@@ -260,7 +262,7 @@ class ExecutionRouter:
                 mode=mode,
                 provider_used=provider_used,
                 model_used=model_used,
-                input_snapshot_json=input_snapshot or portfolio.to_dict(),
+                input_snapshot_json=snap_semi,
                 ai_action="OPEN_ORDER",
                 confidence=confidence,
                 position_size_multiplier=risk_res.clamped_multiplier,
@@ -464,6 +466,57 @@ class ExecutionRouter:
             )
 
         if mode == "SEMI_AUTO":
+            if not severe_invalidation:
+                reject_cd_min = get_semi_auto_reject_cooldown_minutes(db)
+                if reject_cd_min > 0:
+                    latest_rejected = (
+                        db.query(AIDecisionLog)
+                        .filter(
+                            AIDecisionLog.decision_type == "POSITION_MGMT",
+                            AIDecisionLog.position_id == f"paper:{pos.id}",
+                            AIDecisionLog.ai_action == act,
+                            AIDecisionLog.execution_status == "REJECTED",
+                        )
+                        .order_by(AIDecisionLog.created_at.desc(), AIDecisionLog.id.desc())
+                        .first()
+                    )
+                    if latest_rejected is not None and latest_rejected.created_at is not None:
+                        elapsed_min = (ref_now - latest_rejected.created_at).total_seconds() / 60.0
+                        if elapsed_min < reject_cd_min:
+                            remaining = int(max(1, round(reject_cd_min - elapsed_min)))
+                            cd_reason = (
+                                f"Reject Cooldown aktif untuk aksi {act} pada {pos.symbol} "
+                                f"({remaining} menit tersisa sejak penolakan #{latest_rejected.id})"
+                            )
+                            log_row = record_ai_decision_log(
+                                db,
+                                decision_type="POSITION_MGMT",
+                                symbol=pos.symbol,
+                                setup_id=pos.setup_id,
+                                position_id=f"paper:{pos.id}",
+                                mode=mode,
+                                provider_used=provider_used,
+                                model_used=model_used,
+                                input_snapshot_json=input_snapshot,
+                                ai_action=act,
+                                reasoning=reasoning,
+                                key_risks_json=key_risks,
+                                risk_check_passed=True,
+                                risk_reject_reason=cd_reason,
+                                execution_status="SKIPPED",
+                                idempotency_key=idem_key,
+                            )
+                            return ExecutionOutcome(
+                                execution_status="SKIPPED",
+                                mode=mode,
+                                risk_check_passed=True,
+                                reason=cd_reason,
+                                reject_code="REJECT_COOLDOWN",
+                                idempotency_key=idem_key,
+                                decision_log_id=log_row.id,
+                                paper_position_id=pos.id,
+                            )
+
             snap_with_params = dict(input_snapshot or {})
             snap_with_params["pending_action_params"] = {
                 "paper_position_id": pos.id,

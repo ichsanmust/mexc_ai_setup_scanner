@@ -2060,6 +2060,47 @@ function updateStatusTabCounts(counts = {}) {
   });
 }
 
+function closeStatusNoteModal() {
+  document.getElementById("status-note-modal")?.classList.add("hidden");
+}
+
+function openStatusNoteModal(setup) {
+  const modal = document.getElementById("status-note-modal");
+  const titleEl = document.getElementById("status-note-modal-title");
+  const metaEl = document.getElementById("status-note-modal-meta");
+  const bodyEl = document.getElementById("status-note-modal-body");
+  if (!modal || !titleEl || !metaEl || !bodyEl) return;
+
+  const tr = getLatestTransition(setup);
+  const dirBadgeCls = setup.decision === "LONG" ? "badge-long" : "badge-short";
+  titleEl.innerHTML = `Detail Status &mdash; ${escapeHtml(setup.symbol || "-")} <span class="badge ${dirBadgeCls}" style="margin-left:6px;vertical-align:middle;">${escapeHtml(setup.decision || "-")}</span>`;
+
+  if (tr) {
+    const fromPart = tr.fromStatus && tr.fromStatus !== tr.toStatus ? `${escapeHtml(tr.fromStatus)} &rarr; ` : "";
+    const toLabel = tr.event === "TP_BEFORE_ENTRY" && tr.toStatus === "OPEN" ? "TP NO ENTRY" : tr.toStatus;
+    const atTxt = tr.at ? formatJakartaDateTime(tr.at) : "-";
+    const relTxt = tr.at ? formatRelativeTimeId(tr.at) : "";
+    metaEl.innerHTML = `<strong>${fromPart}${escapeHtml(toLabel)}</strong> &bull; <span>${escapeHtml(atTxt)}${relTxt ? ` (${escapeHtml(relTxt)})` : ""}</span>`;
+    bodyEl.textContent = String(tr.note || "-").trim();
+  } else {
+    metaEl.textContent = `Status: ${setup.status || "-"}`;
+    bodyEl.textContent = "-";
+  }
+
+  modal.classList.remove("hidden");
+  if (!modal.dataset.boundClose) {
+    modal.dataset.boundClose = "1";
+    document.getElementById("btn-close-status-note-modal")?.addEventListener("click", closeStatusNoteModal);
+    document.getElementById("btn-ok-status-note-modal")?.addEventListener("click", closeStatusNoteModal);
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) closeStatusNoteModal();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !modal.classList.contains("hidden")) closeStatusNoteModal();
+    });
+  }
+}
+
 function getLatestTransition(setup) {
   const hist = Array.isArray(setup.status_history) ? setup.status_history : [];
   let lastIdx = -1;
@@ -2458,7 +2499,17 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
       if (tr) {
         const fromPart = tr.fromStatus && tr.fromStatus !== tr.toStatus ? `${escapeHtml(tr.fromStatus)} &rarr; ` : "";
         const toLabel = tr.event === "TP_BEFORE_ENTRY" && tr.toStatus === "OPEN" ? "TP NO ENTRY" : tr.toStatus;
-        const noteShort = tr.note ? `<div class="setup-last-transition-sub">${escapeHtml(tr.note)}</div>` : "";
+        let noteShort = "";
+        if (tr.note) {
+          const rawNote = String(tr.note).trim();
+          const NOTE_PREVIEW_LIMIT = 95;
+          if (rawNote.length > NOTE_PREVIEW_LIMIT) {
+            const preview = `${rawNote.slice(0, NOTE_PREVIEW_LIMIT).trimEnd()}…`;
+            noteShort = `<div class="setup-last-transition-sub">${escapeHtml(preview)} <button type="button" class="setup-note-more-btn" data-status-note-id="${s.id}">Lihat selengkapnya</button></div>`;
+          } else {
+            noteShort = `<div class="setup-last-transition-sub">${escapeHtml(rawNote)}</div>`;
+          }
+        }
         transitionHtml = `
           <div class="setup-last-transition">
             <strong>${fromPart}${escapeHtml(toLabel)}</strong> &bull; <span class="setup-last-transition-sub">${escapeHtml(relUpdated)}</span>
@@ -2534,6 +2585,15 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
         </tr>`;
     })
     .join("");
+
+  tbody.querySelectorAll("button[data-status-note-id]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const id = Number(btn.dataset.statusNoteId);
+      const found = state.setups.find((x) => x.id === id);
+      if (found) openStatusNoteModal(found);
+    });
+  });
 
   tbody.querySelectorAll("button[data-open-run]").forEach((btn) => {
     btn.addEventListener("click", (e) => {

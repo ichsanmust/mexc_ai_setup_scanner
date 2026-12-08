@@ -476,9 +476,10 @@ async def test_telegram_semi_auto_prompt_and_polling_callback_execution(db_sessi
     assert msg == "OK"
     assert len(posted_calls) == 1
     assert "sendMessage" in posted_calls[0][0]
-    kb = posted_calls[0][1]["reply_markup"]["inline_keyboard"][0]
-    assert kb[0]["callback_data"] == f"approve:{out.decision_log_id}"
-    assert kb[1]["callback_data"] == f"reject:{out.decision_log_id}"
+    kb_rows = posted_calls[0][1]["reply_markup"]["inline_keyboard"]
+    assert kb_rows[0][0]["callback_data"] == f"approve_limit:{out.decision_log_id}"
+    assert kb_rows[0][1]["callback_data"] == f"approve_market:{out.decision_log_id}"
+    assert kb_rows[1][0]["callback_data"] == f"reject:{out.decision_log_id}"
 
     # 2. Verify process_telegram_polling_updates executes callback_query & syncs TradeSetup
     sent_replies = []
@@ -829,6 +830,147 @@ async def test_decisions_position_id_filter_and_audit_chart_endpoint(db_session,
     hold_evs = [e for e in chart_data["events"] if e["kind"] == "AI_HOLD"]
     assert len(hold_evs) == 1
     assert hold_evs[0]["is_routine_or_blocked"] is True
+
+
+def test_semi_auto_reject_cooldown_blocks_same_action_and_allows_different_or_expired(db_session):
+    from app.automation.config import get_semi_auto_reject_cooldown_minutes, update_automation_config
+    from app.automation.telegram_bot import reject_pending_decision
+    from app.models import AIDecisionLog
+
+    db, _, _ = db_session
+    now = datetime(2026, 12, 8, 12, 0, 0)
+    cfg = update_automation_config(
+        db,
+        {
+            "enabled": True,
+            "mode": "SEMI_AUTO",
+            "semi_auto_reject_cooldown_minutes": 30,
+        },
+    )
+    assert get_semi_auto_reject_cooldown_minutes(db) == 30
+
+    setup = _create_setup(db, symbol="RIVER_USDT", entry=0.646, sl=0.611, tp=0.726, created_at=now)
+    pos, _ = PaperBroker.open_position(
+        db, cfg, symbol="RIVER_USDT", direction="LONG", entry_type="MARKET",
+        entry_price=0.646, stop_loss=0.611, take_profit=0.726,
+        risk_usdt=10.0, current_price=0.646, setup_id=setup.id,
+        idempotency_key="reject-cd-pos-1", now=now,
+    )
+
+    # 1. Queue MOVE_SL -> PENDING_APPROVAL, then user clicks Reject
+    out1 = ExecutionRouter.route_position_action(
+        db, paper_position_id=pos.id, action="MOVE_SL", mark_price=0.690,
+        new_stop_loss=0.650, reasoning="Geser SL ke BEP", now=now + timedelta(minutes=20),
+    )
+    assert out1.execution_status == "PENDING_APPROVAL"
+    reject_pending_decision(db, out1.decision_log_id, rejector="telegram")
+    # Pin created_at to deterministic ref time for elapsed calculation
+    rej_row = db.get(AIDecisionLog, out1.decision_log_id)
+    rej_row.created_at = now + timedelta(minutes=20)
+    db.commit()
+
+    # 2. Same action (MOVE_SL) 5 minutes later -> blocked by REJECT_COOLDOWN (SKIPPED, not PENDING_APPROVAL)
+    out2 = ExecutionRouter.route_position_action(
+        db, paper_position_id=pos.id, action="MOVE_SL", mark_price=0.692,
+        new_stop_loss=0.655, reasoning="Geser SL lagi", now=now + timedelta(minutes=25),
+    )
+    assert out2.execution_status == "SKIPPED"
+    assert out2.reject_code == "REJECT_COOLDOWN"
+
+    # 3. Different action (PARTIAL_CLOSE) 6 minutes later -> still ALLOWED (PENDING_APPROVAL)
+    out3 = ExecutionRouter.route_position_action(
+        db, paper_position_id=pos.id, action="PARTIAL_CLOSE", mark_price=0.695,
+        partial_close_pct=50.0, reasoning="Amankan 50% profit", now=now + timedelta(minutes=26),
+    )
+    assert out3.execution_status == "PENDING_APPROVAL"
+
+    # 4. Same action (MOVE_SL) after 31 minutes (> 30m cooldown) -> ALLOWED again
+    out4 = ExecutionRouter.route_position_action(
+        db, paper_position_id=pos.id, action="MOVE_SL", mark_price=0.700,
+        new_stop_loss=0.660, reasoning="Geser SL setelah cooldown selesai", now=now + timedelta(minutes=51),
+    )
+    assert out4.execution_status == "PENDING_APPROVAL"
+
+
+def test_entry_market_vs_limit_guardrail_and_semi_auto_approve_market(db_session):
+    from app.automation.config import update_automation_config
+    from app.automation.entry_agent import _resolve_effective_entry_type
+    from app.automation.telegram_bot import handle_telegram_update
+    from app.models import PaperPosition
+
+    db, _, _ = db_session
+    now = datetime(2026, 12, 8, 12, 0, 0)
+    update_automation_config(db, {"enabled": True, "mode": "SEMI_AUTO"})
+
+    # 1. AI Entry Gate LIMIT vs MARKET guardrail
+    et1, px1 = _resolve_effective_entry_type(
+        "LIMIT", "MARKET", direction="LONG", entry_price=100.0, stop_loss=95.0, take_profit=115.0, current_price=101.0
+    )
+    assert et1 == "MARKET" and px1 == pytest.approx(101.0)
+    # Price ran too close to TP (live RR < 1.0) -> fallback safely to LIMIT
+    et2, px2 = _resolve_effective_entry_type(
+        "LIMIT", "MARKET", direction="LONG", entry_price=100.0, stop_loss=95.0, take_profit=115.0, current_price=110.0
+    )
+    assert et2 == "LIMIT" and px2 == pytest.approx(100.0)
+
+    # 2. SEMI_AUTO ENTRY: approve_market opens immediately at live price, rejects if live price passed TP/SL
+    setup_a = _create_setup(db, symbol="ARB_USDT", entry=1.00, sl=0.95, tp=1.15, created_at=now)
+    out_a = ExecutionRouter.route_entry(
+        db, symbol="ARB_USDT", direction="LONG", entry_type="LIMIT",
+        entry_price=1.00, stop_loss=0.95, take_profit=1.15, confidence=85.0,
+        current_price=1.02, setup_id=setup_a.id, reasoning="Strong breakout", now=now,
+    )
+    assert out_a.execution_status == "PENDING_APPROVAL"
+
+    # Invalid live price (already past TP 1.15) -> REJECTED without mutating decision status
+    upd_bad = {
+        "callback_query": {
+            "id": "cb-bad",
+            "data": f"approve_market:{out_a.decision_log_id}",
+            "message": {"message_id": 10, "chat": {"id": "12345"}},
+        }
+    }
+    res_bad = handle_telegram_update(db, upd_bad, allowed_chat_id="12345", live_price=1.18)
+    assert res_bad["result"]["execution_status"] == "REJECTED"
+
+    # Valid live price (1.02) -> executes MARKET and immediately becomes OPEN
+    upd_ok = {
+        "callback_query": {
+            "id": "cb-ok",
+            "data": f"approve_market:{out_a.decision_log_id}",
+            "message": {"message_id": 10, "chat": {"id": "12345"}},
+        }
+    }
+    res_ok = handle_telegram_update(db, upd_ok, allowed_chat_id="12345", live_price=1.02)
+    assert res_ok["result"]["execution_status"] == "EXECUTED"
+    assert res_ok["result"]["entry_type"] == "MARKET"
+    pos_a = db.get(PaperPosition, res_ok["result"]["paper_position_id"])
+    assert pos_a.status == "OPEN"
+    assert pos_a.entry_type == "MARKET"
+    assert float(pos_a.avg_entry_price) >= 1.02
+
+    # 3. SEMI_AUTO ENTRY: approve_limit with live price above entry -> stays PENDING LIMIT
+    setup_b = _create_setup(db, symbol="OP_USDT", entry=2.00, sl=1.90, tp=2.30, created_at=now)
+    out_b = ExecutionRouter.route_entry(
+        db, symbol="OP_USDT", direction="LONG", entry_type="MARKET",
+        entry_price=2.00, stop_loss=1.90, take_profit=2.30, confidence=85.0,
+        current_price=2.05, setup_id=setup_b.id, reasoning="Wait pullback", now=now,
+    )
+    upd_lim = {
+        "callback_query": {
+            "id": "cb-lim",
+            "data": f"approve_limit:{out_b.decision_log_id}",
+            "message": {"message_id": 11, "chat": {"id": "12345"}},
+        }
+    }
+    res_lim = handle_telegram_update(db, upd_lim, allowed_chat_id="12345", live_price=2.05)
+    assert res_lim["result"]["execution_status"] == "EXECUTED"
+    assert res_lim["result"]["entry_type"] == "LIMIT"
+    pos_b = db.get(PaperPosition, res_lim["result"]["paper_position_id"])
+    assert pos_b.status == "PENDING"
+    assert pos_b.entry_type == "LIMIT"
+
+
 
 
 

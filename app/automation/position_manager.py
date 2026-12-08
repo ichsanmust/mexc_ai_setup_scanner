@@ -21,7 +21,11 @@ from ..ai.analyzer import (
 from ..config import PROMPTS_DIR
 from ..core.runtime_settings import resolve_runtime_settings
 from ..models import AIDecisionLog, AutomationConfig, PaperOrder, PaperPosition, TradeSetup, utcnow
-from .config import get_or_create_automation_config, resolve_agent_llm_config
+from .config import (
+    get_or_create_automation_config,
+    get_semi_auto_reject_cooldown_minutes,
+    resolve_agent_llm_config,
+)
 from .entry_agent import _collect_macro_context
 from .execution_router import ExecutionOutcome, ExecutionRouter
 from .paper_broker import ACTIVE_PAPER_STATUSES, PaperBroker
@@ -602,6 +606,33 @@ async def manage_paper_position(
                     f"berstatus PENDING_APPROVAL untuk Paper #{pos.id} — menunggu konfirmasi user."
                 ),
             }
+        # Pre-LLM Reject Cooldown guard for PENDING limit orders (only non-HOLD action is CANCEL_ORDER)
+        if pos.status == "PENDING":
+            reject_cd_min = get_semi_auto_reject_cooldown_minutes(db)
+            if reject_cd_min > 0:
+                latest_rej_cancel = (
+                    db.query(AIDecisionLog)
+                    .filter(
+                        AIDecisionLog.decision_type == "POSITION_MGMT",
+                        AIDecisionLog.position_id == f"paper:{pos.id}",
+                        AIDecisionLog.ai_action == "CANCEL_ORDER",
+                        AIDecisionLog.execution_status == "REJECTED",
+                    )
+                    .order_by(AIDecisionLog.created_at.desc(), AIDecisionLog.id.desc())
+                    .first()
+                )
+                if latest_rej_cancel is not None and latest_rej_cancel.created_at is not None:
+                    elapsed_min = (ref_now - latest_rej_cancel.created_at).total_seconds() / 60.0
+                    if elapsed_min < reject_cd_min:
+                        remaining = int(max(1, round(reject_cd_min - elapsed_min)))
+                        return {
+                            "position_id": pos.id,
+                            "skipped": True,
+                            "reason": (
+                                f"Reject Cooldown aktif untuk CANCEL_ORDER Paper #{pos.id} "
+                                f"({remaining} menit tersisa sejak penolakan #{latest_rej_cancel.id})."
+                            ),
+                        }
 
     is_pending = pos.status == "PENDING"
     entry_px = float(pos.avg_entry_price or pos.requested_entry_price)

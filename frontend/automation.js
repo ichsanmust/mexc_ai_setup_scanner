@@ -455,6 +455,13 @@ function populateModelSelects(modelsPayload) {
   });
 }
 
+function syncSemiAutoModeFields() {
+  const mode = String(document.getElementById("cfgMode")?.value || "OFF").toUpperCase();
+  const isSemiAuto = mode === "SEMI_AUTO" || mode === "SEMI_AUTO_LIVE";
+  const wrap = document.getElementById("wrapRejectCooldown");
+  if (wrap) wrap.style.display = isSemiAuto ? "" : "none";
+}
+
 function renderConfig(cfg) {
   currentConfig = cfg;
   document.getElementById("cfgEnabled").checked = !!cfg.enabled;
@@ -470,10 +477,13 @@ function renderConfig(cfg) {
   document.getElementById("cfgSymCooldownMin").value = cfg.symbol_sl_cooldown_minutes;
   document.getElementById("cfgMinHoldMin").value = cfg.min_hold_minutes;
   document.getElementById("cfgActionCooldownMin").value = cfg.position_action_cooldown_minutes;
+  const rejectCdEl = document.getElementById("cfgRejectCooldownMin");
+  if (rejectCdEl) rejectCdEl.value = cfg.semi_auto_reject_cooldown_minutes ?? 30;
   document.getElementById("cfgPmPollSec").value = cfg.position_manager_poll_seconds ?? 60;
   document.getElementById("cfgPaperBalance").value = cfg.paper_initial_balance_usdt;
   const paperLevEl = document.getElementById("cfgPaperLeverage");
   if (paperLevEl) paperLevEl.value = cfg.paper_default_leverage ?? 5;
+  syncSemiAutoModeFields();
 
   document.getElementById("cfgModelEntry").value = cfg.entry_agent_model_id || "";
   document.getElementById("cfgModelPm").value = cfg.position_manager_model_id || "";
@@ -740,9 +750,12 @@ function renderDecisions(data) {
         </div>
       `;
     } else if (d.decision_type === "ENTRY") {
-      const setupInfo = d.input_snapshot_json && typeof d.input_snapshot_json === "object" ? d.input_snapshot_json.setup : null;
+      const snapObj = d.input_snapshot_json && typeof d.input_snapshot_json === "object" ? d.input_snapshot_json : null;
+      const setupInfo = snapObj && snapObj.setup ? snapObj.setup : null;
       const dir = setupInfo && setupInfo.direction ? String(setupInfo.direction).toUpperCase() : "";
-      const etype = setupInfo && setupInfo.entry_type ? String(setupInfo.entry_type).toUpperCase() : "";
+      const etype = String(
+        (snapObj && snapObj.recommended_entry_type) || (setupInfo && setupInfo.entry_type) || ""
+      ).toUpperCase();
       const strat = setupInfo && setupInfo.strategy_used ? String(setupInfo.strategy_used) : "";
       const dirBadge = dir
         ? `<span class="badge-pill ${dir === "LONG" ? "badge-ok" : "badge-err"}">${esc(dir)}</span>`
@@ -755,6 +768,20 @@ function renderDecisions(data) {
         </div>
       `;
     }
+    let approvalCellHtml = "-";
+    if (isPending) {
+      if (d.decision_type === "ENTRY") {
+        const snapObj = d.input_snapshot_json && typeof d.input_snapshot_json === "object" ? d.input_snapshot_json : null;
+        const recType = String(
+          (snapObj && snapObj.recommended_entry_type) || (snapObj && snapObj.setup && snapObj.setup.entry_type) || "LIMIT"
+        ).toUpperCase();
+        const limitCls = recType === "MARKET" ? "btn-secondary" : "btn-primary";
+        const marketCls = recType === "MARKET" ? "btn-primary" : "btn-secondary";
+        approvalCellHtml = `<div class="approval-actions" data-approval-cell="${d.id}" style="display:inline-flex;gap:5px;align-items:center;"><button class="btn ${limitCls}" type="button" title="Eksekusi sebagai Limit Order di harga entry setup" onclick="decideApproval(${d.id}, 'approve', this, 'LIMIT')">Limit</button><button class="btn ${marketCls}" type="button" title="Eksekusi langsung sebagai Market Order (OPEN) di harga live MEXC saat ini" onclick="decideApproval(${d.id}, 'approve', this, 'MARKET')">⚡ Market</button><button class="btn btn-secondary" type="button" onclick="decideApproval(${d.id}, 'reject', this)">Reject</button></div>`;
+      } else {
+        approvalCellHtml = `<div class="approval-actions" data-approval-cell="${d.id}" style="display:inline-flex;gap:6px;align-items:center;"><button class="btn btn-primary" type="button" onclick="decideApproval(${d.id}, 'approve', this)">Approve</button><button class="btn btn-secondary" type="button" onclick="decideApproval(${d.id}, 'reject', this)">Reject</button></div>`;
+      }
+    }
     return `
       <tr>
         <td style="white-space:nowrap;">${esc(fmtUtcToWib(d.created_at))}</td>
@@ -765,7 +792,7 @@ function renderDecisions(data) {
         <td><span class="badge-pill ${d.risk_check_passed ? "badge-ok" : "badge-err"}">${d.risk_check_passed ? "PASS" : "BLOCK"}</span></td>
         <td><span class="badge-pill ${statusCls}">${esc(d.execution_status)}</span></td>
         <td style="min-width:360px;max-width:540px;line-height:1.45;">${esc(d.risk_reject_reason || d.reasoning || "-")}</td>
-        <td style="white-space:nowrap;">${isPending ? `<div class="approval-actions" data-approval-cell="${d.id}" style="display:inline-flex;gap:6px;align-items:center;"><button class="btn btn-primary" type="button" onclick="decideApproval(${d.id}, 'approve', this)">Approve</button><button class="btn btn-secondary" type="button" onclick="decideApproval(${d.id}, 'reject', this)">Reject</button></div>` : "-"}</td>
+        <td style="white-space:nowrap;">${approvalCellHtml}</td>
       </tr>
     `;
   }).join("");
@@ -1290,17 +1317,25 @@ window.resolveCircuit = async function (eventId) {
   }
 };
 
-window.decideApproval = async function (decisionId, verb, btnEl) {
+window.decideApproval = async function (decisionId, verb, btnEl, entryType) {
   const cell = btnEl?.closest(".approval-actions") || document.querySelector(`[data-approval-cell="${decisionId}"]`);
   const buttons = cell ? Array.from(cell.querySelectorAll("button")) : (btnEl ? [btnEl] : []);
   const origHtml = btnEl ? btnEl.innerHTML : null;
   buttons.forEach((b) => { b.disabled = true; });
   if (btnEl) {
-    const label = verb === "approve" ? "Approving..." : "Rejecting...";
+    const label =
+      verb === "reject"
+        ? "Rejecting..."
+        : entryType === "MARKET"
+          ? "Market..."
+          : entryType === "LIMIT"
+            ? "Limit..."
+            : "Approving...";
     btnEl.innerHTML = `<span class="auto-spinner"></span>${label}`;
   }
   try {
-    const res = await apiFetch(`/api/automation/decisions/${decisionId}/${verb}`, { method: "POST" });
+    const qs = verb === "approve" && entryType ? `?entry_type=${encodeURIComponent(entryType)}` : "";
+    const res = await apiFetch(`/api/automation/decisions/${decisionId}/${verb}${qs}`, { method: "POST" });
     showToast(res.message || `Decision #${decisionId} -> ${verb}`);
     await loadAll();
   } catch (err) {
@@ -1325,6 +1360,7 @@ async function saveConfigPayload() {
     symbol_sl_cooldown_minutes: Number(document.getElementById("cfgSymCooldownMin").value),
     min_hold_minutes: Number(document.getElementById("cfgMinHoldMin").value),
     position_action_cooldown_minutes: Number(document.getElementById("cfgActionCooldownMin").value),
+    semi_auto_reject_cooldown_minutes: Number(document.getElementById("cfgRejectCooldownMin")?.value ?? 30),
     position_manager_poll_seconds: Number(document.getElementById("cfgPmPollSec").value),
     paper_initial_balance_usdt: Number(document.getElementById("cfgPaperBalance").value),
     paper_default_leverage: Number(document.getElementById("cfgPaperLeverage")?.value || 5),
@@ -1682,6 +1718,7 @@ async function init() {
   );
 
   const btnSaveCfg = document.getElementById("btnSaveConfig");
+  document.getElementById("cfgMode")?.addEventListener("change", syncSemiAutoModeFields);
   btnSaveCfg.addEventListener("click", () =>
     withButtonLoading(btnSaveCfg, "Menyimpan...", async () => {
       try {

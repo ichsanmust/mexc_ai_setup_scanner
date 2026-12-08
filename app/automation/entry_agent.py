@@ -48,6 +48,7 @@ class EntryAgentDecision:
     confidence: float
     position_size_multiplier: float
     reasoning: str
+    entry_type: Optional[str] = None  # LIMIT | MARKET
     key_risks: list[str] = field(default_factory=list)
     provider_used: str = ""
     model_used: str = ""
@@ -57,6 +58,7 @@ class EntryAgentDecision:
     def to_dict(self) -> dict[str, Any]:
         return {
             "decision": self.decision,
+            "entry_type": self.entry_type,
             "confidence": round(self.confidence, 2),
             "position_size_multiplier": self.position_size_multiplier,
             "reasoning": self.reasoning,
@@ -90,6 +92,7 @@ def _build_entry_agent_response_format() -> dict[str, Any]:
                 "additionalProperties": False,
                 "properties": {
                     "decision": {"type": "string", "enum": ["OPEN_ORDER", "SKIP"]},
+                    "entry_type": {"type": "string", "enum": ["LIMIT", "MARKET"]},
                     "confidence": {"type": "number"},
                     "position_size_multiplier": {"type": "number"},
                     "reasoning": {"type": "string"},
@@ -100,6 +103,7 @@ def _build_entry_agent_response_format() -> dict[str, Any]:
                 },
                 "required": [
                     "decision",
+                    "entry_type",
                     "confidence",
                     "position_size_multiplier",
                     "reasoning",
@@ -250,6 +254,9 @@ def _parse_entry_agent_json(
     raw_dec = str(parsed.get("decision") or "SKIP").strip().upper()
     decision = "OPEN_ORDER" if raw_dec == "OPEN_ORDER" else "SKIP"
 
+    raw_etype = str(parsed.get("entry_type") or "").strip().upper()
+    entry_type = raw_etype if raw_etype in ("LIMIT", "MARKET") else None
+
     try:
         confidence = float(parsed.get("confidence", 0.0))
     except (TypeError, ValueError):
@@ -266,6 +273,7 @@ def _parse_entry_agent_json(
 
     return EntryAgentDecision(
         decision=decision,
+        entry_type=entry_type,
         confidence=confidence,
         position_size_multiplier=multiplier,
         reasoning=reasoning,
@@ -274,6 +282,40 @@ def _parse_entry_agent_json(
         model_used=model_used,
         input_snapshot=input_snapshot,
     )
+
+
+def _resolve_effective_entry_type(
+    setup_entry_type: Optional[str],
+    ai_entry_type: Optional[str],
+    *,
+    direction: str,
+    entry_price: float,
+    stop_loss: float,
+    take_profit: float,
+    current_price: Optional[float],
+) -> tuple[str, float]:
+    """Resolve LIMIT vs MARKET from AI suggestion with hard R:R & price-range guardrails."""
+    base_type = str(setup_entry_type or "LIMIT").strip().upper()
+    if base_type not in ("LIMIT", "MARKET"):
+        base_type = "LIMIT"
+    chosen = ai_entry_type if ai_entry_type in ("LIMIT", "MARKET") else base_type
+    dir_u = str(direction or "LONG").strip().upper()
+
+    if chosen == "MARKET" and current_price is not None and current_price > 0:
+        valid_side = (
+            (dir_u == "LONG" and stop_loss < current_price < take_profit)
+            or (dir_u == "SHORT" and take_profit < current_price < stop_loss)
+        )
+        if valid_side:
+            risk_dist = abs(current_price - stop_loss)
+            reward_dist = abs(take_profit - current_price)
+            live_rr = (reward_dist / risk_dist) if risk_dist > 0 else 0.0
+            if live_rr >= 1.0:
+                return "MARKET", float(current_price)
+        # Guardrail fallback: current_price too far / R:R < 1.0 -> keep LIMIT at planned entry_price
+        return "LIMIT", float(entry_price)
+
+    return chosen, float(entry_price)
 
 
 async def evaluate_entry_with_ai(
@@ -563,13 +605,23 @@ async def approve_and_route_setup(
             decision_log_id=log_row.id,
         )
 
+    eff_entry_type, eff_entry_price = _resolve_effective_entry_type(
+        setup.entry_type,
+        ai_dec.entry_type,
+        direction=setup.decision,
+        entry_price=float(setup.entry_price),
+        stop_loss=float(setup.stop_loss),
+        take_profit=float(setup.take_profit),
+        current_price=current_price,
+    )
+
     # AI approved OPEN_ORDER -> hand off to ExecutionRouter (which enforces HardRiskEngine!)
     outcome = ExecutionRouter.route_entry(
         db,
         symbol=setup.symbol,
         direction=setup.decision,
-        entry_type=setup.entry_type,
-        entry_price=float(setup.entry_price),
+        entry_type=eff_entry_type,
+        entry_price=eff_entry_price,
         stop_loss=float(setup.stop_loss),
         take_profit=float(setup.take_profit),
         confidence=ai_dec.confidence,
