@@ -806,6 +806,7 @@ const auditChartState = {
   symbol: "",
   interval: "Min15",
   chartStyle: "candle", // "candle" | "line"
+  overlayMode: "lines", // "lines" | "box"
   data: null,
   chart: null,
   candleSeries: null,
@@ -824,6 +825,8 @@ function _destroyAuditChart() {
   }
   const ringLayer = document.getElementById("auditRingLayer");
   if (ringLayer) ringLayer.innerHTML = "";
+  const boxLayer = document.getElementById("auditBoxLayer");
+  if (boxLayer) boxLayer.innerHTML = "";
   const tip = document.getElementById("auditChartTooltip");
   if (tip) tip.style.display = "none";
 }
@@ -853,6 +856,99 @@ function _findNearestCandleTime(candles, ts) {
     }
   }
   return best;
+}
+
+function _parseIsoToEpochSec(iso) {
+  if (!iso) return null;
+  const raw = iso.endsWith("Z") || iso.includes("+") ? iso : `${iso}Z`;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+function _renderAuditSetupBox() {
+  const boxLayer = document.getElementById("auditBoxLayer");
+  const stageEl = document.getElementById("auditChartStage");
+  if (!boxLayer) return;
+  if (auditChartState.overlayMode !== "box" || !auditChartState.chart || !auditChartState.candleSeries || !auditChartState.data) {
+    boxLayer.innerHTML = "";
+    return;
+  }
+
+  const { position: pos, candles } = auditChartState.data;
+  if (!pos || !candles || !candles.length) {
+    boxLayer.innerHTML = "";
+    return;
+  }
+
+  const isShort = String(pos.direction || "").toUpperCase() === "SHORT";
+  const entryPx = Number(pos.avg_entry_price || pos.requested_entry_price || 0);
+  const slPx = Number(pos.initial_stop_loss || pos.stop_loss || 0);
+  const origTp = Number(pos.original_take_profit || 0);
+  const currTp = Number(pos.take_profit || 0);
+  const isTpOpen = currTp <= 0 && origTp > 0;
+  let tpPx = currTp > 0 ? currTp : origTp;
+  if (isTpOpen && candles.length) {
+    const lastClose = Number(candles[candles.length - 1].close || 0);
+    if (lastClose > 0) {
+      tpPx = isShort ? Math.min(origTp, lastClose) : Math.max(origTp, lastClose);
+    }
+  }
+  if (entryPx <= 0 || slPx <= 0 || tpPx <= 0) {
+    boxLayer.innerHTML = "";
+    return;
+  }
+
+  const tsScale = auditChartState.chart.timeScale();
+  const series = auditChartState.candleSeries;
+  const stageW = stageEl ? stageEl.clientWidth : 800;
+
+  const startSec = _parseIsoToEpochSec(pos.opened_at || pos.created_at) || Number(candles[0].time);
+  const endSec = pos.closed_at ? _parseIsoToEpochSec(pos.closed_at) : Number(candles[candles.length - 1].time);
+  const startTime = _findNearestCandleTime(candles, startSec);
+  const endTime = _findNearestCandleTime(candles, endSec || Number(candles[candles.length - 1].time));
+
+  const x1 = tsScale.timeToCoordinate(startTime);
+  const x2Raw = tsScale.timeToCoordinate(endTime);
+  const yEntry = series.priceToCoordinate(entryPx);
+  const ySl = series.priceToCoordinate(slPx);
+  const yTp = series.priceToCoordinate(tpPx);
+  if (x1 === null || yEntry === null || ySl === null || yTp === null) {
+    boxLayer.innerHTML = "";
+    return;
+  }
+
+  const x2 = x2Raw !== null ? Math.max(x2Raw, x1 + 48) : Math.min(stageW - 68, x1 + 140);
+  const left = Math.min(x1, x2);
+  const width = Math.max(48, Math.abs(x2 - x1));
+  const topY = Math.min(yEntry, ySl, yTp);
+  const bottomY = Math.max(yEntry, ySl, yTp);
+  const boxH = Math.max(12, bottomY - topY);
+
+  const profitTop = Math.min(yEntry, yTp) - topY;
+  const profitH = Math.max(2, Math.abs(yTp - yEntry));
+  const lossTop = Math.min(yEntry, ySl) - topY;
+  const lossH = Math.max(2, Math.abs(ySl - yEntry));
+
+  const risk = Math.abs(entryPx - slPx);
+  const reward = Math.abs(tpPx - entryPx);
+  const rr = risk > 0 ? (reward / risk).toFixed(2) : "0.00";
+  const tpTagTxt = isTpOpen ? `TP OPEN (TRAILING)` : `TP ${fmtPrice(tpPx)} (${rr}R)`;
+  const tpTagTop = Math.max(2, (yTp - topY) - (isShort ? 18 : -4));
+  const slTagTop = Math.max(2, (ySl - topY) - (isShort ? -4 : 18));
+
+  boxLayer.innerHTML = `
+    <div class="audit-setup-box" style="left:${left}px;top:${topY}px;width:${width}px;height:${boxH}px;">
+      <div class="audit-zone-profit${isShort ? " is-short" : ""}${isTpOpen ? " is-open-runner" : ""}" style="top:${profitTop}px;height:${profitH}px;"></div>
+      <div class="audit-zone-loss${isShort ? " is-short" : ""}" style="top:${lossTop}px;height:${lossH}px;"></div>
+      <span class="audit-box-tag is-tp" style="top:${tpTagTop}px;">${esc(tpTagTxt)}</span>
+      <span class="audit-box-tag is-sl" style="top:${slTagTop}px;">SL ${fmtPrice(slPx)}</span>
+    </div>
+  `;
+}
+
+function _renderAuditChartOverlays() {
+  _renderAuditSetupBox();
+  _renderAuditChartRings();
 }
 
 function _renderAuditChartRings() {
@@ -1030,8 +1126,9 @@ function _renderAuditChartFromData(payload) {
     })));
   }
 
-  // Horizontal level lines: Entry, SL Awal, SL Aktif (if moved), TP Awal / Ext / Open
-  if (entryRef > 0) {
+  // Horizontal level lines: in "lines" mode show all; in "box" mode keep only SL AKTIF (AI MOVE) if moved
+  const isBoxMode = auditChartState.overlayMode === "box";
+  if (!isBoxMode && entryRef > 0) {
     candleSeries.createPriceLine({
       price: entryRef,
       color: "#3b82f6",
@@ -1043,7 +1140,7 @@ function _renderAuditChartFromData(payload) {
   }
   const initSl = Number(pos.initial_stop_loss || 0);
   const currSl = Number(pos.stop_loss || 0);
-  if (initSl > 0) {
+  if (!isBoxMode && initSl > 0) {
     candleSeries.createPriceLine({
       price: initSl,
       color: "#ef4444",
@@ -1065,54 +1162,56 @@ function _renderAuditChartFromData(payload) {
   }
   const origTp = Number(pos.original_take_profit || 0);
   const currTp = Number(pos.take_profit || 0);
-  if (currTp <= 0 && origTp > 0) {
-    candleSeries.createPriceLine({
-      price: origTp,
-      color: "#6b7280",
-      lineWidth: 1,
-      lineStyle: LightweightCharts.LineStyle.Dotted,
-      axisLabelVisible: true,
-      title: "TP AWAL (DILEPAS • TRAILING)",
-    });
-  } else if (origTp > 0 && Math.abs(currTp - origTp) > 1e-12) {
-    candleSeries.createPriceLine({
-      price: origTp,
-      color: "#6b7280",
-      lineWidth: 1,
-      lineStyle: LightweightCharts.LineStyle.Dashed,
-      axisLabelVisible: true,
-      title: "TP AWAL",
-    });
-    candleSeries.createPriceLine({
-      price: currTp,
-      color: "#22c55e",
-      lineWidth: 2,
-      lineStyle: LightweightCharts.LineStyle.Solid,
-      axisLabelVisible: true,
-      title: "TP EXTENDED (AI)",
-    });
-  } else if (currTp > 0) {
-    candleSeries.createPriceLine({
-      price: currTp,
-      color: "#22c55e",
-      lineWidth: 2,
-      lineStyle: LightweightCharts.LineStyle.Solid,
-      axisLabelVisible: true,
-      title: "TP AWAL",
-    });
+  if (!isBoxMode) {
+    if (currTp <= 0 && origTp > 0) {
+      candleSeries.createPriceLine({
+        price: origTp,
+        color: "#6b7280",
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: "TP AWAL (DILEPAS • TRAILING)",
+      });
+    } else if (origTp > 0 && Math.abs(currTp - origTp) > 1e-12) {
+      candleSeries.createPriceLine({
+        price: origTp,
+        color: "#6b7280",
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: "TP AWAL",
+      });
+      candleSeries.createPriceLine({
+        price: currTp,
+        color: "#22c55e",
+        lineWidth: 2,
+        lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true,
+        title: "TP EXTENDED (AI)",
+      });
+    } else if (currTp > 0) {
+      candleSeries.createPriceLine({
+        price: currTp,
+        color: "#22c55e",
+        lineWidth: 2,
+        lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true,
+        title: "TP AWAL",
+      });
+    }
   }
 
   chart.timeScale().fitContent();
   auditChartState.chart = chart;
   auditChartState.candleSeries = candleSeries;
 
-  requestAnimationFrame(_renderAuditChartRings);
-  chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(_renderAuditChartRings));
+  requestAnimationFrame(_renderAuditChartOverlays);
+  chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(_renderAuditChartOverlays));
   if (typeof ResizeObserver !== "undefined") {
     const ro = new ResizeObserver(() => {
       if (!auditChartState.chart || !canvasEl) return;
       auditChartState.chart.applyOptions({ width: canvasEl.clientWidth, height: canvasEl.clientHeight });
-      requestAnimationFrame(_renderAuditChartRings);
+      requestAnimationFrame(_renderAuditChartOverlays);
     });
     ro.observe(canvasEl);
     auditChartState.resizeObserver = ro;
@@ -1497,6 +1596,16 @@ async function init() {
       const style = btn.getAttribute("data-style") || "candle";
       auditChartState.chartStyle = style;
       document.querySelectorAll(".audit-style-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      if (auditChartState.data) {
+        _renderAuditChartFromData(auditChartState.data);
+      }
+    });
+  });
+  document.querySelectorAll(".audit-overlay-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.getAttribute("data-overlay") || "lines";
+      auditChartState.overlayMode = mode;
+      document.querySelectorAll(".audit-overlay-btn").forEach((b) => b.classList.toggle("active", b === btn));
       if (auditChartState.data) {
         _renderAuditChartFromData(auditChartState.data);
       }

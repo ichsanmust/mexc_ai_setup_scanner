@@ -60,7 +60,18 @@
     .audit-chart-tooltip { position: absolute; z-index: 20; max-width: 320px; padding: 10px 12px; border-radius: 10px; background: rgba(15, 23, 42, 0.96); color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); font-size: 12px; line-height: 1.45; pointer-events: none; display: none; }
     .audit-chart-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
     .audit-legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2.5px solid currentColor; vertical-align: -1px; margin-right: 4px; }
-    .btn.audit-tf-btn.active, .btn.audit-style-btn.active { background: #2563eb !important; color: #ffffff !important; border-color: #2563eb !important; font-weight: 700; box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.28); }
+    .btn.audit-tf-btn.active, .btn.audit-style-btn.active, .btn.audit-overlay-btn.active { background: #2563eb !important; color: #ffffff !important; border-color: #2563eb !important; font-weight: 700; box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.28); }
+    .audit-box-layer { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+    .audit-setup-box { position: absolute; pointer-events: none; }
+    .audit-zone-profit { position: absolute; left: 0; right: 0; background: rgba(34, 197, 94, 0.16); border-top: 2px solid #22c55e; border-bottom: 1px solid rgba(148, 163, 184, 0.45); box-sizing: border-box; }
+    .audit-zone-profit.is-short { border-top: 1px solid rgba(148, 163, 184, 0.45); border-bottom: 2px solid #22c55e; }
+    .audit-zone-profit.is-open-runner { border-top-style: dashed; border-bottom-style: dashed; background: rgba(16, 185, 129, 0.13); }
+    .audit-zone-loss { position: absolute; left: 0; right: 0; background: rgba(239, 68, 68, 0.16); border-bottom: 2px solid #ef4444; box-sizing: border-box; }
+    .audit-zone-loss.is-short { border-bottom: none; border-top: 2px solid #ef4444; }
+    .audit-box-tag { position: absolute; right: 4px; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; white-space: nowrap; }
+    .audit-box-tag.is-tp { background: rgba(22, 163, 74, 0.88); color: #fff; }
+    .audit-box-tag.is-sl { background: rgba(220, 38, 38, 0.88); color: #fff; }
+    .audit-box-tag.is-entry { background: rgba(37, 99, 235, 0.88); color: #fff; }
     @media (max-width: 560px) { .audit-chart-stage { height: 340px; } .audit-chart-tooltip { max-width: 250px; font-size: 11.5px; } }
     .btn-kill { background: #dc2626; color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; cursor: pointer; }
     .btn-kill:hover { background: #b91c1c; }
@@ -438,6 +449,10 @@
             <button type="button" class="btn btn-secondary audit-style-btn active" data-style="candle" style="padding:4px 8px;font-size:11.5px;" title="Tampilkan Candlestick">Candle</button>
             <button type="button" class="btn btn-secondary audit-style-btn" data-style="line" style="padding:4px 8px;font-size:11.5px;" title="Tampilkan garis satu warna agar titik keputusan AI lebih kontras">Line</button>
           </div>
+          <div id="auditOverlayButtons" style="display:inline-flex;gap:4px;margin-left:4px;">
+            <button type="button" class="btn btn-secondary audit-overlay-btn active" data-overlay="lines" style="padding:4px 8px;font-size:11.5px;" title="Tampilkan level sebagai garis horizontal penuh">Garis</button>
+            <button type="button" class="btn btn-secondary audit-overlay-btn" data-overlay="box" style="padding:4px 8px;font-size:11.5px;" title="Tampilkan zona Profit (hijau) &amp; Loss (merah) seperti Kotak Setup di Scanner">Kotak Setup</button>
+          </div>
           <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;margin-left:4px;">
             <input id="chkAuditShowHold" type="checkbox" />
             <span>Tampilkan HOLD / Blocked</span>
@@ -456,6 +471,7 @@
       </div>
       <div id="auditChartStage" class="audit-chart-stage">
         <div id="auditChartCanvas" class="audit-chart-canvas"></div>
+        <div id="auditBoxLayer" class="audit-box-layer"></div>
         <div id="auditRingLayer" class="audit-ring-layer"></div>
         <div id="auditChartTooltip" class="audit-chart-tooltip"></div>
       </div>
