@@ -427,6 +427,10 @@ async def evaluate_position_with_ai(
         "position": position_payload,
         "macro_context": eff_macro,
         "setup_context": setup_context or {},
+        "policy": {
+            "min_hold_minutes": int(eff_cfg.min_hold_minutes or 15),
+            "position_action_cooldown_minutes": int(eff_cfg.position_action_cooldown_minutes or 10),
+        },
     }
 
     api_key = (llm_cfg.get("api_key") or "").strip()
@@ -446,7 +450,7 @@ async def evaluate_position_with_ai(
 
     system_prompt = load_position_manager_prompt()
     user_prompt = (
-        "Evaluasi posisi aktif berikut dan putuskan satu aksi (HOLD / PARTIAL_CLOSE / MOVE_SL / CLOSE_NOW). "
+        "Evaluasi posisi/order berikut dan putuskan satu aksi (HOLD / CANCEL_ORDER / PARTIAL_CLOSE / MOVE_SL / CLOSE_NOW). "
         "Jawab HANYA dalam format JSON ketat sesuai schema.\n\n"
         f"{json.dumps(input_snapshot, ensure_ascii=False)}"
     )

@@ -208,11 +208,22 @@ def _build_entry_input_snapshot(
     same_dir_used = portfolio.long_count if direction == "LONG" else portfolio.short_count
     max_open = int(config.max_open_positions or 3)
     max_same = int(config.max_same_direction or 2)
+    max_daily_loss = float(config.max_daily_loss_pct or 3.0)
+    streak_limit = int(config.losing_streak_limit or 3)
+    daily_pnl_pct = float(portfolio.daily_pnl_pct or 0.0)
+    consec_losses = int(portfolio.consecutive_losses or 0)
 
     pf_dict = portfolio.to_dict()
+    pf_dict["max_open_positions"] = max_open
+    pf_dict["max_same_direction"] = max_same
     pf_dict["remaining_position_slots"] = max(0, max_open - portfolio.open_positions_count)
     pf_dict["remaining_same_direction_slots"] = max(0, max_same - same_dir_used)
-    pf_dict["max_daily_loss_pct"] = float(config.max_daily_loss_pct or 3.0)
+    pf_dict["max_daily_loss_pct"] = max_daily_loss
+    pf_dict["daily_loss_remaining_pct"] = round(max(0.0, max_daily_loss + daily_pnl_pct), 2)
+    pf_dict["losing_streak_limit"] = streak_limit
+    pf_dict["losing_streak_remaining"] = max(0, streak_limit - consec_losses)
+    pf_dict["max_risk_per_trade_pct"] = float(config.max_risk_per_trade_pct or 1.0)
+    pf_dict["min_entry_confidence"] = int(config.min_entry_confidence or 75)
 
     return {
         "setup": setup_payload,
