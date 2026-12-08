@@ -3,9 +3,11 @@
 const AUTH_TOKEN_KEY = "mexc_auth_token";
 const THEME_STORAGE_KEY = "mexc_dash_theme";
 const SPOT_TF_STORAGE_KEY = "spot_chart_tf";
+const SPOT_STYLE_STORAGE_KEY = "spot_chart_style";
 const VALID_SPOT_TFS = new Set(["1", "15", "30", "60", "240", "1D", "3D", "1W"]);
 
 const savedTf = localStorage.getItem(SPOT_TF_STORAGE_KEY);
+const savedStyle = localStorage.getItem(SPOT_STYLE_STORAGE_KEY);
 const spotState = {
   user: null,
   pairs: [],
@@ -16,6 +18,7 @@ const spotState = {
   selectedSymbol: "BTCIDR",
   quoteMode: "IDR",
   resolution: savedTf && VALID_SPOT_TFS.has(savedTf) ? savedTf : "1D",
+  chartStyle: savedStyle === "line" ? "line" : "candle",
   chart: null,
   candleSeries: null,
   avgBuyLine: null,
@@ -461,6 +464,67 @@ function renderTransactionsTable() {
   });
 }
 
+function createSpotMainSeries(chart) {
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  if (spotState.chartStyle === "line") {
+    return chart.addAreaSeries({
+      lineColor: isDark ? "#64748b" : "#475569",
+      topColor: isDark ? "rgba(100,116,139,0.22)" : "rgba(71,85,105,0.16)",
+      bottomColor: "rgba(100,116,139,0.01)",
+      lineWidth: 2,
+    });
+  }
+  return chart.addCandlestickSeries({
+    upColor: "#16a34a",
+    downColor: "#e41e3f",
+    borderVisible: false,
+    wickUpColor: "#16a34a",
+    wickDownColor: "#e41e3f",
+  });
+}
+
+function setSpotSeriesCandles(candles) {
+  if (!spotState.candleSeries) return;
+  if (spotState.chartStyle === "line") {
+    spotState.candleSeries.setData(
+      candles.map((c) => ({
+        time: c.time,
+        value: Number(c.close),
+      }))
+    );
+  } else {
+    spotState.candleSeries.setData(candles);
+  }
+}
+
+function rebuildSpotSeriesForStyle() {
+  if (!spotState.chart) return;
+  if (spotState.candleSeries) {
+    try {
+      spotState.chart.removeSeries(spotState.candleSeries);
+    } catch (_) {}
+    spotState.candleSeries = null;
+    spotState.avgBuyLine = null;
+    spotState.simAvgLine = null;
+  }
+  spotState.candleSeries = createSpotMainSeries(spotState.chart);
+  if (spotState.chartData) {
+    const candles = Array.isArray(spotState.chartData.candles) ? spotState.chartData.candles : [];
+    setSpotSeriesCandles(candles);
+    if (spotState.chartData.avg_buy_price && Number(spotState.chartData.avg_buy_price) > 0) {
+      spotState.avgBuyLine = spotState.candleSeries.createPriceLine({
+        price: Number(spotState.chartData.avg_buy_price),
+        color: "#f59e0b",
+        lineWidth: 2,
+        lineStyle: window.LightweightCharts.LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: "AVG BUY",
+      });
+    }
+    updateSimulation();
+    scheduleRenderRingOverlay();
+  }
+}
 function initSpotChart() {
   const container = document.getElementById("spot-chart-container");
   if (!container || !window.LightweightCharts) return;
@@ -480,13 +544,7 @@ function initSpotChart() {
     },
   });
 
-  const candleSeries = chart.addCandlestickSeries({
-    upColor: "#16a34a",
-    downColor: "#e41e3f",
-    borderVisible: false,
-    wickUpColor: "#16a34a",
-    wickDownColor: "#e41e3f",
-  });
+  const candleSeries = createSpotMainSeries(chart);
 
   spotState.chart = chart;
   spotState.candleSeries = candleSeries;
@@ -654,7 +712,7 @@ async function loadSpotChart() {
     const candles = Array.isArray(data.candles) ? data.candles : [];
     const isIntraday = !["1D", "3D", "1W"].includes(res);
     spotState.chart.timeScale().applyOptions({ timeVisible: isIntraday, secondsVisible: false });
-    spotState.candleSeries.setData(candles);
+    setSpotSeriesCandles(candles);
 
     // Clear old price lines
     if (spotState.avgBuyLine) {
@@ -989,6 +1047,23 @@ function bindEvents() {
       localStorage.setItem(SPOT_TF_STORAGE_KEY, tf);
       syncTfButtons();
       loadSpotChart();
+    });
+  });
+
+  const syncStyleButtons = () => {
+    document.querySelectorAll("#spot-chart-style-group .spot-tf-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-chart-style") === spotState.chartStyle);
+    });
+  };
+  syncStyleButtons();
+  document.querySelectorAll("#spot-chart-style-group .spot-tf-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const style = btn.getAttribute("data-chart-style");
+      if (!style || style === spotState.chartStyle) return;
+      spotState.chartStyle = style === "line" ? "line" : "candle";
+      localStorage.setItem(SPOT_STYLE_STORAGE_KEY, spotState.chartStyle);
+      syncStyleButtons();
+      rebuildSpotSeriesForStyle();
     });
   });
   document.getElementById("spot-tx-filter-symbol")?.addEventListener("change", () => {
