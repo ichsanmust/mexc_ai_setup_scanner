@@ -428,6 +428,8 @@ async def get_paper_position_audit_chart(
                 "qty": float(o.qty or 0.0),
                 "pnl_usdt": float(o.realized_pnl_usdt or 0.0),
                 "status": o.status,
+                "decision_role": "Entry Approval" if kind == "ENTRY" else "PaperBroker / System",
+                "trigger_type": None,
                 "model_used": None,
                 "provider_used": None,
                 "confidence": None,
@@ -441,9 +443,20 @@ async def get_paper_position_audit_chart(
         ts = _to_ts(d.created_at)
         snap = d.input_snapshot_json if isinstance(d.input_snapshot_json, dict) else {}
         pos_snap = snap.get("position") if isinstance(snap.get("position"), dict) else {}
+        trig_snap = snap.get("trigger") if isinstance(snap.get("trigger"), dict) else {}
         params = snap.get("pending_action_params") if isinstance(snap.get("pending_action_params"), dict) else {}
         act = str(d.ai_action or "").upper()
         exec_st = str(d.execution_status or "").upper()
+        dtype = str(d.decision_type or "").upper()
+        trig_type = str(trig_snap.get("trigger_type") or "").upper() or None
+        is_crit = bool(trig_snap.get("is_critical"))
+
+        if dtype == "ENTRY":
+            dec_role = "Entry Approval"
+        elif dtype == "POSITION_MGMT":
+            dec_role = "Position Manager (Kritikal)" if is_crit else "Position Manager (Rutin)"
+        else:
+            dec_role = dtype or "AI Agent"
 
         # Determine most meaningful price on chart for this AI decision
         if act == "MOVE_SL" and params.get("new_stop_loss"):
@@ -457,7 +470,7 @@ async def get_paper_position_audit_chart(
 
         is_routine_or_blocked = act == "HOLD" or exec_st in ("REJECTED", "SKIPPED", "FAILED")
         # Skip duplicate executed ENTRY/MOVE_SL/PARTIAL_CLOSE/CLOSE_NOW if PaperOrder already marks it,
-        # OR attach AI metadata to matching order event within 60s!
+        # OR attach AI metadata to matching order event within 90s!
         if exec_st == "EXECUTED" and act in ("OPEN_ORDER", "MOVE_SL", "PARTIAL_CLOSE", "CLOSE_NOW", "CANCEL_ORDER"):
             matched_order = None
             for ev in events:
@@ -466,6 +479,8 @@ async def get_paper_position_audit_chart(
                         matched_order = ev
                         break
             if matched_order is not None:
+                matched_order["decision_role"] = dec_role
+                matched_order["trigger_type"] = trig_type
                 matched_order["model_used"] = d.model_used
                 matched_order["provider_used"] = d.provider_used
                 matched_order["confidence"] = float(d.confidence) if d.confidence is not None else None
@@ -485,6 +500,8 @@ async def get_paper_position_audit_chart(
                 "qty": None,
                 "pnl_usdt": None,
                 "status": exec_st,
+                "decision_role": dec_role,
+                "trigger_type": trig_type,
                 "model_used": d.model_used,
                 "provider_used": d.provider_used,
                 "confidence": float(d.confidence) if d.confidence is not None else None,

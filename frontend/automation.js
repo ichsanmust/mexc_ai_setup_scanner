@@ -805,6 +805,7 @@ const auditChartState = {
   positionId: null,
   symbol: "",
   interval: "Min15",
+  chartStyle: "candle", // "candle" | "line"
   data: null,
   chart: null,
   candleSeries: null,
@@ -893,6 +894,15 @@ function _renderAuditChartRings() {
     const showTip = () => {
       if (!tipEl) return;
       const timeTxt = ev.time_iso ? fmtUtcToWib(ev.time_iso) : "-";
+      const roleTxt = ev.decision_role || (ev.source === "ORDER" ? "PaperBroker / System" : "AI Agent");
+      const roleCls = roleTxt.includes("Kritikal")
+        ? "badge-err"
+        : roleTxt.includes("Rutin")
+        ? "badge-warn"
+        : roleTxt.includes("Entry")
+        ? "badge-ok"
+        : "badge-muted";
+      const trigTxt = ev.trigger_type ? ` <small style="color:#94a3b8;">(${esc(ev.trigger_type)})</small>` : "";
       const modelTxt = ev.model_used ? `${esc(ev.model_used)} (${esc(ev.provider_used || "-")})` : "PaperBroker / System";
       const confTxt = ev.confidence != null ? ` • Conf: <b>${Number(ev.confidence).toFixed(0)}%</b>` : "";
       const pnlTxt = ev.pnl_usdt != null && Math.abs(Number(ev.pnl_usdt)) > 0.00001
@@ -903,6 +913,7 @@ function _renderAuditChartRings() {
           <strong style="color:#93c5fd;">${esc(ev.action)}</strong>
           <span class="badge-pill ${ev.status === "REJECTED" || ev.status === "FAILED" ? "badge-err" : "badge-ok"}">${esc(ev.status || "OK")}</span>
         </div>
+        <div style="margin-bottom:4px;"><span class="badge-pill ${roleCls}">${esc(roleTxt)}</span>${trigTxt}</div>
         <div style="color:#cbd5e1;font-size:11px;margin-bottom:4px;">${esc(timeTxt)}</div>
         <div>Harga: <b>${fmtPrice(ev.price)}</b>${confTxt}</div>
         ${pnlTxt}
@@ -987,22 +998,37 @@ function _renderAuditChartFromData(payload) {
 
   const entryRef = Number(pos.avg_entry_price || pos.requested_entry_price || 0);
   const precision = entryRef >= 1000 ? 2 : entryRef >= 1 ? 4 : entryRef >= 0.01 ? 6 : 8;
-  const candleSeries = chart.addCandlestickSeries({
-    upColor: "#22c55e",
-    downColor: "#ef4444",
-    borderVisible: false,
-    wickUpColor: "#22c55e",
-    wickDownColor: "#ef4444",
-    priceFormat: { type: "price", precision, minMove: Number((1 / Math.pow(10, precision)).toFixed(precision)) },
-  });
-
-  candleSeries.setData(candles.map((c) => ({
-    time: Number(c.time),
-    open: Number(c.open),
-    high: Number(c.high),
-    low: Number(c.low),
-    close: Number(c.close),
-  })));
+  const priceFmt = { type: "price", precision, minMove: Number((1 / Math.pow(10, precision)).toFixed(precision)) };
+  let candleSeries;
+  if (auditChartState.chartStyle === "line") {
+    candleSeries = chart.addAreaSeries({
+      lineColor: isDark ? "#64748b" : "#475569",
+      topColor: isDark ? "rgba(100,116,139,0.20)" : "rgba(71,85,105,0.16)",
+      bottomColor: "rgba(100,116,139,0.01)",
+      lineWidth: 2,
+      priceFormat: priceFmt,
+    });
+    candleSeries.setData(candles.map((c) => ({
+      time: Number(c.time),
+      value: Number(c.close),
+    })));
+  } else {
+    candleSeries = chart.addCandlestickSeries({
+      upColor: "#22c55e",
+      downColor: "#ef4444",
+      borderVisible: false,
+      wickUpColor: "#22c55e",
+      wickDownColor: "#ef4444",
+      priceFormat: priceFmt,
+    });
+    candleSeries.setData(candles.map((c) => ({
+      time: Number(c.time),
+      open: Number(c.open),
+      high: Number(c.high),
+      low: Number(c.low),
+      close: Number(c.close),
+    })));
+  }
 
   // Horizontal level lines: Entry, SL Awal, SL Aktif (if moved), TP Awal / Ext / Open
   if (entryRef > 0) {
@@ -1457,13 +1483,23 @@ async function init() {
     loadDecisionsOnly().catch(() => {});
   });
 
-  // Audit Chart controls (TF buttons, HOLD toggle, Close button, tap outside to hide tooltip)
+  // Audit Chart controls (TF buttons, Candle/Line toggle, HOLD toggle, Close button, tap outside to hide tooltip)
   document.querySelectorAll(".audit-tf-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const tf = btn.getAttribute("data-tf") || "Min15";
       auditChartState.interval = tf;
       document.querySelectorAll(".audit-tf-btn").forEach((b) => b.classList.toggle("active", b === btn));
       _loadAuditChart();
+    });
+  });
+  document.querySelectorAll(".audit-style-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const style = btn.getAttribute("data-style") || "candle";
+      auditChartState.chartStyle = style;
+      document.querySelectorAll(".audit-style-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      if (auditChartState.data) {
+        _renderAuditChartFromData(auditChartState.data);
+      }
     });
   });
   document.getElementById("chkAuditShowHold")?.addEventListener("change", () => {
