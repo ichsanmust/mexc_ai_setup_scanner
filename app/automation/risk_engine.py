@@ -274,12 +274,13 @@ class HardRiskEngine:
                 clamped_multiplier=clamped_mult,
             )
 
-        # 8. Duplicate open position on same symbol
-        if sym in portfolio.open_symbols:
+        # 8. Duplicate active position or pending order on same symbol (regardless of strategy)
+        if sym in portfolio.open_symbols or sym in portfolio.pending_symbols:
+            st_label = "posisi aktif (OPEN/PARTIAL)" if sym in portfolio.open_symbols else "order LIMIT PENDING"
             return RiskCheckResult(
                 allowed=False,
                 reject_code="SYMBOL_ALREADY_OPEN",
-                reason=f"Posisi aktif untuk {sym} sudah terbuka",
+                reason=f"Ditolak: {sym} sudah memiliki {st_label} — mencegah double posisi di exchange",
                 clamped_multiplier=clamped_mult,
             )
 

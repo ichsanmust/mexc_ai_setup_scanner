@@ -602,4 +602,48 @@ def test_trailing_runner_extend_and_remove_tp_with_bep_guardrail(db_session):
     assert setup.status == "HIT_TP"
 
 
+@pytest.mark.asyncio
+async def test_entry_approval_rejects_duplicate_symbol_when_pending_or_open(db_session):
+    db, _, _ = db_session
+    now = datetime(2026, 12, 8, 18, 0, 0)
+    cfg = _enable_paper(db)
+
+    # Existing PENDING LIMIT order on WIF_USDT from Strategy A
+    setup1 = _create_setup(db, symbol="WIF_USDT", entry=2.0, sl=1.9, tp=2.3, created_at=now)
+    PaperBroker.open_position(
+        db,
+        cfg,
+        symbol="WIF_USDT",
+        direction="LONG",
+        entry_type="LIMIT",
+        entry_price=2.0,
+        stop_loss=1.9,
+        take_profit=2.3,
+        risk_usdt=10.0,
+        setup_id=setup1.id,
+        idempotency_key="dup-sym-pending-1",
+        now=now,
+    )
+
+    # New setup on SAME symbol WIF_USDT from a DIFFERENT strategy -> MUST be rejected with 0 LLM calls!
+    setup2 = _create_setup(db, symbol="WIF_USDT", entry=2.02, sl=1.92, tp=2.32, created_at=now + timedelta(minutes=5))
+    setup2.strategy_used = "BREAKOUT_RETEST"
+    db.commit()
+
+    llm_calls = {"n": 0}
+
+    class _CountingClient:
+        async def post(self, *args, **kwargs):
+            llm_calls["n"] += 1
+            raise AssertionError("LLM should NOT be called for duplicate active/pending symbol!")
+
+    out = await approve_and_route_setup(db, setup2, current_price=2.05, client=_CountingClient(), now=now + timedelta(minutes=5))
+    assert llm_calls["n"] == 0
+    assert out.execution_status == "REJECTED"
+    assert out.reject_code == "SYMBOL_ALREADY_OPEN"
+    db.refresh(setup2)
+    assert setup2.status == "MANUAL_SKIPPED"
+
+
+
 

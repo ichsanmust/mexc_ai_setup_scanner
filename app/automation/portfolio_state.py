@@ -63,6 +63,7 @@ class PortfolioStateSnapshot:
     used_margin_usdt: float = 0.0
     open_positions: list[OpenPositionSnapshot] = field(default_factory=list)
     pending_limit_count: int = 0
+    pending_symbols: set[str] = field(default_factory=set)
     daily_realized_pnl_usdt: float = 0.0
     daily_unrealized_pnl_usdt: float = 0.0
     daily_total_pnl_usdt: float = 0.0
@@ -86,6 +87,10 @@ class PortfolioStateSnapshot:
     @property
     def open_symbols(self) -> set[str]:
         return {p.symbol.upper() for p in self.open_positions}
+
+    @property
+    def active_symbols(self) -> set[str]:
+        return self.open_symbols | {s.upper() for s in self.pending_symbols}
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -152,6 +157,7 @@ def _build_paper_portfolio_state(
     all_paper = db.query(PaperPosition).order_by(PaperPosition.created_at.asc()).all()
     open_positions: list[OpenPositionSnapshot] = []
     pending_limit_count = 0
+    pending_symbols: set[str] = set()
     used_margin = 0.0
     frozen_margin = 0.0
     total_realized = 0.0
@@ -162,6 +168,8 @@ def _build_paper_portfolio_state(
         total_realized += float(p.realized_pnl_usdt or 0.0)
         if p.status == "PENDING":
             pending_limit_count += 1
+            if p.symbol:
+                pending_symbols.add(str(p.symbol).upper())
             frozen_margin += float(p.margin_usdt or 0.0)
         elif p.status in ("OPEN", "PARTIAL"):
             margin = float(p.margin_usdt or 0.0)
@@ -235,6 +243,7 @@ def _build_paper_portfolio_state(
         used_margin_usdt=used_margin,
         open_positions=open_positions,
         pending_limit_count=pending_limit_count,
+        pending_symbols=pending_symbols,
         daily_realized_pnl_usdt=daily_realized,
         daily_unrealized_pnl_usdt=daily_unrealized,
         daily_total_pnl_usdt=daily_total_pnl,
@@ -302,6 +311,7 @@ def build_portfolio_state(
 
     open_positions: list[OpenPositionSnapshot] = []
     pending_limit_count = 0
+    pending_symbols: set[str] = set()
     used_margin_from_orders = 0.0
     unrealized_from_orders = 0.0
 
@@ -309,6 +319,8 @@ def build_portfolio_state(
         st = str(order.status or "").upper()
         if st == "LIMIT_PENDING":
             pending_limit_count += 1
+            if order.symbol:
+                pending_symbols.add(str(order.symbol).upper())
             continue
         if st not in OPEN_ORDER_STATUSES:
             continue
@@ -437,6 +449,7 @@ def build_portfolio_state(
         used_margin_usdt=used_margin_usdt,
         open_positions=open_positions,
         pending_limit_count=pending_limit_count,
+        pending_symbols=pending_symbols,
         daily_realized_pnl_usdt=daily_realized_pnl,
         daily_unrealized_pnl_usdt=daily_unrealized_pnl,
         daily_total_pnl_usdt=daily_total_pnl,

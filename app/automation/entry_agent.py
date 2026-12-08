@@ -422,6 +422,65 @@ async def approve_and_route_setup(
 
     ref_now = now or utcnow()
     portfolio = build_portfolio_state(db, now=ref_now, mode=mode)
+    idem_key = f"scanner_setup:{setup.id}" if setup.id else build_idempotency_key("OPEN_ORDER", setup.symbol, now=ref_now)
+    sym_upper = str(setup.symbol or "").strip().upper()
+
+    # Pre-LLM deterministic duplicate symbol guard (OPEN / PARTIAL / PENDING / PENDING_APPROVAL)
+    has_pending_approval = (
+        mode == "SEMI_AUTO"
+        and db.query(AIDecisionLog.id)
+        .filter(
+            AIDecisionLog.decision_type == "ENTRY",
+            AIDecisionLog.symbol == sym_upper,
+            AIDecisionLog.execution_status == "PENDING_APPROVAL",
+        )
+        .first()
+        is not None
+    )
+    if sym_upper in portfolio.active_symbols or has_pending_approval:
+        if sym_upper in portfolio.open_symbols:
+            dup_label = "posisi aktif (OPEN/PARTIAL)"
+        elif sym_upper in portfolio.pending_symbols:
+            dup_label = "order LIMIT PENDING"
+        else:
+            dup_label = "antrean PENDING_APPROVAL"
+        reason = f"Ditolak otomatis (0 token AI): {sym_upper} sudah memiliki {dup_label} — mencegah double posisi di exchange"
+        if mode in ("PAPER", "SEMI_AUTO") and setup.id:
+            sync_setup_skipped_by_ai(
+                db,
+                setup.id,
+                reason=reason,
+                event="AI_RISK_REJECTED",
+                now=ref_now,
+            )
+        log_row = record_ai_decision_log(
+            db,
+            decision_type="ENTRY",
+            symbol=sym_upper,
+            setup_id=setup.id,
+            mode=mode,
+            provider_used="risk_engine",
+            model_used="deterministic",
+            input_snapshot_json={"symbol": sym_upper, "strategy_used": setup.strategy_used},
+            ai_action="OPEN_ORDER",
+            confidence=float(setup.confidence or 0),
+            position_size_multiplier=1.0,
+            reasoning=reason,
+            risk_check_passed=False,
+            risk_reject_reason=reason,
+            execution_status="REJECTED",
+            idempotency_key=idem_key,
+        )
+        return ExecutionOutcome(
+            execution_status="REJECTED",
+            mode=mode,
+            risk_check_passed=False,
+            reason=reason,
+            reject_code="SYMBOL_ALREADY_OPEN",
+            idempotency_key=idem_key,
+            decision_log_id=log_row.id,
+        )
+
     macro_ctx = _collect_macro_context(db, setup.features_snapshot)
     recent_trades = _collect_recent_trades(db, mode)
 
