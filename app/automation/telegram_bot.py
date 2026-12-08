@@ -298,7 +298,9 @@ def handle_telegram_update(
     # 1. Inline Button Callback (SEMI_AUTO Approve / Reject)
     cb = update.get("callback_query")
     if isinstance(cb, dict):
-        cb_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "").strip()
+        cb_msg = cb.get("message") or {}
+        cb_chat = str((cb_msg.get("chat") or {}).get("id") or "").strip()
+        cb_msg_id = cb_msg.get("message_id")
         if not target_chat or cb_chat != target_chat:
             return {"handled": False, "unauthorized": True, "reply_text": ""}
         data = str(cb.get("data") or "").strip()
@@ -306,28 +308,44 @@ def handle_telegram_update(
             try:
                 dec_id = int(data.split(":", 1)[1])
                 res = approve_pending_decision(db, dec_id, approver="telegram")
+                st_header = "✅ <b>APPROVED</b>" if res.get("execution_status") == "EXECUTED" else f"ℹ️ <b>{html_escape(str(res.get('execution_status') or 'INFO'))}</b>"
                 return {
                     "handled": True,
                     "action": "APPROVE",
                     "callback_query_id": cb.get("id"),
-                    "reply_text": f"✅ {res['message']}",
+                    "message_id": cb_msg_id,
+                    "chat_id": cb_chat,
+                    "reply_text": f"{st_header}\n{html_escape(res['message'])}",
                     "result": res,
                 }
             except Exception as exc:
-                return {"handled": True, "action": "APPROVE_ERROR", "reply_text": f"⚠️ Gagal approve: {exc}"}
+                return {
+                    "handled": True,
+                    "action": "APPROVE_ERROR",
+                    "callback_query_id": cb.get("id"),
+                    "reply_text": f"⚠️ <b>APPROVE ERROR</b>\n{html_escape(str(exc))}",
+                }
         if data.startswith("reject:"):
             try:
                 dec_id = int(data.split(":", 1)[1])
                 res = reject_pending_decision(db, dec_id, rejector="telegram")
+                st_header = "❌ <b>REJECTED</b>" if res.get("execution_status") == "REJECTED" else f"ℹ️ <b>{html_escape(str(res.get('execution_status') or 'INFO'))}</b>"
                 return {
                     "handled": True,
                     "action": "REJECT",
                     "callback_query_id": cb.get("id"),
-                    "reply_text": f"❌ {res['message']}",
+                    "message_id": cb_msg_id,
+                    "chat_id": cb_chat,
+                    "reply_text": f"{st_header}\n{html_escape(res['message'])}",
                     "result": res,
                 }
             except Exception as exc:
-                return {"handled": True, "action": "REJECT_ERROR", "reply_text": f"⚠️ Gagal reject: {exc}"}
+                return {
+                    "handled": True,
+                    "action": "REJECT_ERROR",
+                    "callback_query_id": cb.get("id"),
+                    "reply_text": f"⚠️ <b>REJECT ERROR</b>\n{html_escape(str(exc))}",
+                }
         return {"handled": False, "reply_text": ""}
 
     # 2. Text Command
@@ -520,6 +538,22 @@ async def process_telegram_polling_updates(
                     )
                 except Exception as exc:
                     log.debug("answerCallbackQuery failed: %s", exc)
+
+            # Remove inline [Approve]/[Reject] buttons from original prompt message once processed
+            msg_id = res.get("message_id")
+            msg_chat = res.get("chat_id") or chat_id
+            if msg_id and msg_chat and bot_token and res.get("action") in ("APPROVE", "REJECT"):
+                try:
+                    await client.post(
+                        f"{TELEGRAM_API_BASE}/bot{bot_token}/editMessageReplyMarkup",
+                        json={
+                            "chat_id": msg_chat,
+                            "message_id": msg_id,
+                            "reply_markup": {"inline_keyboard": []},
+                        },
+                    )
+                except Exception as exc:
+                    log.debug("editMessageReplyMarkup failed: %s", exc)
 
             if res.get("handled") and res.get("reply_text") and bot_token and chat_id:
                 try:
