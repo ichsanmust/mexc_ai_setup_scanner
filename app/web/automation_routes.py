@@ -401,6 +401,64 @@ async def run_mexc_reconciliation(
     return report.to_dict()
 
 
+@router.post("/decisions/prune")
+def prune_ai_decision_logs(
+    before_date: Optional[str] = Query(default=None, description="YYYY-MM-DD (inclusive, hapus dari tanggal ini ke belakang)"),
+    tz_offset: int = Query(default=-420, description="JS getTimezoneOffset minutes (WIB = -420)"),
+    keep_pending_approval: bool = Query(default=True),
+    dry_run: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    """Preview or batch-delete old AI Decision Audit Logs from `before_date` backwards (safe: only touches ai_decision_logs)."""
+    q = db.query(AIDecisionLog.id)
+    cutoff_utc: Optional[datetime] = None
+    if before_date and before_date.strip():
+        try:
+            d = datetime.strptime(before_date.strip(), "%Y-%m-%d")
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Format before_date tidak valid (wajib YYYY-MM-DD)",
+            ) from exc
+        # Inclusive through 23:59:59 local date -> strictly < next local midnight in UTC
+        cutoff_utc = d + timedelta(days=1) + timedelta(minutes=int(tz_offset))
+        q = q.filter(AIDecisionLog.created_at < cutoff_utc)
+
+    if keep_pending_approval:
+        q = q.filter(AIDecisionLog.execution_status != "PENDING_APPROVAL")
+
+    matched_ids = [int(r[0]) for r in q.all()]
+    total_matched = len(matched_ids)
+
+    if dry_run or total_matched == 0:
+        return {
+            "dry_run": bool(dry_run),
+            "before_date": before_date.strip() if before_date else None,
+            "keep_pending_approval": bool(keep_pending_approval),
+            "matched_count": total_matched,
+            "deleted_count": 0,
+        }
+
+    deleted_total = 0
+    batch_size = 500
+    for i in range(0, total_matched, batch_size):
+        chunk = matched_ids[i : i + batch_size]
+        deleted_total += (
+            db.query(AIDecisionLog)
+            .filter(AIDecisionLog.id.in_(chunk))
+            .delete(synchronize_session=False)
+        )
+        db.commit()
+
+    return {
+        "dry_run": False,
+        "before_date": before_date.strip() if before_date else None,
+        "keep_pending_approval": bool(keep_pending_approval),
+        "matched_count": total_matched,
+        "deleted_count": deleted_total,
+    }
+
+
 @router.post("/decisions/{decision_id}/approve")
 def approve_ai_decision(decision_id: int, db: Session = Depends(get_db)):
     """Approve a PENDING_APPROVAL AI decision (SEMI_AUTO mode)."""

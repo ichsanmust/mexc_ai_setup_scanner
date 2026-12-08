@@ -1253,6 +1253,122 @@ async function init() {
     });
   });
 
+  // Prune AI Decision Audit Logs Modal (with live preview + locked loading spinner)
+  const pruneBackdrop = document.getElementById("pruneAuditModalBackdrop");
+  const pruneDateInput = document.getElementById("pruneAuditBeforeDate");
+  const pruneKeepPending = document.getElementById("pruneAuditKeepPending");
+  const prunePreviewBox = document.getElementById("pruneAuditPreviewBox");
+  const btnPruneCancel = document.getElementById("btnPruneAuditCancel");
+  const btnPruneConfirm = document.getElementById("btnPruneAuditConfirm");
+  let pruneBusy = false;
+  let pruneMatchedCount = 0;
+
+  const formatWibDateOffset = (daysAgo) => {
+    const dt = new Date(Date.now() - daysAgo * 86400000);
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Jakarta",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(dt);
+  };
+
+  const buildPruneParams = (dryRun) => {
+    const params = new URLSearchParams({
+      tz_offset: "-420",
+      keep_pending_approval: String(Boolean(pruneKeepPending?.checked ?? true)),
+      dry_run: String(Boolean(dryRun)),
+    });
+    const bDate = String(pruneDateInput?.value || "").trim();
+    if (bDate) params.set("before_date", bDate);
+    return params.toString();
+  };
+
+  const refreshPrunePreview = async () => {
+    if (!prunePreviewBox || !btnPruneConfirm) return;
+    prunePreviewBox.innerHTML = `<span class="auto-spinner"></span>Menghitung jumlah data audit...`;
+    btnPruneConfirm.disabled = true;
+    try {
+      const res = await apiFetch(`/api/automation/decisions/prune?${buildPruneParams(true)}`, { method: "POST" });
+      pruneMatchedCount = Number(res.matched_count || 0);
+      const rangeLbl = res.before_date ? `dari tanggal <b>${esc(res.before_date)}</b> ke belakang` : `<b>seluruh riwayat</b>`;
+      if (pruneMatchedCount > 0) {
+        prunePreviewBox.innerHTML = `Akan menghapus <b>${pruneMatchedCount.toLocaleString("id-ID")}</b> catatan audit (${rangeLbl}).`;
+        btnPruneConfirm.disabled = false;
+      } else {
+        prunePreviewBox.innerHTML = `Tidak ada catatan audit yang cocok (${rangeLbl}).`;
+        btnPruneConfirm.disabled = true;
+      }
+    } catch (err) {
+      prunePreviewBox.innerHTML = `<span style="color:#ef4444;">Gagal cek preview: ${esc(err.message)}</span>`;
+      btnPruneConfirm.disabled = true;
+    }
+  };
+
+  const openPruneModal = () => {
+    if (!pruneBackdrop) return;
+    if (pruneDateInput && !pruneDateInput.value) {
+      pruneDateInput.value = formatWibDateOffset(7);
+    }
+    pruneBackdrop.classList.add("open");
+    refreshPrunePreview();
+  };
+
+  const closePruneModal = () => {
+    if (pruneBusy || !pruneBackdrop) return;
+    pruneBackdrop.classList.remove("open");
+  };
+
+  document.getElementById("btnOpenPruneAudit")?.addEventListener("click", openPruneModal);
+  btnPruneCancel?.addEventListener("click", closePruneModal);
+  pruneBackdrop?.addEventListener("click", (e) => {
+    if (e.target === pruneBackdrop) closePruneModal();
+  });
+  pruneDateInput?.addEventListener("change", refreshPrunePreview);
+  pruneKeepPending?.addEventListener("change", refreshPrunePreview);
+  document.querySelectorAll(".btn-prune-preset").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (pruneBusy || !pruneDateInput) return;
+      const d = btn.getAttribute("data-days");
+      pruneDateInput.value = d === "all" ? "" : formatWibDateOffset(Number(d));
+      refreshPrunePreview();
+    });
+  });
+
+  btnPruneConfirm?.addEventListener("click", async () => {
+    if (pruneBusy || pruneMatchedCount <= 0) return;
+    pruneBusy = true;
+    const origHtml = btnPruneConfirm.innerHTML;
+    btnPruneConfirm.disabled = true;
+    if (btnPruneCancel) btnPruneCancel.disabled = true;
+    if (pruneDateInput) pruneDateInput.disabled = true;
+    if (pruneKeepPending) pruneKeepPending.disabled = true;
+    btnPruneConfirm.innerHTML = `<span class="auto-spinner"></span>Menghapus ${pruneMatchedCount.toLocaleString("id-ID")} data...`;
+    if (prunePreviewBox) {
+      prunePreviewBox.innerHTML = `<span class="auto-spinner"></span>Sedang menghapus riwayat audit secara batch, harap tunggu...`;
+    }
+    try {
+      const res = await apiFetch(`/api/automation/decisions/prune?${buildPruneParams(false)}`, { method: "POST" });
+      showToast(`🗑 Berhasil menghapus ${Number(res.deleted_count || 0).toLocaleString("id-ID")} riwayat audit.`);
+      pagerState.decisions.page = 1;
+      await loadDecisionsOnly();
+      pruneBusy = false;
+      closePruneModal();
+    } catch (err) {
+      showToast(`Gagal hapus riwayat audit: ${err.message}`);
+      if (prunePreviewBox) {
+        prunePreviewBox.innerHTML = `<span style="color:#ef4444;">Gagal menghapus: ${esc(err.message)}</span>`;
+      }
+    } finally {
+      pruneBusy = false;
+      btnPruneConfirm.innerHTML = origHtml;
+      btnPruneConfirm.disabled = false;
+      if (btnPruneCancel) btnPruneCancel.disabled = false;
+      if (pruneDateInput) pruneDateInput.disabled = false;
+      if (pruneKeepPending) pruneKeepPending.disabled = false;
+    }
+  });
+
   const btnCf = document.getElementById("btnRunCounterfactual");
   btnCf?.addEventListener("click", () =>
     withButtonLoading(btnCf, "Menghitung...", async () => {

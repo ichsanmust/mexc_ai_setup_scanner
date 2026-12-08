@@ -463,6 +463,7 @@
           </select>
 
           <button id="btnClearDecisionFilter" class="btn btn-secondary" type="button">Reset</button>
+          <button id="btnOpenPruneAudit" class="btn btn-secondary" type="button" style="border-color:rgba(239,68,68,0.45);color:#ef4444;" title="Hapus riwayat AI Decision Audit Log lama dari tanggal tertentu ke belakang">🗑 Bersihkan Riwayat</button>
         </div>
       </div>
       <div class="auto-table-wrap">
@@ -490,6 +491,37 @@
       <div id="circuitEventsPager" class="auto-pager"></div>
     </section>
   </main>
+
+  <!-- Prune AI Decision Audit Logs Modal -->
+  <div id="pruneAuditModalBackdrop" class="auto-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pruneAuditModalTitle">
+    <div class="auto-modal" style="max-width:480px;">
+      <h4 id="pruneAuditModalTitle">🗑 Bersihkan Riwayat AI Decision Audit</h4>
+      <p style="font-size:12.5px;">
+        Hapus catatan <code>ai_decision_logs</code> dari tanggal yang dipilih <strong>ke belakang (inklusif)</strong>. Data <strong>Paper Positions</strong>, <strong>Trade Setups</strong>, dan <strong>Order MEXC</strong> 100% aman (tidak tersentuh).
+      </p>
+      <div class="auto-field">
+        <label for="pruneAuditBeforeDate">Hapus dari tanggal ini ke belakang (WIB)</label>
+        <input id="pruneAuditBeforeDate" type="date" />
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+          <button type="button" class="btn btn-secondary btn-prune-preset" data-days="7" style="padding:3px 8px;font-size:11.5px;">&gt; 7 Hari Lalu</button>
+          <button type="button" class="btn btn-secondary btn-prune-preset" data-days="14" style="padding:3px 8px;font-size:11.5px;">&gt; 14 Hari Lalu</button>
+          <button type="button" class="btn btn-secondary btn-prune-preset" data-days="30" style="padding:3px 8px;font-size:11.5px;">&gt; 30 Hari Lalu</button>
+          <button type="button" class="btn btn-secondary btn-prune-preset" data-days="all" style="padding:3px 8px;font-size:11.5px;">Semua Riwayat</button>
+        </div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;">
+        <input id="pruneAuditKeepPending" type="checkbox" checked />
+        <span>Pertahankan keputusan berstatus <code>PENDING_APPROVAL</code></span>
+      </label>
+      <div id="pruneAuditPreviewBox" style="padding:9px 12px;border-radius:8px;background:var(--bg);border:1px dashed var(--border);font-size:12.5px;color:var(--muted);">
+        Memeriksa jumlah data yang akan dihapus...
+      </div>
+      <div class="auto-modal-actions">
+        <button id="btnPruneAuditCancel" class="btn btn-secondary" type="button">Batal</button>
+        <button id="btnPruneAuditConfirm" class="btn-kill" type="button" disabled>Hapus Riwayat</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Reusable Confirm Modal -->
   <div id="confirmModalBackdrop" class="auto-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">

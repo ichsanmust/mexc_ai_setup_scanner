@@ -693,6 +693,50 @@ async def test_counterfactual_what_if_measures_ai_alpha_and_saved_from_sl(db_ses
     assert cf["items"][0]["what_if_pnl_usdt"] < -9.5
 
 
+def test_prune_ai_decision_logs_dry_run_and_keep_pending(db_session):
+    from app.models import AIDecisionLog
+    from app.web.automation_routes import prune_ai_decision_logs
+
+    db, _, _ = db_session
+    # Seed 3 logs: 1 old EXECUTED (Dec 1), 1 old PENDING_APPROVAL (Dec 1), 1 recent EXECUTED (Dec 8)
+    log_old = AIDecisionLog(
+        decision_type="ENTRY", symbol="SOL_USDT", mode="PAPER",
+        ai_action="OPEN_ORDER", risk_check_passed=True, execution_status="EXECUTED",
+        created_at=datetime(2026, 12, 1, 10, 0, 0),
+    )
+    log_pending = AIDecisionLog(
+        decision_type="ENTRY", symbol="ETH_USDT", mode="SEMI_AUTO",
+        ai_action="OPEN_ORDER", risk_check_passed=True, execution_status="PENDING_APPROVAL",
+        created_at=datetime(2026, 12, 1, 11, 0, 0),
+    )
+    log_new = AIDecisionLog(
+        decision_type="ENTRY", symbol="BTC_USDT", mode="PAPER",
+        ai_action="SKIP", risk_check_passed=True, execution_status="SKIPPED",
+        created_at=datetime(2026, 12, 8, 10, 0, 0),
+    )
+    db.add_all([log_old, log_pending, log_new])
+    db.commit()
+    old_id, pending_id, new_id = log_old.id, log_pending.id, log_new.id
+
+    # 1. Dry run for before_date=2026-12-05 (WIB) keeping PENDING_APPROVAL -> matches only log_old
+    prev = prune_ai_decision_logs(
+        before_date="2026-12-05", tz_offset=-420, keep_pending_approval=True, dry_run=True, db=db
+    )
+    assert prev["matched_count"] == 1
+    assert prev["deleted_count"] == 0
+
+    # 2. Execute delete -> deletes log_old only, keeps log_pending & log_new
+    res = prune_ai_decision_logs(
+        before_date="2026-12-05", tz_offset=-420, keep_pending_approval=True, dry_run=False, db=db
+    )
+    assert res["deleted_count"] == 1
+    remaining_ids = {r.id for r in db.query(AIDecisionLog).all()}
+    assert old_id not in remaining_ids
+    assert pending_id in remaining_ids
+    assert new_id in remaining_ids
+
+
+
 
 
 
