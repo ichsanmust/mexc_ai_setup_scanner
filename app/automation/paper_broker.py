@@ -520,6 +520,7 @@ class PaperBroker:
         position_id: int,
         *,
         reason: str = "CANCELED",
+        notes: Optional[str] = None,
         now: Optional[datetime] = None,
     ) -> PaperPosition:
         """Cancel a PENDING limit paper order."""
@@ -536,7 +537,8 @@ class PaperBroker:
         for order in pos.orders:
             if order.status == "PENDING":
                 order.status = "CANCELED"
-        sync_setup_from_paper_position(db, pos, event_note=f"Canceled ({reason})", now=ref_now)
+        event_note = f"Canceled ({reason}): {notes}" if notes else f"Canceled ({reason})"
+        sync_setup_from_paper_position(db, pos, event_note=event_note[:400], now=ref_now)
         db.commit()
         db.refresh(pos)
         return pos

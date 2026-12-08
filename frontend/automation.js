@@ -749,7 +749,7 @@ function renderDecisions(data) {
         <td><span class="badge-pill ${d.risk_check_passed ? "badge-ok" : "badge-err"}">${d.risk_check_passed ? "PASS" : "BLOCK"}</span></td>
         <td><span class="badge-pill ${statusCls}">${esc(d.execution_status)}</span></td>
         <td style="min-width:360px;max-width:540px;line-height:1.45;">${esc(d.risk_reject_reason || d.reasoning || "-")}</td>
-        <td>${isPending ? `<button class="btn btn-primary" type="button" onclick="decideApproval(${d.id}, 'approve')">Approve</button> <button class="btn btn-secondary" type="button" onclick="decideApproval(${d.id}, 'reject')">Reject</button>` : "-"}</td>
+        <td style="white-space:nowrap;">${isPending ? `<div class="approval-actions" data-approval-cell="${d.id}" style="display:inline-flex;gap:6px;align-items:center;"><button class="btn btn-primary" type="button" onclick="decideApproval(${d.id}, 'approve', this)">Approve</button><button class="btn btn-secondary" type="button" onclick="decideApproval(${d.id}, 'reject', this)">Reject</button></div>` : "-"}</td>
       </tr>
     `;
   }).join("");
@@ -1274,13 +1274,23 @@ window.resolveCircuit = async function (eventId) {
   }
 };
 
-window.decideApproval = async function (decisionId, verb) {
+window.decideApproval = async function (decisionId, verb, btnEl) {
+  const cell = btnEl?.closest(".approval-actions") || document.querySelector(`[data-approval-cell="${decisionId}"]`);
+  const buttons = cell ? Array.from(cell.querySelectorAll("button")) : (btnEl ? [btnEl] : []);
+  const origHtml = btnEl ? btnEl.innerHTML : null;
+  buttons.forEach((b) => { b.disabled = true; });
+  if (btnEl) {
+    const label = verb === "approve" ? "Approving..." : "Rejecting...";
+    btnEl.innerHTML = `<span class="auto-spinner"></span>${label}`;
+  }
   try {
     const res = await apiFetch(`/api/automation/decisions/${decisionId}/${verb}`, { method: "POST" });
     showToast(res.message || `Decision #${decisionId} -> ${verb}`);
     await loadAll();
   } catch (err) {
     showToast(`Gagal: ${err.message}`);
+    buttons.forEach((b) => { b.disabled = false; });
+    if (btnEl && origHtml !== null) btnEl.innerHTML = origHtml;
   }
 };
 
