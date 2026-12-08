@@ -12,6 +12,7 @@ from app.automation import (
     PaperBroker,
     approve_and_route_setup,
     approve_pending_decision,
+    compute_counterfactual_comparison,
     notify_pending_approval_if_enabled,
     process_telegram_polling_updates,
     reject_pending_decision,
@@ -643,6 +644,54 @@ async def test_entry_approval_rejects_duplicate_symbol_when_pending_or_open(db_s
     assert out.reject_code == "SYMBOL_ALREADY_OPEN"
     db.refresh(setup2)
     assert setup2.status == "MANUAL_SKIPPED"
+
+
+@pytest.mark.asyncio
+async def test_counterfactual_what_if_measures_ai_alpha_and_saved_from_sl(db_session):
+    from datetime import timezone
+
+    db, _, _ = db_session
+    now = datetime(2026, 12, 8, 10, 0, 0)
+    cfg = _enable_paper(db)
+    setup = _create_setup(db, symbol="SOL_USDT", entry=100.0, sl=95.0, tp=110.0, created_at=now)
+
+    # Open LONG @ 100 (initial SL=95, TP=110, qty=2.0 -> full SL loss would be -$10)
+    pos, _ = PaperBroker.open_position(
+        db,
+        cfg,
+        symbol="SOL_USDT",
+        direction="LONG",
+        entry_type="MARKET",
+        entry_price=100.0,
+        stop_loss=95.0,
+        take_profit=110.0,
+        risk_usdt=10.0,
+        current_price=100.0,
+        setup_id=setup.id,
+        idempotency_key="cf-test-1",
+        now=now,
+    )
+    # AI moves SL to BEP (100.1) and closes at BEP (~$0 PnL)
+    PaperBroker.move_stop_loss(db, pos.id, 100.1, now=now + timedelta(minutes=15))
+    PaperBroker.evaluate_price_tick(
+        db, cfg, "SOL_USDT", 100.0, high=102.0, low=99.9, now=now + timedelta(minutes=25)
+    )
+
+    # Historical candles show price later dumped to 94.0 (would have hit initial SL 95.0!)
+    t0 = int(now.replace(tzinfo=timezone.utc).timestamp())
+    fake_mexc = AsyncMock()
+    fake_mexc.get_kline.return_value = [
+        {"time": t0 + 300, "open": 100.0, "high": 103.0, "low": 99.5, "close": 102.0, "volume": 100.0},
+        {"time": t0 + 600, "open": 102.0, "high": 102.5, "low": 94.0, "close": 94.5, "volume": 150.0},
+    ]
+
+    cf = await compute_counterfactual_comparison(db, mexc_client=fake_mexc, now=now + timedelta(hours=1))
+    assert cf["evaluated_trades"] == 1
+    assert cf["saved_from_sl_count"] == 1
+    assert cf["alpha_usdt"] > 9.0
+    assert cf["items"][0]["what_if_outcome"] == "HIT_SL"
+    assert cf["items"][0]["what_if_pnl_usdt"] < -9.5
+
 
 
 

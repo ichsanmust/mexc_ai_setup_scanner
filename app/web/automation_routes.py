@@ -23,6 +23,7 @@ from ..automation.portfolio_state import build_portfolio_state
 from ..automation.position_manager import (
     PositionTrigger,
     compute_ai_vs_static_comparison,
+    compute_counterfactual_comparison,
     manage_paper_position,
 )
 from ..automation.reconciler import reconcile_mexc_positions
@@ -370,6 +371,15 @@ async def evaluate_paper_position_with_ai(
 def get_paper_ai_vs_static_comparison(db: Session = Depends(get_db)):
     """Compare performance of AI-managed PaperPositions vs static TP/SL exits."""
     return compute_ai_vs_static_comparison(db)
+
+
+@router.post("/paper/counterfactual")
+async def run_paper_counterfactual_comparison(
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """On-demand counterfactual What-If simulation: Actual AI-Managed vs Hold-to-Initial-TP/SL on the exact same closed trades."""
+    return await compute_counterfactual_comparison(db, limit=limit)
 
 
 @router.post("/position-manager/run-cycle")

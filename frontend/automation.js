@@ -524,10 +524,66 @@ function renderPortfolioAndSummary(pf, summary, comp) {
   const ai = comp.ai_managed || {};
   const st = comp.static_rules || {};
   document.getElementById("comparisonBox").innerHTML = `
-    <strong>Perbandingan Paper (AI-Managed vs Static TP/SL):</strong><br/>
-    • <b>AI-Managed:</b> ${ai.trades || 0} trade | WR ${ai.winrate_pct || 0}% | Total ${Number(ai.total_pnl_usdt || 0).toFixed(2)} USDT | PF ${ai.profit_factor || 0}<br/>
-    • <b>Static Rules:</b> ${st.trades || 0} trade | WR ${st.winrate_pct || 0}% | Total ${Number(st.total_pnl_usdt || 0).toFixed(2)} USDT | PF ${st.profit_factor || 0}
+    • <b>AI-Managed:</b> ${ai.trades || 0} trade | WR ${ai.winrate_pct || 0}% | Total ${fmtSignedPnl(ai.total_pnl_usdt, true, 4)} | PF ${ai.profit_factor || 0}<br/>
+    • <b>Static Rules (Tanpa Intervensi AI):</b> ${st.trades || 0} trade | WR ${st.winrate_pct || 0}% | Total ${fmtSignedPnl(st.total_pnl_usdt, true, 4)} | PF ${st.profit_factor || 0}
   `;
+}
+
+function renderCounterfactualResult(cf) {
+  const sumBox = document.getElementById("counterfactualSummaryBox");
+  const badgeEl = document.getElementById("counterfactualAlphaBadge");
+  const detailsWrap = document.getElementById("counterfactualDetailsWrap");
+  if (!sumBox) return;
+  if (!cf || !cf.evaluated_trades) {
+    if (badgeEl) {
+      badgeEl.className = "badge-pill badge-muted";
+      badgeEl.textContent = "0 trade";
+    }
+    sumBox.style.color = "var(--muted)";
+    sumBox.innerHTML = `Belum ada trade Paper berstatus <b>CLOSED</b> untuk disimulasikan What-If.`;
+    if (detailsWrap) detailsWrap.style.display = "none";
+    return;
+  }
+  const act = cf.actual_ai || {};
+  const st = cf.what_if_static || {};
+  const alpha = Number(cf.alpha_usdt || 0);
+  if (badgeEl) {
+    badgeEl.className = `badge-pill ${alpha >= 0 ? "badge-ok" : "badge-err"}`;
+    badgeEl.textContent = `Alpha AI: ${alpha >= 0 ? "+" : "-"}$${Math.abs(alpha).toFixed(4)}`;
+  }
+  sumBox.style.color = "var(--text)";
+  sumBox.innerHTML = `
+    • <b>Aktual AI-Managed (${cf.evaluated_trades} trade):</b> WR ${act.winrate_pct || 0}% | Total ${fmtSignedPnl(act.total_pnl_usdt, true, 4)} | PF ${act.profit_factor || 0}<br/>
+    • <b>What-If Static (SL/TP Awal):</b> WR ${st.winrate_pct || 0}% | Total ${fmtSignedPnl(st.total_pnl_usdt, true, 4)} | PF ${st.profit_factor || 0}<br/>
+    <small style="color:var(--muted);">Terselamatkan / hemat rugi dari SL penuh: <b>${cf.saved_from_sl_count || 0}</b> dari ${cf.evaluated_trades} trade.</small>
+  `;
+
+  if (detailsWrap) {
+    const rowsHtml = (cf.items || []).map((it) => `
+      <tr>
+        <td><b>${esc(it.symbol)}</b> <small style="color:var(--muted);">${esc(it.direction)}</small></td>
+        <td>${esc(it.actual_reason)} (${fmtSignedPnl(it.actual_pnl_usdt, true, 4)})</td>
+        <td>${esc(it.what_if_outcome)} (${fmtSignedPnl(it.what_if_pnl_usdt, false, 4)})</td>
+        <td>${fmtSignedPnl(it.alpha_usdt, true, 4)}</td>
+      </tr>
+    `).join("");
+    if (rowsHtml) {
+      detailsWrap.style.display = "block";
+      detailsWrap.innerHTML = `
+        <details>
+          <summary style="cursor:pointer;color:#60a5fa;font-weight:600;font-size:12.5px;">Lihat Rincian What-If per Trade (${cf.items.length} trade terbaru)</summary>
+          <div class="auto-table-wrap" style="margin-top:8px;">
+            <table class="auto-table" style="font-size:12px;">
+              <thead><tr><th>Pair</th><th>Aktual (AI-Managed)</th><th>What-If (SL/TP Awal)</th><th>Selisih (Alpha AI)</th></tr></thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </details>
+      `;
+    } else {
+      detailsWrap.style.display = "none";
+    }
+  }
 }
 
 function fmtPrice(val) {
@@ -1196,6 +1252,19 @@ async function init() {
       }
     });
   });
+
+  const btnCf = document.getElementById("btnRunCounterfactual");
+  btnCf?.addEventListener("click", () =>
+    withButtonLoading(btnCf, "Menghitung...", async () => {
+      try {
+        const cf = await apiFetch("/api/automation/paper/counterfactual?limit=50", { method: "POST" });
+        renderCounterfactualResult(cf);
+        showToast(`Simulasi What-If selesai (${cf.evaluated_trades} trade dievaluasi).`);
+      } catch (e) {
+        showToast(`Gagal hitung What-If: ${e.message}`);
+      }
+    })
+  );
 
   const btnReconcile = document.getElementById("btnReconcile");
   btnReconcile.addEventListener("click", () =>

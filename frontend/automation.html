@@ -328,10 +328,37 @@
           <select id="cfgModelPmRoutine"><option value="">— Ikuti Active Model —</option></select>
           <small id="resolvedPmRoutine" style="color:var(--muted);"></small>
         </div>
-        <div id="comparisonBox" style="padding:10px;border-radius:8px;background:var(--bg);border:1px solid var(--border);font-size:12.5px;">
-          Memuat perbandingan AI-Managed vs Static Rules...
+      </div>
+    </section>
+
+    <!-- Paper Performance Comparison & What-If Counterfactual (Full Width, Symmetrical Card) -->
+    <section class="auto-card">
+      <h3>
+        <span>📊 Evaluasi Performa Paper: AI-Managed vs Static TP/SL</span>
+        <button id="btnRunCounterfactual" class="btn btn-secondary" type="button" title="Simulasikan perbandingan apel-ke-apel: hasil aktual AI vs andaikan trade yang sama dibiarkan ke SL/TP awal">🔬 Hitung Simulasi What-If</button>
+      </h3>
+      <div class="auto-grid-2">
+        <div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:6px;font-size:12.5px;">
+          <div style="font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span>Ringkasan Posisi Paper CLOSED</span>
+            <span class="badge-pill badge-muted">Auto 10s</span>
+          </div>
+          <div id="comparisonBox" style="line-height:1.6;">Memuat perbandingan AI-Managed vs Static Rules...</div>
+          <small style="color:var(--muted);line-height:1.4;">
+            <strong>AI-Managed:</strong> posisi yang pernah diintervensi AI (<code>MOVE_SL</code> / <code>PARTIAL_CLOSE</code> / <code>CLOSE_NOW</code>). <strong>Tanpa Intervensi:</strong> posisi yang murni langsung menyentuh TP/SL awal.
+          </small>
+        </div>
+        <div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:6px;font-size:12.5px;">
+          <div style="font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+            <span>Simulasi What-If (Apel-ke-Apel Trade yang Sama)</span>
+            <span id="counterfactualAlphaBadge" class="badge-pill badge-muted">Belum dihitung</span>
+          </div>
+          <div id="counterfactualSummaryBox" style="line-height:1.6;color:var(--muted);">
+            Klik <strong>🔬 Hitung Simulasi What-If</strong> untuk mengecek ulang candle historis MEXC: membandingkan hasil aktual <strong>AI-Managed</strong> vs andaikan seluruh trade <code>CLOSED</code> tersebut dibiarkan pasif ke <strong>SL/TP awal</strong>.
+          </div>
         </div>
       </div>
+      <div id="counterfactualDetailsWrap" style="display:none;"></div>
     </section>
 
     <!-- Paper Positions (Full Width) -->

@@ -739,3 +739,202 @@ def compute_ai_vs_static_comparison(db: Session) -> dict[str, Any]:
         "ai_managed": _stats(ai_group),
         "static_rules": _stats(static_group),
     }
+
+
+async def compute_counterfactual_comparison(
+    db: Session,
+    *,
+    mexc_client: Any = None,
+    limit: int = 50,
+    now: Optional[datetime] = None,
+) -> dict[str, Any]:
+    """Simulate 'What-If Hold-to-Initial-TP/SL' on the exact same closed PaperPositions.
+
+    Fetches historical MEXC klines once per unique symbol on demand, checks chronologically
+    whether initial_stop_loss or original take_profit would have been hit first, and compares
+    actual AI-managed realized PnL vs simulated static PnL (AI Alpha).
+    """
+    from datetime import timezone
+    from ..scanner.mexc_public import MexcPublicClient
+
+    ref_now = now or utcnow()
+    closed = (
+        db.query(PaperPosition)
+        .filter(PaperPosition.status == "CLOSED")
+        .order_by(PaperPosition.closed_at.desc(), PaperPosition.id.desc())
+        .limit(max(1, min(200, int(limit))))
+        .all()
+    )
+    empty_stats = {
+        "trades": 0,
+        "wins": 0,
+        "losses": 0,
+        "winrate_pct": 0.0,
+        "total_pnl_usdt": 0.0,
+        "profit_factor": 0.0,
+    }
+    if not closed:
+        return {
+            "evaluated_trades": 0,
+            "actual_ai": dict(empty_stats),
+            "what_if_static": dict(empty_stats),
+            "alpha_usdt": 0.0,
+            "saved_from_sl_count": 0,
+            "items": [],
+        }
+
+    cfg = get_or_create_automation_config(db)
+    taker_fee_pct = float(cfg.paper_taker_fee_pct or 0.02)
+
+    # Preload linked TradeSetups to get original take_profit before any AI_EXTEND_TP / AI_REMOVE_TP
+    setup_ids = [p.setup_id for p in closed if p.setup_id]
+    setup_map: dict[int, TradeSetup] = {}
+    if setup_ids:
+        for s in db.query(TradeSetup).filter(TradeSetup.id.in_(setup_ids)).all():
+            setup_map[s.id] = s
+
+    def _to_ts(dt: datetime) -> int:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp())
+
+    now_ts = _to_ts(ref_now)
+    oldest_by_sym: dict[str, int] = {}
+    for p in closed:
+        opened = p.opened_at or p.created_at or ref_now
+        ots = _to_ts(opened)
+        sym = str(p.symbol or "").upper()
+        if sym and (sym not in oldest_by_sym or ots < oldest_by_sym[sym]):
+            oldest_by_sym[sym] = ots
+
+    own_client = False
+    client = mexc_client
+    if client is None:
+        rt_cfg = resolve_runtime_settings(db)
+        client = MexcPublicClient(
+            base_url=rt_cfg.get("mexc_base_url") or None,
+            proxy_url=rt_cfg.get("mexc_proxy_url") or None,
+        )
+        own_client = True
+
+    kline_map: dict[str, list[dict[str, Any]]] = {}
+    try:
+        for sym, oldest_ts in oldest_by_sym.items():
+            age_sec = max(60, now_ts - oldest_ts)
+            if age_sec <= 48 * 3600:
+                interval = "Min5"
+            elif age_sec <= 7 * 24 * 3600:
+                interval = "Min15"
+            else:
+                interval = "Min60"
+            try:
+                kline_map[sym] = await client.get_kline(
+                    sym,
+                    interval=interval,
+                    limit=500,
+                    start_ts=max(0, oldest_ts - 300),
+                    end_ts=now_ts,
+                )
+            except Exception as exc:
+                log.warning("Counterfactual kline fetch failed for %s: %s", sym, exc)
+                kline_map[sym] = []
+    finally:
+        if own_client and hasattr(client, "close"):
+            try:
+                await client.close()
+            except Exception:
+                pass
+
+    actual_pnls: list[float] = []
+    static_pnls: list[float] = []
+    saved_from_sl = 0
+    items: list[dict[str, Any]] = []
+
+    for p in closed:
+        sym = str(p.symbol or "").upper()
+        dir_u = str(p.direction or "LONG").upper()
+        entry_px = float(p.avg_entry_price or p.requested_entry_price or 0.0)
+        orig_sl = float(p.initial_stop_loss or p.stop_loss or 0.0)
+        linked = setup_map.get(p.setup_id) if p.setup_id else None
+        orig_tp = float(linked.take_profit) if linked and linked.take_profit else float(p.take_profit or 0.0)
+        qty = float(p.initial_qty or 0.0)
+        opened = p.opened_at or p.created_at or ref_now
+        opened_ts = _to_ts(opened)
+        actual_pnl = float(p.realized_pnl_usdt or 0.0)
+
+        candles = kline_map.get(sym, [])
+        outcome = "NO_DATA"
+        exit_px = float(p.last_mark_price or entry_px)
+
+        if entry_px > 0 and orig_sl > 0 and qty > 0 and candles:
+            outcome = "STILL_OPEN"
+            last_close = entry_px
+            for c in candles:
+                cts = int(c.get("time", 0))
+                if cts < opened_ts:
+                    continue
+                hi = float(c.get("high", 0.0))
+                lo = float(c.get("low", 0.0))
+                last_close = float(c.get("close", last_close))
+                sl_hit = (dir_u == "LONG" and lo <= orig_sl) or (dir_u == "SHORT" and hi >= orig_sl)
+                tp_hit = orig_tp > 0 and ((dir_u == "LONG" and hi >= orig_tp) or (dir_u == "SHORT" and lo <= orig_tp))
+                if sl_hit:
+                    outcome = "HIT_SL"
+                    exit_px = orig_sl
+                    break
+                if tp_hit:
+                    outcome = "HIT_TP"
+                    exit_px = orig_tp
+                    break
+            if outcome == "STILL_OPEN":
+                exit_px = last_close
+
+        raw_pnl = (exit_px - entry_px) * qty if dir_u == "LONG" else (entry_px - exit_px) * qty
+        est_fee = (entry_px * qty + exit_px * qty) * (taker_fee_pct / 100.0)
+        static_pnl = round(raw_pnl - est_fee, 4) if outcome != "NO_DATA" else round(actual_pnl, 4)
+        alpha = round(actual_pnl - static_pnl, 4)
+
+        if outcome == "HIT_SL" and actual_pnl > static_pnl + 0.01:
+            saved_from_sl += 1
+
+        actual_pnls.append(actual_pnl)
+        static_pnls.append(static_pnl)
+        items.append(
+            {
+                "position_id": p.id,
+                "symbol": sym,
+                "direction": dir_u,
+                "actual_reason": p.close_reason or "CLOSED",
+                "actual_pnl_usdt": round(actual_pnl, 4),
+                "what_if_outcome": outcome,
+                "what_if_exit_price": round(exit_px, 8),
+                "what_if_pnl_usdt": round(static_pnl, 4),
+                "alpha_usdt": alpha,
+            }
+        )
+
+    def _agg(pnls: list[float]) -> dict[str, Any]:
+        wins = sum(1 for x in pnls if x > 0.01)
+        losses = sum(1 for x in pnls if x < -0.01)
+        gp = sum(x for x in pnls if x > 0.01)
+        gl = sum(abs(x) for x in pnls if x < -0.01)
+        decided = wins + losses
+        return {
+            "trades": len(pnls),
+            "wins": wins,
+            "losses": losses,
+            "winrate_pct": round((wins / decided) * 100.0, 2) if decided > 0 else 0.0,
+            "total_pnl_usdt": round(sum(pnls), 4),
+            "profit_factor": round(gp / gl, 3) if gl > 0 else (round(gp, 3) if gp > 0 else 0.0),
+        }
+
+    act_stats = _agg(actual_pnls)
+    st_stats = _agg(static_pnls)
+    return {
+        "evaluated_trades": len(items),
+        "actual_ai": act_stats,
+        "what_if_static": st_stats,
+        "alpha_usdt": round(act_stats["total_pnl_usdt"] - st_stats["total_pnl_usdt"], 4),
+        "saved_from_sl_count": saved_from_sl,
+        "items": items[:25],
+    }
