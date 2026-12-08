@@ -42,9 +42,13 @@ class _FakeLLMClient:
 
 
 def _enable_paper(db, **overrides):
-    if not db.query(AppSetting).filter_by(key="commandcode_api_key").first():
-        db.add(AppSetting(key="commandcode_api_key", value="cc-test-key"))
-        db.commit()
+    for k, v in [("commandcode_api_key", "cc-test-key"), ("openrouter_api_key", "or-test-key")]:
+        row = db.query(AppSetting).filter_by(key=k).first()
+        if row:
+            row.value = v
+        else:
+            db.add(AppSetting(key=k, value=v))
+    db.commit()
     base = {
         "enabled": True,
         "mode": "PAPER",
@@ -644,6 +648,21 @@ async def test_entry_approval_rejects_duplicate_symbol_when_pending_or_open(db_s
     assert out.reject_code == "SYMBOL_ALREADY_OPEN"
     db.refresh(setup2)
     assert setup2.status == "MANUAL_SKIPPED"
+
+    # Also test SEMI_AUTO mode (ensures AIDecisionLog import & PENDING_APPROVAL duplicate guard work cleanly)
+    _enable_paper(db, mode="SEMI_AUTO")
+    setup3 = _create_setup(db, symbol="SEI_USDT", entry=0.50, sl=0.47, tp=0.56, created_at=now + timedelta(minutes=10))
+    fake_open = _FakeLLMClient(
+        json.dumps({"decision": "OPEN_ORDER", "confidence": 85.0, "position_size_multiplier": 1.0, "reasoning": "Clean setup", "key_risks": []})
+    )
+    out_semi = await approve_and_route_setup(db, setup3, current_price=0.505, client=fake_open, now=now + timedelta(minutes=10))
+    assert out_semi.execution_status == "PENDING_APPROVAL"
+
+    # Second setup on SEI_USDT while first is PENDING_APPROVAL -> rejected with 0 LLM calls
+    setup4 = _create_setup(db, symbol="SEI_USDT", entry=0.502, sl=0.47, tp=0.56, created_at=now + timedelta(minutes=12))
+    out_semi_dup = await approve_and_route_setup(db, setup4, current_price=0.505, client=_CountingClient(), now=now + timedelta(minutes=12))
+    assert out_semi_dup.execution_status == "REJECTED"
+    assert out_semi_dup.reject_code == "SYMBOL_ALREADY_OPEN"
 
 
 @pytest.mark.asyncio

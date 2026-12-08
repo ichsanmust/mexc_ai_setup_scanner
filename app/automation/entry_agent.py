@@ -21,7 +21,7 @@ from ..ai.analyzer import (
 from ..config import PROMPTS_DIR
 from ..core.market_mover import LATEST_BTC_MOVER_KEY
 from ..core.runtime_settings import resolve_runtime_settings
-from ..models import AppSetting, AutomationConfig, OrderExecution, PaperPosition, TradeSetup, utcnow
+from ..models import AIDecisionLog, AppSetting, AutomationConfig, OrderExecution, PaperPosition, TradeSetup, utcnow
 from .config import get_or_create_automation_config, resolve_agent_llm_config
 from .execution_router import ExecutionOutcome, ExecutionRouter, build_idempotency_key
 from .portfolio_state import PortfolioStateSnapshot, build_portfolio_state
