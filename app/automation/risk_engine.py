@@ -356,6 +356,24 @@ class HardRiskEngine:
                 clamped_multiplier=clamped_mult,
             )
 
+        # 14. Available Balance / Margin Guard (Paper & Semi-Auto Shadow)
+        if mode in ("PAPER", "SEMI_AUTO") and effective_risk_usdt > 0 and portfolio.equity_usdt > 0:
+            stop_dist = abs(float(req.entry_price) - float(req.stop_loss))
+            if stop_dist > 0:
+                eff_lev = max(1, min(100, int(config.paper_default_leverage or 5)))
+                required_margin = (effective_risk_usdt / stop_dist) * float(req.entry_price) / eff_lev
+                avail = max(0.0, float(portfolio.available_balance_usdt or 0.0))
+                if required_margin > avail + 1e-6:
+                    return RiskCheckResult(
+                        allowed=False,
+                        reject_code="INSUFFICIENT_MARGIN",
+                        reason=(
+                            f"Margin dibutuhkan (${required_margin:.2f} @ {eff_lev}x) melebihi "
+                            f"Available Balance (${avail:.2f})"
+                        ),
+                        clamped_multiplier=clamped_mult,
+                    )
+
         return RiskCheckResult(
             allowed=True,
             reason="Lolos seluruh Hard Risk Guardrails",

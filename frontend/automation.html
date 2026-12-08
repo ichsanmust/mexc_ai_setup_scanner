@@ -299,6 +299,10 @@
             <label>Paper Balance (USDT) <button type="button" class="auto-info-btn" data-info-title="Paper Initial Balance (USDT)" data-info="Saldo modal awal virtual (USDT) yang dipakai sebagai dasar perhitungan Equity, Margin, dan Risk/Trade pada simulasi Paper Trading.">i</button></label>
             <input id="cfgPaperBalance" type="number" step="10" min="10" />
           </div>
+          <div class="auto-field">
+            <label>Paper Leverage (x) <button type="button" class="auto-info-btn" data-info-title="Paper Default Leverage (x)" data-info="Leverage virtual (1–100x, default 5x) yang dipakai menghitung Margin = Notional / Leverage pada mode Paper / Semi-Auto Shadow. Order otomatis ditolak jika Margin melebihi Available Balance.">i</button></label>
+            <input id="cfgPaperLeverage" type="number" step="1" min="1" max="100" />
+          </div>
         </div>
       </div>
 
