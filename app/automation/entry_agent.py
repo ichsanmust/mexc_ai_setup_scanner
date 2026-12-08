@@ -206,24 +206,26 @@ def _build_entry_input_snapshot(
 ) -> dict[str, Any]:
     direction = str(setup_payload.get("direction") or "LONG").upper()
     same_dir_used = portfolio.long_count if direction == "LONG" else portfolio.short_count
-    max_open = int(config.max_open_positions or 3)
-    max_same = int(config.max_same_direction or 2)
-    max_daily_loss = float(config.max_daily_loss_pct or 3.0)
-    streak_limit = int(config.losing_streak_limit or 3)
+    max_open = int(config.max_open_positions) if config.max_open_positions is not None else 3
+    max_same = int(config.max_same_direction) if config.max_same_direction is not None else 2
+    max_daily_loss = float(config.max_daily_loss_pct) if config.max_daily_loss_pct is not None else 3.0
+    streak_limit = int(config.losing_streak_limit) if config.losing_streak_limit is not None else 3
     daily_pnl_pct = float(portfolio.daily_pnl_pct or 0.0)
     consec_losses = int(portfolio.consecutive_losses or 0)
 
     pf_dict = portfolio.to_dict()
     pf_dict["max_open_positions"] = max_open
     pf_dict["max_same_direction"] = max_same
-    pf_dict["remaining_position_slots"] = max(0, max_open - portfolio.open_positions_count)
-    pf_dict["remaining_same_direction_slots"] = max(0, max_same - same_dir_used)
+    pf_dict["remaining_position_slots"] = "UNLIMITED" if max_open <= 0 else max(0, max_open - portfolio.open_positions_count)
+    pf_dict["remaining_same_direction_slots"] = "UNLIMITED" if max_same <= 0 else max(0, max_same - same_dir_used)
     pf_dict["max_daily_loss_pct"] = max_daily_loss
-    pf_dict["daily_loss_remaining_pct"] = round(max(0.0, max_daily_loss + daily_pnl_pct), 2)
+    pf_dict["daily_loss_remaining_pct"] = (
+        "UNLIMITED" if max_daily_loss <= 0 else round(max(0.0, max_daily_loss + daily_pnl_pct), 2)
+    )
     pf_dict["losing_streak_limit"] = streak_limit
-    pf_dict["losing_streak_remaining"] = max(0, streak_limit - consec_losses)
-    pf_dict["max_risk_per_trade_pct"] = float(config.max_risk_per_trade_pct or 1.0)
-    pf_dict["min_entry_confidence"] = int(config.min_entry_confidence or 75)
+    pf_dict["losing_streak_remaining"] = "UNLIMITED" if streak_limit <= 0 else max(0, streak_limit - consec_losses)
+    pf_dict["max_risk_per_trade_pct"] = float(config.max_risk_per_trade_pct) if config.max_risk_per_trade_pct is not None else 1.0
+    pf_dict["min_entry_confidence"] = int(config.min_entry_confidence) if config.min_entry_confidence is not None else 75
 
     return {
         "setup": setup_payload,

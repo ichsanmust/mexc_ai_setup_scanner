@@ -428,8 +428,8 @@ async def evaluate_position_with_ai(
         "macro_context": eff_macro,
         "setup_context": setup_context or {},
         "policy": {
-            "min_hold_minutes": int(eff_cfg.min_hold_minutes or 15),
-            "position_action_cooldown_minutes": int(eff_cfg.position_action_cooldown_minutes or 10),
+            "min_hold_minutes": int(eff_cfg.min_hold_minutes) if eff_cfg.min_hold_minutes is not None else 15,
+            "position_action_cooldown_minutes": int(eff_cfg.position_action_cooldown_minutes) if eff_cfg.position_action_cooldown_minutes is not None else 10,
         },
     }
 
