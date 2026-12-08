@@ -537,11 +537,12 @@ function fmtPrice(val) {
   return n.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
 }
 
-function fmtSignedPnl(val, bold = false) {
+function fmtSignedPnl(val, bold = false, decimals = 4) {
   const n = Number(val || 0);
-  const cls = n > 0.00005 ? "#22c55e" : n < -0.00005 ? "#ef4444" : "var(--muted)";
-  const sign = n > 0.00005 ? "+" : n < -0.00005 ? "-" : "";
-  const txt = `${sign}$${Math.abs(n).toFixed(2)}`;
+  const eps = 0.00005;
+  const cls = n > eps ? "#22c55e" : n < -eps ? "#ef4444" : "var(--muted)";
+  const sign = n > eps ? "+" : n < -eps ? "-" : "";
+  const txt = `${sign}$${Math.abs(n).toFixed(decimals)}`;
   return `<span style="color:${cls};${bold ? "font-weight:700;" : ""}">${txt}</span>`;
 }
 
@@ -584,11 +585,11 @@ function renderPaperPositions(items) {
         </td>
         <td style="white-space:nowrap;">
           <span style="color:#ef4444;">SL: ${fmtPrice(p.stop_loss)}</span><br/>
-          <span style="color:#22c55e;">TP: ${fmtPrice(p.take_profit)}</span>
+          <span style="color:#22c55e;">${Number(p.take_profit || 0) > 0 ? `TP: ${fmtPrice(p.take_profit)}` : "TP: Open (Trailing)"}</span>
         </td>
         <td style="white-space:nowrap;">
-          u: ${fmtSignedPnl(p.unrealized_pnl_usdt, false)}<br/>
-          r: ${fmtSignedPnl(p.realized_pnl_usdt, true)}
+          <span style="color:var(--muted);">Unrealized:</span> ${fmtSignedPnl(p.unrealized_pnl_usdt, false)}<br/>
+          <span style="color:var(--muted);">Realized:</span> ${fmtSignedPnl(p.realized_pnl_usdt, true)}
         </td>
         <td>${actionBtn}</td>
       </tr>
@@ -823,12 +824,27 @@ function buildDecisionsUrl() {
   return `/api/automation/decisions?${params.toString()}`;
 }
 
+function buildPaperPositionsUrl() {
+  const st = pagerState.paper;
+  const params = new URLSearchParams({
+    limit: String(st.pageSize),
+    offset: String((st.page - 1) * st.pageSize),
+  });
+  const sym = String(document.getElementById("filterPaperSymbol")?.value || "").trim().toUpperCase();
+  const dir = String(document.getElementById("filterPaperDirection")?.value || "").trim().toUpperCase();
+  const status = String(document.getElementById("filterPaperStatus")?.value || "").trim().toUpperCase();
+  if (sym) params.set("symbol", sym);
+  if (dir) params.set("direction", dir);
+  if (status) params.set("status", status);
+  return `/api/automation/paper/positions?${params.toString()}`;
+}
+
 async function loadPaperPositionsOnly() {
   const st = pagerState.paper;
-  const data = await apiFetch(
-    `/api/automation/paper/positions?limit=${st.pageSize}&offset=${(st.page - 1) * st.pageSize}`
-  );
+  const data = await apiFetch(buildPaperPositionsUrl());
   st.total = Number(data.total || 0);
+  const badge = document.getElementById("paperTotalBadge");
+  if (badge) badge.textContent = `${st.total} posisi`;
   updateSymbolDatalist(data.items);
   renderPaperPositions(data.items);
   renderPager("paperPositionsPager", "paper", () => loadPaperPositionsOnly().catch(() => {}));
@@ -861,11 +877,13 @@ async function loadLiveData() {
     apiFetch("/api/automation/portfolio-state"),
     apiFetch("/api/automation/paper/summary"),
     apiFetch("/api/automation/paper/comparison"),
-    apiFetch(`/api/automation/paper/positions?limit=${pSt.pageSize}&offset=${(pSt.page - 1) * pSt.pageSize}`),
+    apiFetch(buildPaperPositionsUrl()),
     apiFetch(`/api/automation/circuit-events?limit=${cSt.pageSize}&offset=${(cSt.page - 1) * cSt.pageSize}`),
     apiFetch(buildDecisionsUrl()),
   ]);
   pSt.total = Number(positions.total || 0);
+  const paperBadge = document.getElementById("paperTotalBadge");
+  if (paperBadge) paperBadge.textContent = `${pSt.total} posisi`;
   cSt.total = Number(events.total || 0);
   dSt.total = Number(decisions.total || 0);
   updateSymbolDatalist(positions.items);
@@ -1127,6 +1145,31 @@ async function init() {
         showToast(`Gagal: ${e.message}`);
       }
     });
+  });
+
+  let paperSymDebounce = null;
+  document.getElementById("filterPaperSymbol")?.addEventListener("input", () => {
+    clearTimeout(paperSymDebounce);
+    paperSymDebounce = setTimeout(() => {
+      pagerState.paper.page = 1;
+      loadPaperPositionsOnly().catch(() => {});
+    }, 260);
+  });
+  ["filterPaperDirection", "filterPaperStatus"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", () => {
+      pagerState.paper.page = 1;
+      loadPaperPositionsOnly().catch(() => {});
+    });
+  });
+  document.getElementById("btnResetPaperFilter")?.addEventListener("click", () => {
+    const sEl = document.getElementById("filterPaperSymbol");
+    const dEl = document.getElementById("filterPaperDirection");
+    const stEl = document.getElementById("filterPaperStatus");
+    if (sEl) sEl.value = "";
+    if (dEl) dEl.value = "";
+    if (stEl) stEl.value = "";
+    pagerState.paper.page = 1;
+    loadPaperPositionsOnly().catch(() => {});
   });
 
   const btnResetPaper = document.getElementById("btnResetPaper");

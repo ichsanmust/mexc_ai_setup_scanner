@@ -509,3 +509,97 @@ async def test_telegram_semi_auto_prompt_and_polling_callback_execution(db_sessi
     assert setup.status == "ENTRY_HIT"
 
 
+def test_trailing_runner_extend_and_remove_tp_with_bep_guardrail(db_session):
+    db, _, _ = db_session
+    now = datetime(2026, 12, 8, 17, 0, 0)
+    cfg = _enable_paper(db, position_action_cooldown_minutes=0)
+    setup = _create_setup(db, symbol="TIA_USDT", entry=10.0, sl=9.5, tp=11.0, created_at=now)
+
+    pos, _ = PaperBroker.open_position(
+        db,
+        cfg,
+        symbol="TIA_USDT",
+        direction="LONG",
+        entry_type="MARKET",
+        entry_price=10.0,
+        stop_loss=9.5,
+        take_profit=11.0,
+        risk_usdt=10.0,
+        current_price=10.0,
+        setup_id=setup.id,
+        idempotency_key="trail-runner-1",
+        now=now,
+    )
+
+    # 1. Trying to remove TP while SL is still in loss (9.8 < 10.0) MUST be rejected by HardRiskEngine
+    rej = ExecutionRouter.route_position_action(
+        db,
+        paper_position_id=pos.id,
+        action="MOVE_SL",
+        mark_price=10.5,
+        new_stop_loss=9.8,
+        remove_take_profit=True,
+        reasoning="Should be blocked because SL not yet BEP/profit",
+        idempotency_key="trail-rej-1",
+        now=now + timedelta(minutes=20),
+    )
+    assert rej.execution_status == "REJECTED"
+    assert rej.reject_code == "TP_CHANGE_REQUIRES_BEP_SL"
+
+    # 2. MOVE_SL to profit (10.3) + extend TP to 12.0 -> ALLOWED, TradeSetup becomes EXTENDED
+    ext = ExecutionRouter.route_position_action(
+        db,
+        paper_position_id=pos.id,
+        action="MOVE_SL",
+        mark_price=10.8,
+        new_stop_loss=10.3,
+        new_take_profit=12.0,
+        reasoning="Strong breakout momentum, lock profit & extend TP",
+        idempotency_key="trail-ext-1",
+        now=now + timedelta(minutes=30),
+    )
+    assert ext.execution_status == "EXECUTED"
+    db.refresh(pos)
+    db.refresh(setup)
+    assert float(pos.stop_loss) == pytest.approx(10.3)
+    assert float(pos.take_profit) == pytest.approx(12.0)
+    assert setup.status == "EXTENDED"
+
+    # 3. MOVE_SL higher into profit (11.2) + remove_take_profit=True -> Open Trailing Runner (tp == 0)
+    rm = ExecutionRouter.route_position_action(
+        db,
+        paper_position_id=pos.id,
+        action="MOVE_SL",
+        mark_price=11.8,
+        new_stop_loss=11.2,
+        remove_take_profit=True,
+        reasoning="Parabolic trend, remove TP and trail with SL",
+        idempotency_key="trail-rm-1",
+        now=now + timedelta(minutes=45),
+    )
+    assert rm.execution_status == "EXECUTED"
+    db.refresh(pos)
+    assert float(pos.take_profit) == pytest.approx(0.0)
+
+    # 4. Price rallies to 13.5 (way past old TP 11.0 / 12.0) -> stays OPEN (does NOT auto-close!)
+    tick_up = PaperBroker.evaluate_price_tick(
+        db, cfg, "TIA_USDT", 13.5, high=13.6, low=11.8, now=now + timedelta(minutes=60)
+    )
+    assert tick_up["hit_tp"] == 0
+    db.refresh(pos)
+    assert pos.status == "OPEN"
+
+    # 5. Price pulls back to profit-locked SL (11.2) -> closes as TRAILING_TP -> TradeSetup HIT_TP (WIN!)
+    tick_trail = PaperBroker.evaluate_price_tick(
+        db, cfg, "TIA_USDT", 11.15, high=13.0, low=11.1, now=now + timedelta(minutes=75)
+    )
+    assert tick_trail["hit_tp"] == 1
+    db.refresh(pos)
+    db.refresh(setup)
+    assert pos.status == "CLOSED"
+    assert pos.close_reason == "TRAILING_TP"
+    assert float(pos.realized_pnl_usdt) > 0
+    assert setup.status == "HIT_TP"
+
+
+

@@ -608,6 +608,26 @@ function fmtPrice(val) {
   return num.toLocaleString("en-US", { maximumFractionDigits: 10 });
 }
 
+function getSetupTpRunnerState(setup) {
+  const origTp = Number(setup?.take_profit || 0);
+  const hist = Array.isArray(setup?.status_history) ? setup.status_history : [];
+  for (let i = hist.length - 1; i >= 0; i -= 1) {
+    const ev = hist[i];
+    if (!ev || typeof ev !== "object") continue;
+    const evName = String(ev.event || "").toUpperCase();
+    if (evName === "AI_REMOVE_TP") {
+      return { mode: "REMOVED", effectiveTp: null, originalTp: origTp, at: ev.at || null };
+    }
+    if (evName === "AI_EXTEND_TP") {
+      const ntp = Number(ev.new_take_profit || 0);
+      if (Number.isFinite(ntp) && ntp > 0) {
+        return { mode: "EXTENDED", effectiveTp: ntp, originalTp: origTp, at: ev.at || null };
+      }
+    }
+  }
+  return { mode: "NORMAL", effectiveTp: origTp, originalTp: origTp, at: null };
+}
+
 function statusBadge(setupOrStatus, manualActionAt = null) {
   const s =
     setupOrStatus && typeof setupOrStatus === "object"
@@ -648,6 +668,14 @@ function statusBadge(setupOrStatus, manualActionAt = null) {
   if (s.sl_bep_price && st !== "BEP") {
     const bepAtStr = s.sl_bep_at ? formatJakartaDateTime(s.sl_bep_at) : "-";
     tags.push(`<span class="badge badge-bep" title="SL dipindah ke BEP (${fmtPrice(s.sl_bep_price)}) pada ${escapeHtml(bepAtStr)}">SL-BEP</span>`);
+  }
+  const tpRunner = getSetupTpRunnerState(s);
+  if (tpRunner.mode === "REMOVED") {
+    const atStr = tpRunner.at ? formatJakartaDateTime(tpRunner.at) : "-";
+    tags.push(`<span class="badge badge-tp-runner" title="TP dilepas oleh AI Position Manager (${escapeHtml(atStr)}) — posisi dikawal Trailing Stop (Plan TP awal: ${fmtPrice(tpRunner.originalTp)})">TP OPEN &bull; TRAILING</span>`);
+  } else if (tpRunner.mode === "EXTENDED") {
+    const atStr = tpRunner.at ? formatJakartaDateTime(tpRunner.at) : "-";
+    tags.push(`<span class="badge badge-tp-runner" title="TP diperpanjang oleh AI ke ${fmtPrice(tpRunner.effectiveTp)} (${escapeHtml(atStr)})">TP EXT: ${fmtPrice(tpRunner.effectiveTp)}</span>`);
   }
   return `<div style="display:flex; flex-wrap:wrap; gap:4px;">${tags.join("")}</div>`;
 }
@@ -2355,7 +2383,14 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
       const dirBadge = s.decision === "LONG" ? "badge-long" : "badge-short";
       const meLine = s.manual_entry_price ? `<div class="text-accent">ME: ${fmtPrice(s.manual_entry_price)}</div>` : "";
       const bepLine = s.sl_bep_price ? `<div class="text-bep">SL-BEP: ${fmtPrice(s.sl_bep_price)}</div>` : "";
-      const tpMs = computeSetupTpMilestone(s);
+      const tpRunner = getSetupTpRunnerState(s);
+      let tpRowHtml = `<div class="text-green">TP: ${fmtPrice(s.take_profit)}</div>`;
+      if (tpRunner.mode === "REMOVED") {
+        tpRowHtml = `<div class="text-green"><b>TP: Open (Trailing)</b></div><div class="subtitle-sm" title="Target TP awal sebelum dilepas AI">TP Awal: ${fmtPrice(tpRunner.originalTp)}</div>`;
+      } else if (tpRunner.mode === "EXTENDED") {
+        tpRowHtml = `<div class="text-green"><b>TP: ${fmtPrice(tpRunner.effectiveTp)} (Ext)</b></div><div class="subtitle-sm" title="Target TP awal sebelum diperpanjang AI">TP Awal: ${fmtPrice(tpRunner.originalTp)}</div>`;
+      }
+      const tpMs = tpRunner.mode === "REMOVED" ? null : computeSetupTpMilestone(s);
       const tpMsLine = tpMs
         ? `<div class="text-amber subtitle-sm" title="Target ${tpMs.pct}% menuju TP (saran pindah SL ke BEP)">TP ${tpMs.pct}%: ${fmtPrice(tpMs.price)}</div>`
         : "";
@@ -2462,7 +2497,7 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
             ${meLine}
             <div class="text-red">SL: ${fmtPrice(s.stop_loss)}</div>
             ${bepLine}
-            <div class="text-green">TP: ${fmtPrice(s.take_profit)}</div>
+            ${tpRowHtml}
             ${tpMsLine}
             ${closeLine}
           </td>
@@ -2845,7 +2880,15 @@ function buildSetupPositionBox(setup) {
     Number(setup.manual_entry_price) > 0;
   const entry = Number(hasManual ? setup.manual_entry_price : setup.entry_price);
   const sl = Number(setup.stop_loss);
-  const tp = Number(setup.take_profit);
+  const tpRunner = getSetupTpRunnerState(setup);
+  const baseTp = tpRunner.mode === "EXTENDED" && tpRunner.effectiveTp ? tpRunner.effectiveTp : Number(setup.take_profit);
+  let tp = baseTp;
+  if (tpRunner.mode === "REMOVED" && state.chartCandles.length) {
+    const lastClose = Number(state.chartCandles[state.chartCandles.length - 1]?.close || 0);
+    if (Number.isFinite(lastClose) && lastClose > 0) {
+      tp = side === "LONG" ? Math.max(baseTp, lastClose) : Math.min(baseTp, lastClose);
+    }
+  }
   if (!Number.isFinite(entry) || !Number.isFinite(sl) || !Number.isFinite(tp)) return null;
 
   const activeStatuses = new Set(["OPEN", "ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN"]);
@@ -2881,6 +2924,8 @@ function buildSetupPositionBox(setup) {
     entry: roundPositionPrice(entry),
     sl: roundPositionPrice(sl),
     tp: roundPositionPrice(tp),
+    tpRunnerMode: tpRunner.mode,
+    originalTp: roundPositionPrice(tpRunner.originalTp),
     startIdx,
     endIdx,
   };
@@ -3046,15 +3091,23 @@ function renderPositionOverlay() {
     const isActive = active && active.id === pos.id;
     const isReadonly = state.drawMode !== "draw";
     const entryTag = pos.isSetupBox ? (pos.isManualEntry ? `${pos.side} (M)` : `${pos.side} (AI)`) : pos.side;
+    const isTpRemoved = pos.tpRunnerMode === "REMOVED";
+    const isTpExtended = pos.tpRunnerMode === "EXTENDED";
+    const tpLabelText = isTpRemoved
+      ? `TP OPEN (TRAILING) • Plan ${formatPositionPrice(pos.originalTp || pos.tp)}`
+      : isTpExtended
+      ? `TP (EXT) ${formatPositionPrice(pos.tp)} (+${tpPct}% | ${rr}R)`
+      : `TP ${formatPositionPrice(pos.tp)} (+${tpPct}% | ${rr}R)`;
+    const rrBadgeText = isTpRemoved ? "TRAILING RUNNER" : `R:R 1 : ${rr}`;
 
     html.push(`
-      <div class="pos-box${isActive && !isReadonly ? " active" : ""}${isReadonly ? " readonly" : ""}" data-pos-id="${pos.id}" data-pos-handle="move" style="left:${left}px;top:${topY}px;width:${width}px;height:${boxH}px;">
-        <div class="pos-zone-profit" style="top:${profitTop}px;height:${profitH}px;"></div>
+      <div class="pos-box${isActive && !isReadonly ? " active" : ""}${isReadonly ? " readonly" : ""}${isTpRemoved ? " is-tp-open" : ""}" data-pos-id="${pos.id}" data-pos-handle="move" style="left:${left}px;top:${topY}px;width:${width}px;height:${boxH}px;">
+        <div class="pos-zone-profit${isTpRemoved ? " is-open-runner" : ""}" style="top:${profitTop}px;height:${profitH}px;"></div>
         <div class="pos-zone-loss" style="top:${lossTop}px;height:${lossH}px;"></div>
-        <div class="pos-rr-hover-badge">R:R 1 : ${rr}</div>
+        <div class="pos-rr-hover-badge">${rrBadgeText}</div>
         <div class="pos-handle pos-handle-tp" data-pos-id="${pos.id}" data-pos-handle="tp" style="top:${relTp}px;">
           <span class="pos-dot"></span>
-          <span class="pos-label pos-label-tp">TP ${formatPositionPrice(pos.tp)} (+${tpPct}% | ${rr}R)</span>
+          <span class="pos-label pos-label-tp">${tpLabelText}</span>
         </div>
         <div class="pos-handle pos-handle-entry" data-pos-id="${pos.id}" data-pos-handle="entry" style="top:${relEntry}px;">
           <span class="pos-dot"></span>
@@ -3190,16 +3243,51 @@ function syncSetupPriceLines() {
       lineStyle: LightweightCharts.LineStyle.Solid,
       axisLabelVisible: true,
       title: "STOP LOSS",
-    }),
-    state.candleSeries.createPriceLine({
-      price: setup.take_profit,
-      color: "#16a34a",
-      lineWidth: 2,
-      lineStyle: LightweightCharts.LineStyle.Solid,
-      axisLabelVisible: true,
-      title: "TAKE PROFIT",
     })
   );
+  const tpRunner = getSetupTpRunnerState(setup);
+  if (tpRunner.mode === "REMOVED") {
+    nextLines.push(
+      state.candleSeries.createPriceLine({
+        price: setup.take_profit,
+        color: "#6b7280",
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: "TP AWAL (DILEPAS • TRAILING)",
+      })
+    );
+  } else if (tpRunner.mode === "EXTENDED" && tpRunner.effectiveTp) {
+    nextLines.push(
+      state.candleSeries.createPriceLine({
+        price: setup.take_profit,
+        color: "#6b7280",
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: "TP AWAL",
+      }),
+      state.candleSeries.createPriceLine({
+        price: tpRunner.effectiveTp,
+        color: "#16a34a",
+        lineWidth: 2,
+        lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true,
+        title: "TAKE PROFIT (EXT)",
+      })
+    );
+  } else {
+    nextLines.push(
+      state.candleSeries.createPriceLine({
+        price: setup.take_profit,
+        color: "#16a34a",
+        lineWidth: 2,
+        lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true,
+        title: "TAKE PROFIT",
+      })
+    );
+  }
   if (
     setup.sl_bep_price !== null &&
     setup.sl_bep_price !== undefined &&
@@ -3484,7 +3572,13 @@ function selectSetup(setup) {
   document.getElementById("d-sl").textContent = setup.sl_bep_price
     ? `${fmtPrice(setup.stop_loss)} (BEP: ${fmtPrice(setup.sl_bep_price)})`
     : fmtPrice(setup.stop_loss);
-  document.getElementById("d-tp").textContent = fmtPrice(setup.take_profit);
+  const tpRunnerDetail = getSetupTpRunnerState(setup);
+  document.getElementById("d-tp").textContent =
+    tpRunnerDetail.mode === "REMOVED"
+      ? `Open / Trailing (Plan awal: ${fmtPrice(tpRunnerDetail.originalTp)})`
+      : tpRunnerDetail.mode === "EXTENDED" && tpRunnerDetail.effectiveTp
+      ? `${fmtPrice(tpRunnerDetail.effectiveTp)} (Ext • Plan awal: ${fmtPrice(tpRunnerDetail.originalTp)})`
+      : fmtPrice(setup.take_profit);
   const dTp50Row = document.getElementById("d-tp50-row");
   const dTp50Label = document.getElementById("d-tp50-label");
   const dTp50Val = document.getElementById("d-tp50");

@@ -332,14 +332,34 @@
 
     <!-- Paper Positions (Full Width) -->
     <section class="auto-card">
-      <h3>
-        <span>📄 Paper Trading Positions</span>
-        <button id="btnResetPaper" class="btn btn-secondary" type="button">Reset Paper Account</button>
-      </h3>
+      <div class="table-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h3 style="margin:0;">📄 Paper Trading Positions</h3>
+          <span id="paperTotalBadge" class="badge-pill badge-muted">0 posisi</span>
+        </div>
+        <div class="filters-row" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <input id="filterPaperSymbol" list="decisionSymbolList" type="text" placeholder="Filter Pair (mis. SOL)" style="padding:6px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12.5px;min-width:140px;" />
+          <select id="filterPaperDirection" style="padding:6px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12.5px;">
+            <option value="">Semua Arah</option>
+            <option value="LONG">LONG</option>
+            <option value="SHORT">SHORT</option>
+          </select>
+          <select id="filterPaperStatus" style="padding:6px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12.5px;">
+            <option value="">Semua Status</option>
+            <option value="PENDING">PENDING</option>
+            <option value="OPEN">OPEN</option>
+            <option value="PARTIAL">PARTIAL</option>
+            <option value="CLOSED">CLOSED</option>
+            <option value="CANCELED">CANCELED</option>
+          </select>
+          <button id="btnResetPaperFilter" class="btn btn-secondary" type="button" style="padding:6px 10px;font-size:12px;">Reset Filter</button>
+          <button id="btnResetPaper" class="btn btn-secondary" type="button">Reset Paper Account</button>
+        </div>
+      </div>
       <div class="auto-table-wrap">
         <table class="auto-table paper-table">
           <thead>
-            <tr><th>ID</th><th>Symbol</th><th>Dir</th><th>Status</th><th>Size / Margin / Risk</th><th>Entry / Mark</th><th>SL / TP</th><th>uPnL / rPnL</th><th>Aksi</th></tr>
+            <tr><th>ID</th><th>Symbol</th><th>Direction (Arah)</th><th>Status</th><th>Size / Margin / Risk</th><th>Entry / Mark</th><th>SL / TP</th><th>Unrealized / Realized PnL</th><th>Aksi</th></tr>
           </thead>
           <tbody id="paperPositionsBody"><tr><td colspan="9" style="color:var(--muted);">Belum ada posisi paper.</td></tr></tbody>
         </table>
