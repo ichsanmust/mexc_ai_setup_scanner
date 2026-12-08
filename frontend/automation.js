@@ -101,7 +101,23 @@ async function apiFetch(url, options = {}) {
     throw new Error("Unauthorized");
   }
   const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+  if (!resp.ok) {
+    let errMsg = `HTTP ${resp.status}`;
+    if (typeof data.detail === "string" && data.detail.trim()) {
+      errMsg = data.detail;
+    } else if (Array.isArray(data.detail) && data.detail.length > 0) {
+      errMsg = data.detail
+        .map((e) => {
+          const field = Array.isArray(e?.loc) ? e.loc.filter((x) => x !== "body").join(".") : "";
+          const msg = e?.msg || JSON.stringify(e);
+          return field ? `${field}: ${msg}` : msg;
+        })
+        .join(" | ");
+    } else if (data.detail && typeof data.detail === "object") {
+      errMsg = data.detail.message || JSON.stringify(data.detail);
+    }
+    throw new Error(errMsg);
+  }
   return data;
 }
 

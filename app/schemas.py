@@ -956,7 +956,7 @@ class AutomationConfigUpdate(BaseModel):
     """Partial update payload for automation_config."""
 
     enabled: Optional[bool] = None
-    mode: Optional[Literal["OFF", "PAPER", "SEMI_AUTO", "LIVE"]] = None
+    mode: Optional[Literal["OFF", "PAPER", "SEMI_AUTO", "SEMI_AUTO_LIVE", "LIVE"]] = None
     max_open_positions: Optional[int] = Field(default=None, ge=1, le=20)
     max_same_direction: Optional[int] = Field(default=None, ge=1, le=20)
     max_daily_loss_pct: Optional[float] = Field(default=None, ge=0.0, le=50.0)
