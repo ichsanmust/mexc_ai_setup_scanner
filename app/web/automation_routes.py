@@ -33,6 +33,7 @@ from ..automation.telegram_bot import (
     emergency_close_all_positions,
     handle_telegram_update,
     reject_pending_decision,
+    sync_web_decision_to_telegram,
 )
 from ..core.runtime_settings import resolve_runtime_settings
 from ..core.telegram_notifier import send_telegram_message
@@ -682,21 +683,31 @@ def prune_ai_decision_logs(
 
 
 @router.post("/decisions/{decision_id}/approve")
-def approve_ai_decision(decision_id: int, db: Session = Depends(get_db)):
-    """Approve a PENDING_APPROVAL AI decision (SEMI_AUTO mode)."""
+async def approve_ai_decision(decision_id: int, db: Session = Depends(get_db)):
+    """Approve a PENDING_APPROVAL AI decision (SEMI_AUTO mode) and sync to Telegram."""
     try:
-        return approve_pending_decision(db, decision_id, approver="dashboard")
+        res = approve_pending_decision(db, decision_id, approver="dashboard")
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    try:
+        await sync_web_decision_to_telegram(db, decision_id, verb="APPROVE", result=res)
+    except Exception:
+        pass
+    return res
 
 
 @router.post("/decisions/{decision_id}/reject")
-def reject_ai_decision(decision_id: int, db: Session = Depends(get_db)):
-    """Reject a PENDING_APPROVAL AI decision (SEMI_AUTO mode)."""
+async def reject_ai_decision(decision_id: int, db: Session = Depends(get_db)):
+    """Reject a PENDING_APPROVAL AI decision (SEMI_AUTO mode) and sync to Telegram."""
     try:
-        return reject_pending_decision(db, decision_id, rejector="dashboard")
+        res = reject_pending_decision(db, decision_id, rejector="dashboard")
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    try:
+        await sync_web_decision_to_telegram(db, decision_id, verb="REJECT", result=res)
+    except Exception:
+        pass
+    return res
 
 
 @router.post("/close-all")

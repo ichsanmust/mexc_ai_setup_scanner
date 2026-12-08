@@ -474,7 +474,14 @@ async def send_semi_auto_approval_prompt(
         if resp.is_error:
             return False, f"HTTP {resp.status_code}: {resp.text[:200]}"
         data = resp.json()
-        return (True, "OK") if data.get("ok") else (False, str(data.get("description") or "Telegram error"))
+        if data.get("ok"):
+            msg_id = ((data.get("result") or {}).get("message_id")) if isinstance(data, dict) else None
+            if msg_id is not None:
+                snap = dict(decision_log.input_snapshot_json or {}) if isinstance(decision_log.input_snapshot_json, dict) else {}
+                snap["_telegram_prompt"] = {"chat_id": target, "message_id": msg_id}
+                decision_log.input_snapshot_json = snap
+            return True, "OK"
+        return False, str(data.get("description") or "Telegram error")
     except Exception as exc:
         return False, str(exc)[:200]
     finally:
@@ -503,7 +510,76 @@ async def notify_pending_approval_if_enabled(
     if log_row is None or log_row.execution_status != "PENDING_APPROVAL":
         return False, "Decision tidak berstatus PENDING_APPROVAL"
 
-    return await send_semi_auto_approval_prompt(token, chat_id, log_row, client=client)
+    ok, msg = await send_semi_auto_approval_prompt(token, chat_id, log_row, client=client)
+    if ok:
+        try:
+            db.add(log_row)
+            db.commit()
+        except Exception as exc:
+            log.debug("Failed to persist _telegram_prompt metadata: %s", exc)
+    return ok, msg
+
+
+async def sync_web_decision_to_telegram(
+    db: Session,
+    decision_id: int,
+    *,
+    verb: str,
+    result: dict[str, Any],
+    client: Optional[httpx.AsyncClient] = None,
+) -> None:
+    """When approved/rejected via Web UI, clear the inline buttons in Telegram and send a status confirmation."""
+    rt_cfg = resolve_runtime_settings(db)
+    if not rt_cfg.get("telegram_enabled"):
+        return
+    token = str(rt_cfg.get("telegram_bot_token") or "").strip()
+    chat_id = str(rt_cfg.get("telegram_chat_id") or "").strip()
+    if not token or not chat_id:
+        return
+
+    log_row = db.get(AIDecisionLog, int(decision_id))
+    prompt_meta = {}
+    if log_row is not None and isinstance(log_row.input_snapshot_json, dict):
+        pm = log_row.input_snapshot_json.get("_telegram_prompt")
+        if isinstance(pm, dict):
+            prompt_meta = pm
+
+    own_client = False
+    if client is None:
+        client = httpx.AsyncClient(timeout=httpx.Timeout(10.0))
+        own_client = True
+    try:
+        msg_id = prompt_meta.get("message_id")
+        msg_chat = str(prompt_meta.get("chat_id") or chat_id).strip()
+        if msg_id and msg_chat:
+            try:
+                await client.post(
+                    f"{TELEGRAM_API_BASE}/bot{token}/editMessageReplyMarkup",
+                    json={
+                        "chat_id": msg_chat,
+                        "message_id": msg_id,
+                        "reply_markup": {"inline_keyboard": []},
+                    },
+                )
+            except Exception as exc:
+                log.debug("editMessageReplyMarkup from web sync failed: %s", exc)
+
+        verb_u = str(verb or "").strip().upper()
+        exec_st = str(result.get("execution_status") or "").upper()
+        if verb_u == "APPROVE" and exec_st == "EXECUTED":
+            header = "✅ <b>APPROVED (Web)</b>"
+        elif verb_u == "REJECT" and exec_st == "REJECTED":
+            header = "❌ <b>REJECTED (Web)</b>"
+        else:
+            header = f"ℹ️ <b>{html_escape(exec_st or verb_u)} (Web)</b>"
+        body = html_escape(str(result.get("message") or f"Keputusan #{decision_id} -> {exec_st}"))
+        try:
+            await send_telegram_message(token, chat_id, f"{header}\n{body}")
+        except Exception as exc:
+            log.debug("send_telegram_message from web sync failed: %s", exc)
+    finally:
+        if own_client:
+            await client.aclose()
 
 
 async def process_telegram_polling_updates(
