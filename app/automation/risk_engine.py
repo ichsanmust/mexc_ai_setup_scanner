@@ -48,6 +48,10 @@ class PositionActionRiskRequest:
     last_action_at: Optional[datetime] = None
     severe_invalidation: bool = False
     partial_close_pct: Optional[float] = None
+    current_take_profit: Optional[float] = None
+    new_take_profit: Optional[float] = None
+    remove_take_profit: bool = False
+    move_sl_to_bep: bool = False
 
 
 @dataclass
@@ -68,6 +72,70 @@ class RiskCheckResult:
             "clamped_multiplier": self.clamped_multiplier,
             "triggered_circuit_event": self.triggered_circuit_event,
         }
+
+
+def _is_sl_at_bep_or_profit(direction: str, entry_price: float, sl_price: float) -> bool:
+    if entry_price <= 0:
+        return False
+    if direction == "LONG":
+        return sl_price >= entry_price * 0.9995
+    return sl_price <= entry_price * 1.0005
+
+
+def _validate_tp_runner_change(
+    direction: str,
+    req: PositionActionRiskRequest,
+    effective_sl: float,
+) -> Optional[RiskCheckResult]:
+    """Enforce hard guardrail: extending or removing TP is ONLY allowed when SL is at BEP or in profit."""
+    if not req.remove_take_profit and req.new_take_profit is None:
+        return None
+    if not _is_sl_at_bep_or_profit(direction, req.entry_price, effective_sl):
+        return RiskCheckResult(
+            allowed=False,
+            reject_code="TP_CHANGE_REQUIRES_BEP_SL",
+            reason=(
+                "Melepas/memperpanjang TP ditolak: Stop Loss harus sudah berada di BEP "
+                "atau area profit terlebih dahulu (anti-serakah)."
+            ),
+        )
+    if not req.remove_take_profit and req.new_take_profit is not None:
+        ntp = float(req.new_take_profit)
+        if ntp <= 0:
+            return RiskCheckResult(
+                allowed=False,
+                reject_code="INVALID_NEW_TP",
+                reason="new_take_profit harus > 0 (atau gunakan remove_take_profit=true untuk melepas TP)",
+            )
+        cur_tp = float(req.current_take_profit or 0.0)
+        cur_px = float(req.current_price or 0.0)
+        if direction == "LONG":
+            if cur_px > 0 and ntp <= cur_px:
+                return RiskCheckResult(
+                    allowed=False,
+                    reject_code="INVALID_NEW_TP",
+                    reason=f"TP LONG baru ({ntp:g}) harus di atas harga market saat ini ({cur_px:g})",
+                )
+            if cur_tp > 0 and ntp <= cur_tp:
+                return RiskCheckResult(
+                    allowed=False,
+                    reject_code="TP_EXTEND_ONLY",
+                    reason=f"TP LONG baru ({ntp:g}) harus lebih tinggi dari TP saat ini ({cur_tp:g})",
+                )
+        else:
+            if cur_px > 0 and ntp >= cur_px:
+                return RiskCheckResult(
+                    allowed=False,
+                    reject_code="INVALID_NEW_TP",
+                    reason=f"TP SHORT baru ({ntp:g}) harus di bawah harga market saat ini ({cur_px:g})",
+                )
+            if cur_tp > 0 and ntp >= cur_tp:
+                return RiskCheckResult(
+                    allowed=False,
+                    reject_code="TP_EXTEND_ONLY",
+                    reason=f"TP SHORT baru ({ntp:g}) harus lebih rendah dari TP saat ini ({cur_tp:g})",
+                )
+    return None
 
 
 def _next_utc_midnight(ref: datetime) -> datetime:
@@ -384,6 +452,9 @@ class HardRiskEngine:
                         reject_code="SL_CROSSED_MARKET",
                         reason=f"SL SHORT baru ({req.new_stop_loss:g}) melewati harga market ({req.current_price:g})",
                     )
+            tp_err = _validate_tp_runner_change(direction, req, float(req.new_stop_loss))
+            if tp_err is not None:
+                return tp_err
             return RiskCheckResult(allowed=True, reason="MOVE_SL valid (SL diperketat)")
 
         if action == "CLOSE_NOW":
@@ -414,6 +485,10 @@ class HardRiskEngine:
                     reject_code="INVALID_PARTIAL_PCT",
                     reason=f"Persentase PARTIAL_CLOSE harus di antara 0 dan 100 (diterima: {pct})",
                 )
+            eff_sl = req.entry_price if req.move_sl_to_bep else req.current_stop_loss
+            tp_err = _validate_tp_runner_change(direction, req, float(eff_sl))
+            if tp_err is not None:
+                return tp_err
             return RiskCheckResult(allowed=True, reason=f"PARTIAL_CLOSE {pct:g}% diizinkan")
 
         return RiskCheckResult(allowed=False, reject_code="UNHANDLED_ACTION", reason=f"Aksi tidak dikenali: {action}")

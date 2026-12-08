@@ -318,6 +318,8 @@ class ExecutionRouter:
         action: str,
         mark_price: float,
         new_stop_loss: Optional[float] = None,
+        new_take_profit: Optional[float] = None,
+        remove_take_profit: bool = False,
         partial_close_pct: Optional[float] = None,
         move_sl_to_bep: bool = False,
         severe_invalidation: bool = False,
@@ -365,6 +367,10 @@ class ExecutionRouter:
             last_action_at=pos.last_action_at,
             severe_invalidation=severe_invalidation,
             partial_close_pct=partial_close_pct,
+            current_take_profit=float(pos.take_profit or 0.0),
+            new_take_profit=new_take_profit,
+            remove_take_profit=bool(remove_take_profit),
+            move_sl_to_bep=bool(move_sl_to_bep),
         )
         risk_res = HardRiskEngine.evaluate_position_action(cfg, req, now=ref_now)
 
@@ -464,6 +470,8 @@ class ExecutionRouter:
                 "action": act,
                 "mark_price": float(mark_price),
                 "new_stop_loss": float(new_stop_loss) if new_stop_loss is not None else None,
+                "new_take_profit": float(new_take_profit) if new_take_profit is not None else None,
+                "remove_take_profit": bool(remove_take_profit),
                 "partial_close_pct": float(partial_close_pct) if partial_close_pct is not None else None,
                 "move_sl_to_bep": bool(move_sl_to_bep),
             }
@@ -523,6 +531,14 @@ class ExecutionRouter:
                 notes=reasoning,
                 now=ref_now,
             )
+            if remove_take_profit:
+                PaperBroker.update_take_profit(
+                    db, pos.id, 0.0, idempotency_key=f"{idem_key}:rmtp", notes=reasoning, now=ref_now
+                )
+            elif new_take_profit is not None:
+                PaperBroker.update_take_profit(
+                    db, pos.id, float(new_take_profit), idempotency_key=f"{idem_key}:exttp", notes=reasoning, now=ref_now
+                )
         elif act == "MOVE_SL":
             PaperBroker.move_stop_loss(
                 db,
@@ -532,6 +548,14 @@ class ExecutionRouter:
                 notes=reasoning,
                 now=ref_now,
             )
+            if remove_take_profit:
+                PaperBroker.update_take_profit(
+                    db, pos.id, 0.0, idempotency_key=f"{idem_key}:rmtp", notes=reasoning, now=ref_now
+                )
+            elif new_take_profit is not None:
+                PaperBroker.update_take_profit(
+                    db, pos.id, float(new_take_profit), idempotency_key=f"{idem_key}:exttp", notes=reasoning, now=ref_now
+                )
         elif act == "CLOSE_NOW":
             PaperBroker.close_position(
                 db,

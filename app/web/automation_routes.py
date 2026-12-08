@@ -210,6 +210,7 @@ def get_paper_summary(db: Session = Depends(get_db)):
 def list_paper_positions(
     status_filter: Optional[str] = Query(default=None, alias="status"),
     symbol: Optional[str] = Query(default=None),
+    direction: Optional[str] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
@@ -219,7 +220,10 @@ def list_paper_positions(
     if status_filter:
         q = q.filter(PaperPosition.status == status_filter.strip().upper())
     if symbol:
-        q = q.filter(PaperPosition.symbol == symbol.strip().upper())
+        sym_q = symbol.strip().upper()
+        q = q.filter(PaperPosition.symbol.ilike(f"%{sym_q}%"))
+    if direction:
+        q = q.filter(PaperPosition.direction == direction.strip().upper())
     total = q.count()
     rows = (
         q.order_by(desc(PaperPosition.created_at), desc(PaperPosition.id))

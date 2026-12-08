@@ -41,6 +41,14 @@ def _is_bep_stop(direction: str, entry_price: float, stop_loss: float) -> bool:
     return stop_loss <= entry_price * 1.001
 
 
+def _is_profit_lock_stop(direction: str, entry_price: float, stop_loss: float) -> bool:
+    if entry_price <= 0:
+        return False
+    if direction == "LONG":
+        return stop_loss >= entry_price * 1.003
+    return stop_loss <= entry_price * 0.997
+
+
 class PaperBroker:
     """Deterministic virtual exchange engine for Shadow / Paper Trading mode."""
 
@@ -359,6 +367,73 @@ class PaperBroker:
         return pos
 
     @staticmethod
+    def update_take_profit(
+        db: Session,
+        position_id: int,
+        new_take_profit: float,
+        *,
+        idempotency_key: Optional[str] = None,
+        notes: Optional[str] = None,
+        now: Optional[datetime] = None,
+    ) -> PaperPosition:
+        """Extend Take Profit to a further target, or set 0.0 to remove TP (Open Trailing Runner)."""
+        pos = db.get(PaperPosition, position_id)
+        if pos is None:
+            raise ValueError(f"PaperPosition #{position_id} tidak ditemukan")
+        if pos.status not in ACTIVE_PAPER_STATUSES:
+            raise ValueError(f"PaperPosition #{position_id} tidak aktif (status={pos.status})")
+
+        if idempotency_key:
+            dup = db.query(PaperOrder).filter(PaperOrder.idempotency_key == idempotency_key).first()
+            if dup is not None:
+                return pos
+
+        ref_now = now or utcnow()
+        old_tp = float(pos.take_profit or 0.0)
+        target_tp = max(0.0, float(new_take_profit or 0.0))
+        is_remove = target_tp <= 0.0
+        pos.take_profit = _d8(target_tp)
+        pos.last_action_at = ref_now
+        pos.updated_at = ref_now
+
+        act_name = "REMOVE_TP" if is_remove else "EXTEND_TP"
+        default_note = (
+            f"TP dilepas (Open Trailing Runner, sebelumnya {old_tp:g})"
+            if is_remove
+            else f"TP diperpanjang {old_tp:g} -> {target_tp:g}"
+        )
+        db.add(
+            PaperOrder(
+                position_id=pos.id,
+                setup_id=pos.setup_id,
+                idempotency_key=idempotency_key,
+                symbol=pos.symbol,
+                action=act_name,
+                order_type="TP_UPDATE",
+                side="UPDATE_TP",
+                qty=_d8(0.0),
+                requested_price=_d8(target_tp),
+                fill_price=_d8(target_tp),
+                slippage_pct=Decimal("0"),
+                fee_usdt=_d8(0.0),
+                realized_pnl_usdt=_d8(0.0),
+                status="FILLED",
+                notes=notes or default_note,
+                created_at=ref_now,
+            )
+        )
+        sync_setup_from_paper_position(
+            db,
+            pos,
+            tp_updated=True,
+            event_note=notes or default_note,
+            now=ref_now,
+        )
+        db.commit()
+        db.refresh(pos)
+        return pos
+
+    @staticmethod
     def close_position(
         db: Session,
         config: AutomationConfig,
@@ -531,16 +606,23 @@ class PaperBroker:
 
             # Active OPEN / PARTIAL position
             sl = float(pos.stop_loss)
-            tp = float(pos.take_profit)
+            tp = float(pos.take_profit or 0.0)
             entry_px = float(pos.avg_entry_price or pos.requested_entry_price)
 
             sl_hit = (pos.direction == "LONG" and lo <= sl) or (pos.direction == "SHORT" and hi >= sl)
-            tp_hit = (pos.direction == "LONG" and hi >= tp) or (pos.direction == "SHORT" and lo <= tp)
+            tp_hit = tp > 0 and ((pos.direction == "LONG" and hi >= tp) or (pos.direction == "SHORT" and lo <= tp))
 
             # Conservative ordering: SL evaluated before TP if both touched in same candle
             if sl_hit:
-                is_bep = _is_bep_stop(pos.direction, entry_px, sl)
-                reason = "BEP" if is_bep else "HIT_SL"
+                if _is_profit_lock_stop(pos.direction, entry_px, sl):
+                    reason = "TRAILING_TP"
+                    stat_key = "hit_tp"
+                elif _is_bep_stop(pos.direction, entry_px, sl):
+                    reason = "BEP"
+                    stat_key = "hit_bep"
+                else:
+                    reason = "HIT_SL"
+                    stat_key = "hit_sl"
                 PaperBroker.close_position(
                     db,
                     config,
@@ -552,7 +634,7 @@ class PaperBroker:
                     notes=f"Paper {reason} triggered @ {sl:g}",
                     now=ref_now,
                 )
-                stats["hit_bep" if is_bep else "hit_sl"] += 1
+                stats[stat_key] += 1
             elif tp_hit:
                 PaperBroker.close_position(
                     db,

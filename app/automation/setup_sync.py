@@ -97,7 +97,7 @@ def sync_setup_skipped_by_ai(
 
 def _map_paper_close_to_setup_status(pos: PaperPosition) -> str:
     reason = str(pos.close_reason or "").strip().upper()
-    if reason == "HIT_TP":
+    if reason in ("HIT_TP", "TRAILING_TP"):
         return "HIT_TP"
     if reason == "HIT_SL":
         return "HIT_SL"
@@ -118,6 +118,7 @@ def sync_setup_from_paper_position(
     event_note: Optional[str] = None,
     sl_moved: bool = False,
     partial_closed: bool = False,
+    tp_updated: bool = False,
     now: Optional[datetime] = None,
 ) -> Optional[TradeSetup]:
     """Synchronize a linked scanner `TradeSetup` to reflect the current `PaperPosition` lifecycle."""
@@ -152,7 +153,10 @@ def sync_setup_from_paper_position(
 
     if p_status in ("OPEN", "PARTIAL"):
         was_not_entered = setup.status in ("OPEN", "EXTENDED")
-        setup.status = "ENTRY_HIT"
+        if tp_updated:
+            setup.status = "EXTENDED"
+        elif setup.status != "EXTENDED":
+            setup.status = "ENTRY_HIT"
         setup.entry_hit_at = setup.entry_hit_at or pos.opened_at or ref_now
         setup.resolved_at = None
         setup.resolved_price = None
@@ -161,14 +165,25 @@ def sync_setup_from_paper_position(
             pnl_pct = compute_pnl_pct(
                 decision=setup.decision,
                 entry=entry_px,
-                tp=tp_px,
+                tp=float(setup.take_profit),
                 sl=sl_px,
                 price=mark_px,
             )
             if pnl_pct is not None:
                 setup.unrealized_pnl_pct = Decimal(f"{pnl_pct:.4f}")
 
-        if sl_moved:
+        if tp_updated:
+            is_removed = float(pos.take_profit or 0.0) <= 0.0
+            _append_history(
+                setup,
+                event="AI_REMOVE_TP" if is_removed else "AI_EXTEND_TP",
+                status=setup.status,
+                price=mark_px or entry_px,
+                note=f"[AI Position Manager] {event_note or ('TP dilepas — Open Trailing Runner' if is_removed else f'TP diperpanjang ke {tp_px:g}')}"[:400],
+                now=ref_now,
+                extra={"new_take_profit": 0.0 if is_removed else round(tp_px, 8)},
+            )
+        elif sl_moved:
             setup.sl_bep_price = Decimal(f"{sl_px:.8f}")
             setup.sl_bep_at = ref_now
             _append_history(

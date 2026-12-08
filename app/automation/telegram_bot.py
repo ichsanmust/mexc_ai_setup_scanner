@@ -168,6 +168,14 @@ def approve_pending_decision(
                 PaperBroker.move_stop_loss(
                     db, pos.id, float(new_sl), idempotency_key=idem, notes=note, now=now
                 )
+                if params.get("remove_take_profit"):
+                    PaperBroker.update_take_profit(
+                        db, pos.id, 0.0, idempotency_key=f"{idem}:rmtp", notes=note, now=now
+                    )
+                elif params.get("new_take_profit") is not None:
+                    PaperBroker.update_take_profit(
+                        db, pos.id, float(params["new_take_profit"]), idempotency_key=f"{idem}:exttp", notes=note, now=now
+                    )
         elif act == "PARTIAL_CLOSE":
             pct = float(params.get("partial_close_pct") or 50.0)
             if pos.status in ACTIVE_PAPER_STATUSES:
@@ -186,6 +194,14 @@ def approve_pending_decision(
                         PaperBroker.move_stop_loss(
                             db, pos.id, bep_px, notes=f"Auto SL->BEP after approved PARTIAL_CLOSE ({bep_px:g})", now=now
                         )
+                if params.get("remove_take_profit"):
+                    PaperBroker.update_take_profit(
+                        db, pos.id, 0.0, idempotency_key=f"{idem}:rmtp", notes=note, now=now
+                    )
+                elif params.get("new_take_profit") is not None:
+                    PaperBroker.update_take_profit(
+                        db, pos.id, float(params["new_take_profit"]), idempotency_key=f"{idem}:exttp", notes=note, now=now
+                    )
         elif act == "CLOSE_NOW":
             if pos.status in ACTIVE_PAPER_STATUSES:
                 PaperBroker.close_position(
@@ -404,6 +420,10 @@ async def send_semi_auto_approval_prompt(
             detail_parts.append(f"Mark: <code>{float(params['mark_price']):g}</code>")
         if params.get("new_stop_loss") is not None:
             detail_parts.append(f"New SL: <code>{float(params['new_stop_loss']):g}</code>")
+        if params.get("remove_take_profit"):
+            detail_parts.append("TP: <b>Lepas (Trailing Runner)</b>")
+        elif params.get("new_take_profit") is not None:
+            detail_parts.append(f"New TP: <code>{float(params['new_take_profit']):g}</code>")
         if params.get("partial_close_pct") is not None:
             detail_parts.append(f"Partial: <b>{float(params['partial_close_pct']):g}%</b>")
         if params.get("move_sl_to_bep"):

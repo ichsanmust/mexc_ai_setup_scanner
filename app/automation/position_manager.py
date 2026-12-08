@@ -71,6 +71,8 @@ class PositionManagerDecision:
     action: str  # HOLD | PARTIAL_CLOSE | MOVE_SL | CLOSE_NOW
     confidence: float
     new_stop_loss: Optional[float] = None
+    new_take_profit: Optional[float] = None
+    remove_take_profit: bool = False
     partial_close_pct: Optional[float] = None
     move_sl_to_bep: bool = False
     severe_invalidation: bool = False
@@ -87,6 +89,8 @@ class PositionManagerDecision:
             "action": self.action,
             "confidence": round(self.confidence, 2),
             "new_stop_loss": self.new_stop_loss,
+            "new_take_profit": self.new_take_profit,
+            "remove_take_profit": self.remove_take_profit,
             "partial_close_pct": self.partial_close_pct,
             "move_sl_to_bep": self.move_sl_to_bep,
             "severe_invalidation": self.severe_invalidation,
@@ -298,6 +302,8 @@ def _build_pm_response_format() -> dict[str, Any]:
                     },
                     "confidence": {"type": "number"},
                     "new_stop_loss": {"type": ["number", "null"]},
+                    "new_take_profit": {"type": ["number", "null"]},
+                    "remove_take_profit": {"type": "boolean"},
                     "partial_close_pct": {"type": ["number", "null"]},
                     "move_sl_to_bep": {"type": "boolean"},
                     "severe_invalidation": {"type": "boolean"},
@@ -308,6 +314,8 @@ def _build_pm_response_format() -> dict[str, Any]:
                     "action",
                     "confidence",
                     "new_stop_loss",
+                    "new_take_profit",
+                    "remove_take_profit",
                     "partial_close_pct",
                     "move_sl_to_bep",
                     "severe_invalidation",
@@ -349,6 +357,18 @@ def _parse_pm_json(
         except (TypeError, ValueError):
             new_sl = None
 
+    new_tp = parsed.get("new_take_profit")
+    if new_tp is not None:
+        try:
+            new_tp = float(new_tp)
+            if new_tp <= 0:
+                new_tp = None
+        except (TypeError, ValueError):
+            new_tp = None
+    remove_tp = bool(parsed.get("remove_take_profit", False))
+    if remove_tp:
+        new_tp = None
+
     partial_pct = parsed.get("partial_close_pct")
     if partial_pct is not None:
         try:
@@ -366,6 +386,8 @@ def _parse_pm_json(
         action=action,
         confidence=confidence,
         new_stop_loss=new_sl,
+        new_take_profit=new_tp,
+        remove_take_profit=remove_tp,
         partial_close_pct=partial_pct,
         move_sl_to_bep=bool(parsed.get("move_sl_to_bep", False)),
         severe_invalidation=bool(parsed.get("severe_invalidation", False)),
@@ -621,6 +643,8 @@ async def manage_paper_position(
         action=effective_action,
         mark_price=mark_price,
         new_stop_loss=ai_dec.new_stop_loss,
+        new_take_profit=ai_dec.new_take_profit,
+        remove_take_profit=ai_dec.remove_take_profit,
         partial_close_pct=ai_dec.partial_close_pct,
         move_sl_to_bep=ai_dec.move_sl_to_bep,
         severe_invalidation=ai_dec.severe_invalidation,
