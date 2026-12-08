@@ -111,6 +111,7 @@ def get_portfolio_state(db: Session = Depends(get_db)):
 def list_ai_decision_logs(
     decision_type: Optional[str] = Query(default=None),
     symbol: Optional[str] = Query(default=None),
+    position_id: Optional[str] = Query(default=None),
     execution_status: Optional[str] = Query(default=None),
     date_from: Optional[str] = Query(default=None, description="YYYY-MM-DD (inklusif)"),
     date_to: Optional[str] = Query(default=None, description="YYYY-MM-DD (inklusif)"),
@@ -125,6 +126,8 @@ def list_ai_decision_logs(
         q = q.filter(AIDecisionLog.decision_type == decision_type.strip().upper())
     if symbol:
         q = q.filter(AIDecisionLog.symbol.ilike(f"%{symbol.strip().upper()}%"))
+    if position_id:
+        q = q.filter(AIDecisionLog.position_id == position_id.strip())
     if execution_status:
         q = q.filter(AIDecisionLog.execution_status == execution_status.strip().upper())
     if date_from:
@@ -298,6 +301,208 @@ def execute_paper_position_action(
         reasoning=payload.reasoning,
     )
     return outcome.to_dict()
+
+
+@router.get("/paper/positions/{position_id}/audit-chart")
+async def get_paper_position_audit_chart(
+    position_id: int,
+    interval: str = Query(default="Min15"),
+    limit: int = Query(default=250, ge=30, le=500),
+    db: Session = Depends(get_db),
+):
+    """Return candlestick OHLCV + level lines + AI action & execution markers for interactive Audit Chart."""
+    from datetime import timezone
+    from ..scanner.mexc_public import INTERVAL_SECONDS_MAP, MexcPublicClient
+
+    pos = db.get(PaperPosition, position_id)
+    if pos is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"PaperPosition #{position_id} tidak ditemukan")
+
+    allowed_intervals = {"Min1", "Min5", "Min15", "Min60", "Hour4"}
+    eff_interval = interval if interval in allowed_intervals else "Min15"
+    step_sec = INTERVAL_SECONDS_MAP.get(eff_interval, 900)
+
+    def _to_ts(dt: Optional[datetime]) -> int:
+        if dt is None:
+            return int(datetime.now(timezone.utc).timestamp())
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp())
+
+    pos_key = f"paper:{pos.id}"
+    orders = (
+        db.query(PaperOrder)
+        .filter(PaperOrder.position_id == pos.id)
+        .order_by(PaperOrder.created_at.asc(), PaperOrder.id.asc())
+        .all()
+    )
+    decisions = (
+        db.query(AIDecisionLog)
+        .filter(AIDecisionLog.position_id == pos_key)
+        .order_by(AIDecisionLog.created_at.asc(), AIDecisionLog.id.asc())
+        .all()
+    )
+
+    linked_setup = db.get(TradeSetup, pos.setup_id) if pos.setup_id else None
+    original_tp = (
+        float(linked_setup.take_profit)
+        if linked_setup and linked_setup.take_profit is not None
+        else float(pos.take_profit or 0.0)
+    )
+
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    start_ref = _to_ts(pos.opened_at or pos.created_at)
+    end_ref = _to_ts(pos.closed_at) if pos.closed_at else now_ts
+    # Pad window so context before entry & after close is visible
+    fetch_start = max(0, start_ref - step_sec * 40)
+    fetch_end = min(now_ts, end_ref + step_sec * 25) if pos.closed_at else now_ts
+
+    rt_cfg = resolve_runtime_settings(db)
+    pub = MexcPublicClient(
+        base_url=rt_cfg.get("mexc_base_url") or None,
+        proxy_url=rt_cfg.get("mexc_proxy_url") or None,
+    )
+    candles: list[dict] = []
+    try:
+        candles = await pub.get_kline(
+            pos.symbol,
+            interval=eff_interval,
+            limit=limit,
+            start_ts=fetch_start,
+            end_ts=fetch_end,
+        )
+    except Exception:
+        candles = []
+    finally:
+        if hasattr(pub, "aclose"):
+            await pub.aclose()
+        elif hasattr(pub, "close"):
+            await pub.close()
+
+    def _nearest_candle_close(ts: int, fallback: float) -> float:
+        if not candles:
+            return fallback
+        best = candles[0]
+        best_diff = abs(int(best["time"]) - ts)
+        for c in candles:
+            diff = abs(int(c["time"]) - ts)
+            if diff < best_diff:
+                best = c
+                best_diff = diff
+        return float(best.get("close") or fallback)
+
+    entry_px = float(pos.avg_entry_price or pos.requested_entry_price or 0.0)
+    events: list[dict] = []
+
+    # 1. Executed PaperOrder events (exact fill prices, SL moves, partial closes, TP triggers)
+    for o in orders:
+        ts = _to_ts(o.created_at)
+        act = str(o.action or "").upper()
+        px = float(o.fill_price or o.requested_price or 0.0)
+        if px <= 0:
+            px = _nearest_candle_close(ts, entry_px)
+
+        if act in ("OPEN", "OPEN_ORDER", "LIMIT_FILL"):
+            kind = "ENTRY"
+        elif act == "MOVE_SL":
+            kind = "MOVE_SL"
+        elif act == "PARTIAL_CLOSE":
+            kind = "PARTIAL_CLOSE"
+        elif act in ("EXTEND_TP", "REMOVE_TP"):
+            kind = "TP_UPDATE"
+            px = _nearest_candle_close(ts, entry_px)
+        elif act in ("CLOSE_NOW", "SL_TRIGGER", "TP_TRIGGER", "CANCEL_ORDER"):
+            kind = "CLOSE"
+        else:
+            kind = "ORDER"
+
+        events.append(
+            {
+                "id": f"order:{o.id}",
+                "source": "ORDER",
+                "kind": kind,
+                "action": act,
+                "time_ts": ts,
+                "time_iso": o.created_at.isoformat() if o.created_at else None,
+                "price": round(px, 8),
+                "qty": float(o.qty or 0.0),
+                "pnl_usdt": float(o.realized_pnl_usdt or 0.0),
+                "status": o.status,
+                "model_used": None,
+                "provider_used": None,
+                "confidence": None,
+                "reasoning": o.notes or f"{act} @ {px:g}",
+                "is_routine_or_blocked": False,
+            }
+        )
+
+    # 2. AI Decision Audit Log events (for reasoning, HOLD, REJECTED, PENDING_APPROVAL)
+    for d in decisions:
+        ts = _to_ts(d.created_at)
+        snap = d.input_snapshot_json if isinstance(d.input_snapshot_json, dict) else {}
+        pos_snap = snap.get("position") if isinstance(snap.get("position"), dict) else {}
+        params = snap.get("pending_action_params") if isinstance(snap.get("pending_action_params"), dict) else {}
+        act = str(d.ai_action or "").upper()
+        exec_st = str(d.execution_status or "").upper()
+
+        # Determine most meaningful price on chart for this AI decision
+        if act == "MOVE_SL" and params.get("new_stop_loss"):
+            px = float(params["new_stop_loss"])
+        elif params.get("mark_price"):
+            px = float(params["mark_price"])
+        elif pos_snap.get("current_price"):
+            px = float(pos_snap["current_price"])
+        else:
+            px = _nearest_candle_close(ts, entry_px)
+
+        is_routine_or_blocked = act == "HOLD" or exec_st in ("REJECTED", "SKIPPED", "FAILED")
+        # Skip duplicate executed ENTRY/MOVE_SL/PARTIAL_CLOSE/CLOSE_NOW if PaperOrder already marks it,
+        # OR attach AI metadata to matching order event within 60s!
+        if exec_st == "EXECUTED" and act in ("OPEN_ORDER", "MOVE_SL", "PARTIAL_CLOSE", "CLOSE_NOW", "CANCEL_ORDER"):
+            matched_order = None
+            for ev in events:
+                if ev["source"] == "ORDER" and abs(ev["time_ts"] - ts) <= 90:
+                    if (act == "OPEN_ORDER" and ev["kind"] == "ENTRY") or (ev["action"] == act):
+                        matched_order = ev
+                        break
+            if matched_order is not None:
+                matched_order["model_used"] = d.model_used
+                matched_order["provider_used"] = d.provider_used
+                matched_order["confidence"] = float(d.confidence) if d.confidence is not None else None
+                if d.reasoning:
+                    matched_order["reasoning"] = d.reasoning
+                continue
+
+        events.append(
+            {
+                "id": f"decision:{d.id}",
+                "source": "AI_DECISION",
+                "kind": "AI_BLOCKED" if exec_st in ("REJECTED", "FAILED") else ("AI_HOLD" if act == "HOLD" else "AI_PENDING"),
+                "action": act,
+                "time_ts": ts,
+                "time_iso": d.created_at.isoformat() if d.created_at else None,
+                "price": round(px, 8),
+                "qty": None,
+                "pnl_usdt": None,
+                "status": exec_st,
+                "model_used": d.model_used,
+                "provider_used": d.provider_used,
+                "confidence": float(d.confidence) if d.confidence is not None else None,
+                "reasoning": d.risk_reject_reason or d.reasoning or "-",
+                "is_routine_or_blocked": is_routine_or_blocked,
+            }
+        )
+
+    events.sort(key=lambda e: (e["time_ts"], 0 if e["source"] == "ORDER" else 1))
+
+    pos_out = PaperPositionOut.model_validate(pos).model_dump()
+    pos_out["original_take_profit"] = original_tp
+    return {
+        "position": pos_out,
+        "interval": eff_interval,
+        "candles": candles,
+        "events": events,
+    }
 
 
 @router.post("/paper/positions/{position_id}/cancel")

@@ -6,6 +6,7 @@
   <title>AI Automation Control — MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <link rel="stylesheet" href="/static/styles.css?v=20261208r" />
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     .auto-main { max-width: 1440px; margin: 0 auto; padding: 18px 24px 48px; display: flex; flex-direction: column; gap: 16px; }
     .auto-auth-gate { max-width: 440px; margin: 90px auto; padding: 28px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; text-align: center; }
@@ -41,6 +42,26 @@
     .paper-pair-link:hover { text-decoration: underline; color: #93c5fd; }
     .audit-flash { animation: auditCardFlash 1.4s ease; }
     @keyframes auditCardFlash { 0% { box-shadow: 0 0 0 2px rgba(59,130,246,0.85); } 100% { box-shadow: 0 0 0 0 rgba(59,130,246,0); } }
+    .audit-pos-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: rgba(59,130,246,0.16); color: #60a5fa; border: 1px solid rgba(59,130,246,0.4); }
+    .audit-pos-chip button { background: none; border: none; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+    .audit-chart-stage { position: relative; width: 100%; height: 420px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: var(--bg); }
+    .audit-chart-canvas { width: 100%; height: 100%; }
+    .audit-ring-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; overflow: hidden; }
+    .audit-ring { position: absolute; width: 15px; height: 15px; border-radius: 50%; border: 3px solid #3b82f6; background: transparent; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; box-sizing: border-box; transition: transform 0.12s ease, box-shadow 0.12s ease; }
+    .audit-ring:hover, .audit-ring.active { transform: translate(-50%, -50%) scale(1.35); box-shadow: 0 0 0 4px rgba(59,130,246,0.22); z-index: 9; }
+    .audit-ring.kind-entry { border-color: #3b82f6; }
+    .audit-ring.kind-move-sl { border-color: #f59e0b; }
+    .audit-ring.kind-partial { border-color: #a855f7; }
+    .audit-ring.kind-tp-update { border-color: #06b6d4; }
+    .audit-ring.kind-close-win { border-color: #22c55e; }
+    .audit-ring.kind-close-loss { border-color: #ef4444; }
+    .audit-ring.kind-ai-hold { border-color: #94a3b8; width: 12px; height: 12px; border-width: 2px; opacity: 0.85; }
+    .audit-ring.kind-ai-blocked { border-color: #f43f5e; width: 13px; height: 13px; border-width: 2px; border-style: dashed; }
+    .audit-chart-tooltip { position: absolute; z-index: 20; max-width: 320px; padding: 10px 12px; border-radius: 10px; background: rgba(15, 23, 42, 0.96); color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); font-size: 12px; line-height: 1.45; pointer-events: none; display: none; }
+    .audit-chart-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+    .audit-legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2.5px solid currentColor; vertical-align: -1px; margin-right: 4px; }
+    .audit-tf-btn.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+    @media (max-width: 560px) { .audit-chart-stage { height: 340px; } .audit-chart-tooltip { max-width: 250px; font-size: 11.5px; } }
     .btn-kill { background: #dc2626; color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; cursor: pointer; }
     .btn-kill:hover { background: #b91c1c; }
     .btn-kill.active { background: #16a34a; }
@@ -398,12 +419,51 @@
       <div id="paperPositionsPager" class="auto-pager"></div>
     </section>
 
+    <!-- Interactive Position Audit Chart (Hollow Rings + Hover Tooltip, Hidden Until Opened) -->
+    <section id="auditChartCard" class="auto-card" style="display:none;">
+      <div class="table-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h3 id="auditChartTitle" style="margin:0;">📈 Chart Audit Posisi</h3>
+          <span id="auditChartStatusBadge" class="badge-pill badge-muted">-</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <div id="auditTfButtons" style="display:inline-flex;gap:4px;">
+            <button type="button" class="btn btn-secondary audit-tf-btn" data-tf="Min1" style="padding:4px 8px;font-size:11.5px;">1m</button>
+            <button type="button" class="btn btn-secondary audit-tf-btn" data-tf="Min5" style="padding:4px 8px;font-size:11.5px;">5m</button>
+            <button type="button" class="btn btn-secondary audit-tf-btn active" data-tf="Min15" style="padding:4px 8px;font-size:11.5px;">15m</button>
+            <button type="button" class="btn btn-secondary audit-tf-btn" data-tf="Min60" style="padding:4px 8px;font-size:11.5px;">1H</button>
+            <button type="button" class="btn btn-secondary audit-tf-btn" data-tf="Hour4" style="padding:4px 8px;font-size:11.5px;">4H</button>
+          </div>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;margin-left:4px;">
+            <input id="chkAuditShowHold" type="checkbox" />
+            <span>Tampilkan HOLD / Blocked</span>
+          </label>
+          <button id="btnCloseAuditChart" class="btn btn-secondary" type="button" style="padding:4px 10px;font-size:12px;">Tutup &times;</button>
+        </div>
+      </div>
+      <div class="audit-chart-legend">
+        <span><span class="audit-legend-dot" style="color:#3b82f6;"></span>Entry</span>
+        <span><span class="audit-legend-dot" style="color:#f59e0b;"></span>Move SL</span>
+        <span><span class="audit-legend-dot" style="color:#a855f7;"></span>Partial Close</span>
+        <span><span class="audit-legend-dot" style="color:#06b6d4;"></span>Extend / Lepas TP</span>
+        <span><span class="audit-legend-dot" style="color:#22c55e;"></span>Close Profit / TP</span>
+        <span><span class="audit-legend-dot" style="color:#ef4444;"></span>Close Loss / SL</span>
+        <span style="margin-left:auto;" id="auditChartMeta">Hover titik lingkaran untuk melihat detail keputusan AI.</span>
+      </div>
+      <div id="auditChartStage" class="audit-chart-stage">
+        <div id="auditChartCanvas" class="audit-chart-canvas"></div>
+        <div id="auditRingLayer" class="audit-ring-layer"></div>
+        <div id="auditChartTooltip" class="audit-chart-tooltip"></div>
+      </div>
+    </section>
+
     <!-- AI Decision Audit Feed (Horizontally Scrollable) -->
     <section id="auditFeedSection" class="auto-card">
       <div class="table-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-        <div style="display:flex;align-items:center;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <h3 style="margin:0;">📜 AI Decision Audit Feed</h3>
           <span id="decisionsTotalBadge" class="badge-pill badge-muted">0 keputusan</span>
+          <span id="activePosFilterChip" class="audit-pos-chip" style="display:none;"></span>
         </div>
         <div class="filters-row">
           <div class="dash-range-wrap" id="auto-range-wrap">

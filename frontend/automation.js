@@ -617,16 +617,18 @@ function renderPaperPositions(items) {
     const lev = Number(p.leverage || 5);
     const etype = esc(p.entry_type || "LIMIT");
     const symEsc = esc(p.symbol);
-    const actionBtn = p.status === "PENDING"
-      ? `<button class="btn btn-secondary" type="button" onclick="cancelPaperOrder(${p.id}, '${symEsc}')">Cancel</button>`
-      : "-";
+    const chartBtn = `<button class="btn btn-secondary" type="button" style="padding:4px 8px;font-size:11.5px;white-space:nowrap;" onclick="openPositionAuditChart(${p.id}, '${symEsc}')" title="Buka Chart Audit Posisi #${p.id} dengan titik tindakan AI">📈 Chart Audit</button>`;
+    const cancelBtn = p.status === "PENDING"
+      ? ` <button class="btn btn-secondary" type="button" style="padding:4px 8px;font-size:11.5px;border-color:rgba(239,68,68,0.45);color:#ef4444;" onclick="cancelPaperOrder(${p.id}, '${symEsc}')">Cancel</button>`
+      : "";
+    const actionBtn = `<div style="display:flex;gap:5px;flex-wrap:wrap;">${chartBtn}${cancelBtn}</div>`;
     const entryTxt = fmtPrice(p.avg_entry_price || p.requested_entry_price);
     const markTxt = p.last_mark_price ? fmtPrice(p.last_mark_price) : "-";
     return `
       <tr>
         <td>#${p.id}</td>
         <td>
-          <button type="button" class="paper-pair-link" onclick="jumpToAuditForSymbol('${symEsc}')" title="Klik untuk filter &amp; lihat AI Decision Audit Feed ${symEsc}">
+          <button type="button" class="paper-pair-link" onclick="jumpToAuditForPosition(${p.id}, '${symEsc}')" title="Klik untuk filter AI Decision Audit Feed khusus Posisi #${p.id} (${symEsc})">
             <span>${symEsc}</span><span style="font-size:10.5px;opacity:0.75;">↗</span>
           </button>
           <br/><small style="color:var(--muted);">${etype} • ${lev}x</small>
@@ -753,17 +755,40 @@ function renderDecisions(data) {
   }).join("");
 }
 
-window.jumpToAuditForSymbol = async function (symbol) {
-  const sym = String(symbol || "").trim().toUpperCase();
-  const symInput = document.getElementById("filterDecisionSymbol");
-  if (symInput) {
-    symInput.value = sym;
+let activeDecisionPositionFilter = null;
+
+function renderActivePosFilterChip() {
+  const chip = document.getElementById("activePosFilterChip");
+  if (!chip) return;
+  if (!activeDecisionPositionFilter) {
+    chip.style.display = "none";
+    chip.innerHTML = "";
+    return;
   }
+  const { id, symbol } = activeDecisionPositionFilter;
+  chip.style.display = "inline-flex";
+  chip.innerHTML = `<span>Pos #${id} (${esc(symbol)})</span><button type="button" title="Hapus filter posisi" onclick="clearDecisionPositionFilter()">&times;</button>`;
+}
+
+window.clearDecisionPositionFilter = function () {
+  activeDecisionPositionFilter = null;
+  renderActivePosFilterChip();
+  pagerState.decisions.page = 1;
+  loadDecisionsOnly().catch(() => {});
+};
+
+window.jumpToAuditForPosition = async function (positionId, symbol) {
+  const sym = String(symbol || "").trim().toUpperCase();
+  activeDecisionPositionFilter = { positionId: `paper:${positionId}`, id: positionId, symbol: sym };
+  renderActivePosFilterChip();
+  // Clear symbol text filter so Audit Feed filters strictly by position_id FK
+  const symInput = document.getElementById("filterDecisionSymbol");
+  if (symInput) symInput.value = "";
   pagerState.decisions.page = 1;
   try {
     await loadDecisionsOnly();
   } catch (err) {
-    showToast(`Gagal memuat audit ${sym}: ${err.message}`);
+    showToast(`Gagal memuat audit Posisi #${positionId}: ${err.message}`);
   }
   const sec = document.getElementById("auditFeedSection");
   if (sec) {
@@ -772,7 +797,326 @@ window.jumpToAuditForSymbol = async function (symbol) {
     void sec.offsetWidth;
     sec.classList.add("audit-flash");
   }
-  showToast(`Menampilkan AI Decision Audit Feed untuk ${sym}`);
+  showToast(`Menampilkan AI Decision Audit Feed khusus Posisi #${positionId} (${sym})`);
+};
+
+// ---------------- Interactive Position Audit Chart (Hollow Rings + Hover Tooltip) ----------------
+const auditChartState = {
+  positionId: null,
+  symbol: "",
+  interval: "Min15",
+  data: null,
+  chart: null,
+  candleSeries: null,
+  resizeObserver: null,
+};
+
+function _destroyAuditChart() {
+  if (auditChartState.resizeObserver) {
+    try { auditChartState.resizeObserver.disconnect(); } catch (_) {}
+    auditChartState.resizeObserver = null;
+  }
+  if (auditChartState.chart) {
+    try { auditChartState.chart.remove(); } catch (_) {}
+    auditChartState.chart = null;
+    auditChartState.candleSeries = null;
+  }
+  const ringLayer = document.getElementById("auditRingLayer");
+  if (ringLayer) ringLayer.innerHTML = "";
+  const tip = document.getElementById("auditChartTooltip");
+  if (tip) tip.style.display = "none";
+}
+
+function _auditRingClass(ev) {
+  const kind = String(ev.kind || "").toUpperCase();
+  if (kind === "ENTRY") return "kind-entry";
+  if (kind === "MOVE_SL") return "kind-move-sl";
+  if (kind === "PARTIAL_CLOSE") return "kind-partial";
+  if (kind === "TP_UPDATE") return "kind-tp-update";
+  if (kind === "CLOSE") {
+    return Number(ev.pnl_usdt || 0) >= 0 ? "kind-close-win" : "kind-close-loss";
+  }
+  if (kind === "AI_BLOCKED") return "kind-ai-blocked";
+  return "kind-ai-hold";
+}
+
+function _findNearestCandleTime(candles, ts) {
+  if (!candles || !candles.length) return ts;
+  let best = candles[0].time;
+  let bestDiff = Math.abs(best - ts);
+  for (let i = 1; i < candles.length; i += 1) {
+    const diff = Math.abs(candles[i].time - ts);
+    if (diff < bestDiff) {
+      best = candles[i].time;
+      bestDiff = diff;
+    }
+  }
+  return best;
+}
+
+function _renderAuditChartRings() {
+  const ringLayer = document.getElementById("auditRingLayer");
+  const tipEl = document.getElementById("auditChartTooltip");
+  const stageEl = document.getElementById("auditChartStage");
+  if (!ringLayer || !auditChartState.chart || !auditChartState.candleSeries || !auditChartState.data) return;
+
+  const { candles, events } = auditChartState.data;
+  const showHold = Boolean(document.getElementById("chkAuditShowHold")?.checked);
+  const visibleEvents = (events || []).filter((e) => showHold || !e.is_routine_or_blocked);
+
+  const tsScale = auditChartState.chart.timeScale();
+  const series = auditChartState.candleSeries;
+  const stageW = stageEl ? stageEl.clientWidth : 800;
+  const stageH = stageEl ? stageEl.clientHeight : 420;
+
+  ringLayer.innerHTML = "";
+  const placed = new Map();
+
+  visibleEvents.forEach((ev) => {
+    const snappedTime = _findNearestCandleTime(candles, ev.time_ts);
+    const x = tsScale.timeToCoordinate(snappedTime);
+    const y = series.priceToCoordinate(Number(ev.price));
+    if (x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (x < 0 || x > stageW - 60 || y < 0 || y > stageH - 24) return;
+
+    // Tiny vertical offset if multiple events land on the exact same pixel
+    const bucket = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
+    const count = placed.get(bucket) || 0;
+    placed.set(bucket, count + 1);
+    const adjY = y - count * 11;
+
+    const ring = document.createElement("div");
+    ring.className = `audit-ring ${_auditRingClass(ev)}`;
+    ring.style.left = `${x}px`;
+    ring.style.top = `${adjY}px`;
+
+    const showTip = () => {
+      if (!tipEl) return;
+      const timeTxt = ev.time_iso ? fmtUtcToWib(ev.time_iso) : "-";
+      const modelTxt = ev.model_used ? `${esc(ev.model_used)} (${esc(ev.provider_used || "-")})` : "PaperBroker / System";
+      const confTxt = ev.confidence != null ? ` • Conf: <b>${Number(ev.confidence).toFixed(0)}%</b>` : "";
+      const pnlTxt = ev.pnl_usdt != null && Math.abs(Number(ev.pnl_usdt)) > 0.00001
+        ? `<div>PnL: ${fmtSignedPnl(ev.pnl_usdt, true, 4)}</div>`
+        : "";
+      tipEl.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+          <strong style="color:#93c5fd;">${esc(ev.action)}</strong>
+          <span class="badge-pill ${ev.status === "REJECTED" || ev.status === "FAILED" ? "badge-err" : "badge-ok"}">${esc(ev.status || "OK")}</span>
+        </div>
+        <div style="color:#cbd5e1;font-size:11px;margin-bottom:4px;">${esc(timeTxt)}</div>
+        <div>Harga: <b>${fmtPrice(ev.price)}</b>${confTxt}</div>
+        ${pnlTxt}
+        <div style="color:#94a3b8;font-size:11px;margin-top:3px;">Model: ${modelTxt}</div>
+        <div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.22);color:#e2e8f0;">${esc(ev.reasoning || "-")}</div>
+      `;
+      tipEl.style.display = "block";
+      const tipW = tipEl.offsetWidth || 280;
+      const tipH = tipEl.offsetHeight || 130;
+      let left = x + 14;
+      if (left + tipW > stageW - 10) left = Math.max(10, x - tipW - 14);
+      let top = adjY - tipH / 2;
+      if (top < 8) top = 8;
+      if (top + tipH > stageH - 8) top = Math.max(8, stageH - tipH - 8);
+      tipEl.style.left = `${left}px`;
+      tipEl.style.top = `${top}px`;
+    };
+
+    const hideTip = () => {
+      if (tipEl) tipEl.style.display = "none";
+    };
+
+    ring.addEventListener("mouseenter", showTip);
+    ring.addEventListener("mouseleave", hideTip);
+    ring.addEventListener("click", (e) => {
+      e.stopPropagation();
+      showTip();
+    });
+    ringLayer.appendChild(ring);
+  });
+}
+
+function _renderAuditChartFromData(payload) {
+  _destroyAuditChart();
+  auditChartState.data = payload;
+  const pos = payload.position;
+  const candles = payload.candles || [];
+  const canvasEl = document.getElementById("auditChartCanvas");
+  const titleEl = document.getElementById("auditChartTitle");
+  const badgeEl = document.getElementById("auditChartStatusBadge");
+  const metaEl = document.getElementById("auditChartMeta");
+
+  if (titleEl) {
+    titleEl.textContent = `📈 Chart Audit Posisi #${pos.id} — ${pos.symbol} (${pos.direction})`;
+  }
+  if (badgeEl) {
+    badgeEl.textContent = `${pos.status}${pos.close_reason ? ` • ${pos.close_reason}` : ""}`;
+    badgeEl.className = `badge-pill ${pos.status === "CLOSED" ? (Number(pos.realized_pnl_usdt || 0) >= 0 ? "badge-ok" : "badge-err") : "badge-warn"}`;
+  }
+  if (metaEl) {
+    metaEl.textContent = `${(payload.events || []).length} event audit • Hover/tap lingkaran untuk detail AI`;
+  }
+
+  if (!canvasEl || typeof LightweightCharts === "undefined") return;
+  if (!candles.length) {
+    canvasEl.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--muted);">Data candlestick MEXC tidak tersedia untuk ${esc(pos.symbol)}.</div>`;
+    return;
+  }
+  canvasEl.innerHTML = "";
+
+  const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+  const chart = LightweightCharts.createChart(canvasEl, {
+    width: canvasEl.clientWidth || 800,
+    height: canvasEl.clientHeight || 420,
+    layout: {
+      background: { type: "solid", color: isDark ? "#0b1120" : "#ffffff" },
+      textColor: isDark ? "#cbd5e1" : "#334155",
+    },
+    grid: {
+      vertLines: { color: isDark ? "rgba(148,163,184,0.08)" : "rgba(15,23,42,0.06)" },
+      horzLines: { color: isDark ? "rgba(148,163,184,0.08)" : "rgba(15,23,42,0.06)" },
+    },
+    timeScale: {
+      timeVisible: true,
+      secondsVisible: false,
+      rightOffset: 8,
+    },
+    localization: {
+      timeFormatter: (t) => fmtUtcToWib(new Date(Number(t) * 1000).toISOString()).replace(" WIB", ""),
+    },
+  });
+
+  const entryRef = Number(pos.avg_entry_price || pos.requested_entry_price || 0);
+  const precision = entryRef >= 1000 ? 2 : entryRef >= 1 ? 4 : entryRef >= 0.01 ? 6 : 8;
+  const candleSeries = chart.addCandlestickSeries({
+    upColor: "#22c55e",
+    downColor: "#ef4444",
+    borderVisible: false,
+    wickUpColor: "#22c55e",
+    wickDownColor: "#ef4444",
+    priceFormat: { type: "price", precision, minMove: Number((1 / Math.pow(10, precision)).toFixed(precision)) },
+  });
+
+  candleSeries.setData(candles.map((c) => ({
+    time: Number(c.time),
+    open: Number(c.open),
+    high: Number(c.high),
+    low: Number(c.low),
+    close: Number(c.close),
+  })));
+
+  // Horizontal level lines: Entry, SL Awal, SL Aktif (if moved), TP Awal / Ext / Open
+  if (entryRef > 0) {
+    candleSeries.createPriceLine({
+      price: entryRef,
+      color: "#3b82f6",
+      lineWidth: 2,
+      lineStyle: LightweightCharts.LineStyle.Dashed,
+      axisLabelVisible: true,
+      title: `ENTRY (${pos.direction})`,
+    });
+  }
+  const initSl = Number(pos.initial_stop_loss || 0);
+  const currSl = Number(pos.stop_loss || 0);
+  if (initSl > 0) {
+    candleSeries.createPriceLine({
+      price: initSl,
+      color: "#ef4444",
+      lineWidth: 2,
+      lineStyle: LightweightCharts.LineStyle.Solid,
+      axisLabelVisible: true,
+      title: "SL AWAL",
+    });
+  }
+  if (currSl > 0 && Math.abs(currSl - initSl) > 1e-12) {
+    candleSeries.createPriceLine({
+      price: currSl,
+      color: "#f59e0b",
+      lineWidth: 2,
+      lineStyle: LightweightCharts.LineStyle.LargeDashed,
+      axisLabelVisible: true,
+      title: "SL AKTIF (AI MOVE)",
+    });
+  }
+  const origTp = Number(pos.original_take_profit || 0);
+  const currTp = Number(pos.take_profit || 0);
+  if (currTp <= 0 && origTp > 0) {
+    candleSeries.createPriceLine({
+      price: origTp,
+      color: "#6b7280",
+      lineWidth: 1,
+      lineStyle: LightweightCharts.LineStyle.Dotted,
+      axisLabelVisible: true,
+      title: "TP AWAL (DILEPAS • TRAILING)",
+    });
+  } else if (origTp > 0 && Math.abs(currTp - origTp) > 1e-12) {
+    candleSeries.createPriceLine({
+      price: origTp,
+      color: "#6b7280",
+      lineWidth: 1,
+      lineStyle: LightweightCharts.LineStyle.Dashed,
+      axisLabelVisible: true,
+      title: "TP AWAL",
+    });
+    candleSeries.createPriceLine({
+      price: currTp,
+      color: "#22c55e",
+      lineWidth: 2,
+      lineStyle: LightweightCharts.LineStyle.Solid,
+      axisLabelVisible: true,
+      title: "TP EXTENDED (AI)",
+    });
+  } else if (currTp > 0) {
+    candleSeries.createPriceLine({
+      price: currTp,
+      color: "#22c55e",
+      lineWidth: 2,
+      lineStyle: LightweightCharts.LineStyle.Solid,
+      axisLabelVisible: true,
+      title: "TP AWAL",
+    });
+  }
+
+  chart.timeScale().fitContent();
+  auditChartState.chart = chart;
+  auditChartState.candleSeries = candleSeries;
+
+  requestAnimationFrame(_renderAuditChartRings);
+  chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(_renderAuditChartRings));
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(() => {
+      if (!auditChartState.chart || !canvasEl) return;
+      auditChartState.chart.applyOptions({ width: canvasEl.clientWidth, height: canvasEl.clientHeight });
+      requestAnimationFrame(_renderAuditChartRings);
+    });
+    ro.observe(canvasEl);
+    auditChartState.resizeObserver = ro;
+  }
+}
+
+async function _loadAuditChart() {
+  if (!auditChartState.positionId) return;
+  const metaEl = document.getElementById("auditChartMeta");
+  if (metaEl) metaEl.innerHTML = `<span class="auto-spinner"></span>Memuat candle &amp; histori AI...`;
+  try {
+    const data = await apiFetch(
+      `/api/automation/paper/positions/${auditChartState.positionId}/audit-chart?interval=${encodeURIComponent(auditChartState.interval)}&limit=250`
+    );
+    _renderAuditChartFromData(data);
+  } catch (err) {
+    showToast(`Gagal memuat Chart Audit: ${err.message}`);
+    if (metaEl) metaEl.textContent = `Gagal memuat chart: ${err.message}`;
+  }
+}
+
+window.openPositionAuditChart = async function (positionId, symbol = "") {
+  auditChartState.positionId = positionId;
+  auditChartState.symbol = symbol;
+  const card = document.getElementById("auditChartCard");
+  if (card) {
+    card.style.display = "flex";
+    card.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  await _loadAuditChart();
 };
 
 window.cancelPaperOrder = async function (positionId, symbol = "") {
@@ -875,6 +1219,9 @@ function buildDecisionsUrl() {
   const dFrom = autoDateRange.startDate || "";
   const dTo = autoDateRange.endDate || "";
   if (sym) params.set("symbol", sym);
+  if (activeDecisionPositionFilter && activeDecisionPositionFilter.positionId) {
+    params.set("position_id", activeDecisionPositionFilter.positionId);
+  }
   if (dtype) params.set("decision_type", dtype);
   if (execSt) params.set("execution_status", execSt);
   if (dFrom) params.set("date_from", dFrom);
@@ -1103,9 +1450,33 @@ async function init() {
       const el = document.getElementById(id);
       if (el) el.value = "";
     });
+    activeDecisionPositionFilter = null;
+    renderActivePosFilterChip();
     datePicker.reset();
     pagerState.decisions.page = 1;
     loadDecisionsOnly().catch(() => {});
+  });
+
+  // Audit Chart controls (TF buttons, HOLD toggle, Close button, tap outside to hide tooltip)
+  document.querySelectorAll(".audit-tf-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tf = btn.getAttribute("data-tf") || "Min15";
+      auditChartState.interval = tf;
+      document.querySelectorAll(".audit-tf-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      _loadAuditChart();
+    });
+  });
+  document.getElementById("chkAuditShowHold")?.addEventListener("change", () => {
+    _renderAuditChartRings();
+  });
+  document.getElementById("btnCloseAuditChart")?.addEventListener("click", () => {
+    _destroyAuditChart();
+    const card = document.getElementById("auditChartCard");
+    if (card) card.style.display = "none";
+  });
+  document.getElementById("auditChartStage")?.addEventListener("click", () => {
+    const tip = document.getElementById("auditChartTooltip");
+    if (tip) tip.style.display = "none";
   });
 
   // Auto-refresh live KPI, Paper Positions, Circuit Events & AI Decisions every 10s

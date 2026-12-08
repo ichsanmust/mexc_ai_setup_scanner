@@ -736,6 +736,83 @@ def test_prune_ai_decision_logs_dry_run_and_keep_pending(db_session):
     assert new_id in remaining_ids
 
 
+@pytest.mark.asyncio
+async def test_decisions_position_id_filter_and_audit_chart_endpoint(db_session, monkeypatch):
+    from datetime import timezone
+    from app.models import AIDecisionLog
+    from app.web.automation_routes import get_paper_position_audit_chart, list_ai_decision_logs
+
+    db, _, _ = db_session
+    now = datetime(2026, 12, 8, 12, 0, 0)
+    cfg = _enable_paper(db)
+    setup = _create_setup(db, symbol="SOL_USDT", entry=100.0, sl=95.0, tp=110.0, created_at=now)
+
+    pos, _ = PaperBroker.open_position(
+        db, cfg, symbol="SOL_USDT", direction="LONG", entry_type="MARKET",
+        entry_price=100.0, stop_loss=95.0, take_profit=110.0,
+        risk_usdt=10.0, current_price=100.0, setup_id=setup.id,
+        idempotency_key="audit-chart-pos-1", now=now,
+    )
+    PaperBroker.move_stop_loss(db, pos.id, 100.2, now=now + timedelta(minutes=20))
+
+    # Seed 2 decision logs for this position + 1 decision log for ANOTHER position on the SAME symbol
+    db.add_all([
+        AIDecisionLog(
+            decision_type="POSITION_MGMT", symbol="SOL_USDT", position_id=f"paper:{pos.id}",
+            mode="PAPER", ai_action="MOVE_SL", model_used="claude-haiku-5.5", provider_used="custom",
+            confidence=85, reasoning="Geser SL ke BEP karena momentum melambat",
+            risk_check_passed=True, execution_status="EXECUTED",
+            created_at=now + timedelta(minutes=20),
+        ),
+        AIDecisionLog(
+            decision_type="POSITION_MGMT", symbol="SOL_USDT", position_id=f"paper:{pos.id}",
+            mode="PAPER", ai_action="HOLD", model_used="claude-haiku-5.5", provider_used="custom",
+            confidence=80, reasoning="Struktur masih sehat",
+            risk_check_passed=True, execution_status="SKIPPED",
+            created_at=now + timedelta(minutes=30),
+        ),
+        AIDecisionLog(
+            decision_type="ENTRY", symbol="SOL_USDT", position_id="paper:99999",
+            mode="PAPER", ai_action="OPEN_ORDER", risk_check_passed=True, execution_status="EXECUTED",
+            created_at=now + timedelta(minutes=5),
+        ),
+    ])
+    db.commit()
+
+    # 1. Verify position_id filter returns ONLY logs for paper:<pos.id> (2 rows, not 3)
+    res_list = list_ai_decision_logs(
+        decision_type=None, symbol=None, position_id=f"paper:{pos.id}",
+        execution_status=None, date_from=None, date_to=None,
+        tz_offset_minutes=-420, limit=50, offset=0, db=db,
+    )
+    assert res_list.total == 2
+    assert all(item.position_id == f"paper:{pos.id}" for item in res_list.items)
+
+    # 2. Verify audit-chart endpoint merges AI reasoning onto MOVE_SL order & marks HOLD as routine
+    t0 = int(now.replace(tzinfo=timezone.utc).timestamp())
+
+    async def fake_get_kline(self, symbol, interval="Min15", limit=250, start_ts=None, end_ts=None):
+        return [
+            {"time": t0, "open": 100.0, "high": 102.0, "low": 99.5, "close": 101.5, "volume": 100.0},
+            {"time": t0 + 900, "open": 101.5, "high": 104.0, "low": 101.0, "close": 103.2, "volume": 120.0},
+        ]
+
+    monkeypatch.setattr("app.scanner.mexc_public.MexcPublicClient.get_kline", fake_get_kline)
+
+    chart_data = await get_paper_position_audit_chart(position_id=pos.id, interval="Min15", limit=250, db=db)
+    assert chart_data["position"]["id"] == pos.id
+    assert chart_data["position"]["original_take_profit"] == pytest.approx(110.0)
+    assert len(chart_data["candles"]) == 2
+    move_evs = [e for e in chart_data["events"] if e["kind"] == "MOVE_SL"]
+    assert len(move_evs) == 1
+    assert move_evs[0]["model_used"] == "claude-haiku-5.5"
+    assert "BEP" in move_evs[0]["reasoning"]
+    hold_evs = [e for e in chart_data["events"] if e["kind"] == "AI_HOLD"]
+    assert len(hold_evs) == 1
+    assert hold_evs[0]["is_routine_or_blocked"] is True
+
+
+
 
 
 
