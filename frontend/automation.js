@@ -396,7 +396,7 @@ function populateModelSelects(modelsPayload) {
   const providerMeta = [
     { key: "custom", label: "Custom Provider" },
     { key: "commandcode", label: "CommandCode" },
-    { key: "openrouter", label: "OpenRouter" },
+    { key: "openrouter", label: "OpenRouter / Custom OpenAI-Compatible" },
   ];
   const grouped = new Map();
   list.forEach((m) => {
