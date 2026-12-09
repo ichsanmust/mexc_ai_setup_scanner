@@ -650,6 +650,18 @@ function fmtSignedPnl(val, bold = false, decimals = 4) {
   return `<span style="color:${cls};${bold ? "font-weight:700;" : ""}">${txt}</span>`;
 }
 
+function fmtRoiPct(pnlUsdt, marginBasisUsdt, bold = false) {
+  const m = Number(marginBasisUsdt || 0);
+  if (!Number.isFinite(m) || m <= 0) return "";
+  const pct = (Number(pnlUsdt || 0) / m) * 100;
+  if (!Number.isFinite(pct)) return "";
+  const eps = 0.005;
+  const cls = pct > eps ? "#22c55e" : pct < -eps ? "#ef4444" : "var(--muted)";
+  const sign = pct > eps ? "+" : pct < -eps ? "-" : "";
+  const txt = `(${sign}${Math.abs(pct).toFixed(2)}%)`;
+  return `<span style="color:${cls};font-size:11.5px;${bold ? "font-weight:700;" : ""}">${txt}</span>`;
+}
+
 function renderPaperPositions(items) {
   const tb = document.getElementById("paperPositionsBody");
   if (!items || !items.length) {
@@ -658,9 +670,22 @@ function renderPaperPositions(items) {
   }
   tb.innerHTML = items.map((p) => {
     const qty = Number(p.remaining_qty || p.initial_qty || 0);
+    const initQty = Number(p.initial_qty || 0);
     const margin = Number(p.margin_usdt || 0);
     const risk = Number(p.risk_usdt || 0);
-    const lev = Number(p.leverage || 5);
+    const lev = Math.max(1, Number(p.leverage || 5));
+    const entryNum = Number(p.avg_entry_price || p.requested_entry_price || 0);
+    const initialMargin = initQty > 0 && entryNum > 0 ? (initQty * entryNum) / lev : margin;
+    const st = String(p.status || "").toUpperCase();
+    const isActivePos = st === "OPEN" || st === "PARTIAL";
+    const isClosedPos = st === "CLOSED";
+    const unrealizedRoiHtml = isActivePos ? ` ${fmtRoiPct(p.unrealized_pnl_usdt, margin, true)}` : "";
+    const realizedRoiHtml = (st === "PARTIAL" || isClosedPos)
+      ? ` ${fmtRoiPct(p.realized_pnl_usdt, initialMargin, isClosedPos)}`
+      : "";
+    const initMarginNote = (st === "PARTIAL" || isClosedPos) && initialMargin > 0
+      ? ` • Init: $${initialMargin.toFixed(4)}`
+      : "";
     const etype = esc(p.entry_type || "LIMIT");
     const symEsc = esc(p.symbol);
     const chartBtn = `<button class="btn btn-secondary" type="button" style="padding:4px 8px;font-size:11.5px;white-space:nowrap;" onclick="openPositionAuditChart(${p.id}, '${symEsc}')" title="Buka Chart Audit Posisi #${p.id} dengan titik tindakan AI">📈 Chart Audit</button>`;
@@ -692,8 +717,8 @@ function renderPaperPositions(items) {
         <td><span class="badge-pill ${p.direction === "LONG" ? "badge-ok" : "badge-err"}">${esc(p.direction)}</span></td>
         <td>${esc(p.status)}${p.close_reason ? `<br/><small style="color:var(--muted);">${esc(p.close_reason)}</small>` : ""}</td>
         <td style="white-space:nowrap;">
-          Margin: <b>$${margin.toFixed(2)}</b><br/>
-          <small style="color:var(--muted);">Risk: $${risk.toFixed(2)} • Qty: ${qty >= 10 ? qty.toFixed(2) : qty.toFixed(4)}</small>
+          Margin: <b>$${margin.toFixed(4)}</b><br/>
+          <small style="color:var(--muted);">Risk: $${risk.toFixed(4)} • Qty: ${qty >= 10 ? qty.toFixed(2) : qty.toFixed(4)}${initMarginNote}</small>
         </td>
         <td style="white-space:nowrap;">
           <span style="color:#60a5fa;font-weight:600;">E: ${entryTxt}</span><br/>
@@ -704,8 +729,8 @@ function renderPaperPositions(items) {
           <span style="color:#22c55e;">${Number(p.take_profit || 0) > 0 ? `TP: ${fmtPrice(p.take_profit)}` : "TP: Open (Trailing)"}</span>
         </td>
         <td style="white-space:nowrap;">
-          <span style="color:var(--muted);">Unrealized:</span> ${fmtSignedPnl(p.unrealized_pnl_usdt, false)}<br/>
-          <span style="color:var(--muted);">Realized:</span> ${fmtSignedPnl(p.realized_pnl_usdt, true)}
+          <span style="color:var(--muted);">Unrealized:</span> ${fmtSignedPnl(p.unrealized_pnl_usdt, isActivePos)}${unrealizedRoiHtml}<br/>
+          <span style="color:var(--muted);">Realized:</span> ${fmtSignedPnl(p.realized_pnl_usdt, true)}${realizedRoiHtml}
         </td>
         <td>${actionBtn}</td>
       </tr>
