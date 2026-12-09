@@ -4818,7 +4818,39 @@ function syncAutomationOverrideNotices(autoCfg) {
   if (banner) {
     banner.classList.toggle("hidden", !isActive);
   }
-  if (!isActive) return;
+  const tgEntryLbl = document.getElementById("cfg-tg-label-entry-hit");
+  const tgActionLbl = document.getElementById("cfg-tg-label-tp50-bep");
+  const tgCloseLbl = document.getElementById("cfg-tg-label-tp-sl");
+  if (!isActive) {
+    if (tgEntryLbl) {
+      tgEntryLbl.innerHTML =
+        '<strong>Entry Hit / Order Terisi</strong> <small class="subtitle-sm">(khusus yang sudah ada order di MEXC)</small>';
+    }
+    if (tgActionLbl) {
+      tgActionLbl.innerHTML =
+        '<strong>TP 50% / Auto SL&rarr;BEP</strong> <small class="subtitle-sm">(khusus yang sudah ada order di MEXC)</small>';
+    }
+    if (tgCloseLbl) {
+      tgCloseLbl.innerHTML =
+        '<strong>Hit TP / Hit SL / Closed BEP</strong> <small class="subtitle-sm">(khusus yang sudah ada order di MEXC)</small>';
+    }
+    return;
+  }
+
+  const isLiveMode = mode === "LIVE" || mode === "SEMI_AUTO_LIVE";
+  const venueTag = isLiveMode ? "LIVE" : "PAPER";
+  if (tgEntryLbl) {
+    tgEntryLbl.innerHTML =
+      `<strong>Entry Hit / Order Terisi</strong> <small class="subtitle-sm">(AI Automation [${venueTag}]: posisi terbuka atau limit terisi)</small>`;
+  }
+  if (tgActionLbl) {
+    tgActionLbl.innerHTML =
+      `<strong>Aksi AI Position Manager</strong> <small class="subtitle-sm">(AI Automation [${venueTag}]: Partial TP, Move SL, SL-BEP, Trailing SL, TP Ext / Open)</small>`;
+  }
+  if (tgCloseLbl) {
+    tgCloseLbl.innerHTML =
+      `<strong>Posisi AI Tertutup</strong> <small class="subtitle-sm">(AI Automation [${venueTag}]: HIT_TP, TRAILING_TP, HIT_SL, BEP, AI_CLOSE + Realized PnL)</small>`;
+  }
 
   const modeLabel =
     mode === "PAPER"
@@ -4834,7 +4866,6 @@ function syncAutomationOverrideNotices(autoCfg) {
   if (modePill) {
     modePill.textContent = modeLabel;
   }
-  const isLiveMode = mode === "LIVE" || mode === "SEMI_AUTO_LIVE";
   if (bannerDesc) {
     if (isLiveMode) {
       bannerDesc.innerHTML =

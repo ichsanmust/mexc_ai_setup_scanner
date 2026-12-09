@@ -19,6 +19,13 @@ from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
+from ..core.runtime_settings import resolve_runtime_settings
+from ..core.telegram_notifier import (
+    notify_ai_position_action,
+    notify_ai_position_closed,
+    notify_ai_position_entry,
+    schedule_telegram_notification,
+)
 from ..core.tracker import compute_pnl_pct, ensure_created_history
 from ..models import PaperPosition, TradeSetup, utcnow
 
@@ -95,6 +102,26 @@ def sync_setup_skipped_by_ai(
     return setup
 
 
+def _classify_sl_action_label(direction: str, entry_px: float, sl_px: float) -> str:
+    dir_u = str(direction or "LONG").upper()
+    tol = max(abs(entry_px) * 0.002, 1e-8)
+    if abs(sl_px - entry_px) <= tol:
+        return "SL-BEP"
+    if (dir_u == "LONG" and sl_px > entry_px + tol) or (dir_u == "SHORT" and sl_px < entry_px - tol):
+        return "TRAILING SL"
+    return "MOVE_SL"
+
+
+def _fire_ai_telegram(db: Session, coro_builder) -> None:
+    """Safely resolve runtime settings and fire-and-forget an AI lifecycle Telegram alert."""
+    try:
+        rt_cfg = resolve_runtime_settings(db)
+        coro = coro_builder(rt_cfg)
+        schedule_telegram_notification(coro)
+    except Exception as exc:
+        log.debug("AI Telegram notification skipped: %s", exc)
+
+
 def _map_paper_close_to_setup_status(pos: PaperPosition) -> str:
     reason = str(pos.close_reason or "").strip().upper()
     if reason in ("HIT_TP", "TRAILING_TP"):
@@ -152,7 +179,8 @@ def sync_setup_from_paper_position(
         return setup
 
     if p_status in ("OPEN", "PARTIAL"):
-        was_not_entered = setup.status in ("OPEN", "EXTENDED")
+        prev_status = str(setup.status or "").upper()
+        was_not_entered = prev_status == "OPEN" or setup.entry_hit_at is None
         if tp_updated:
             setup.status = "EXTENDED"
         elif setup.status != "EXTENDED":
@@ -174,26 +202,63 @@ def sync_setup_from_paper_position(
 
         if tp_updated:
             is_removed = float(pos.take_profit or 0.0) <= 0.0
+            action_label = "TP OPEN • TRAILING" if is_removed else f"TP EXT: {tp_px:g}"
+            detail_txt = event_note or (
+                "TP dilepas — Open Trailing Runner" if is_removed else f"TP diperpanjang ke {tp_px:g}"
+            )
             _append_history(
                 setup,
                 event="AI_REMOVE_TP" if is_removed else "AI_EXTEND_TP",
                 status=setup.status,
                 price=mark_px or entry_px,
-                note=f"[AI Position Manager] {event_note or ('TP dilepas — Open Trailing Runner' if is_removed else f'TP diperpanjang ke {tp_px:g}')}"[:400],
+                note=f"[AI Position Manager] {detail_txt}"[:400],
                 now=ref_now,
                 extra={"new_take_profit": 0.0 if is_removed else round(tp_px, 8)},
+            )
+            _fire_ai_telegram(
+                db,
+                lambda rt_cfg: notify_ai_position_action(
+                    rt_cfg,
+                    venue_tag="PAPER",
+                    symbol=pos.symbol,
+                    direction=pos.direction,
+                    action_label=action_label,
+                    mark_price=mark_px,
+                    stop_loss=sl_px,
+                    take_profit=0.0 if is_removed else tp_px,
+                    detail=detail_txt,
+                    position_id=pos.id,
+                ),
             )
         elif sl_moved:
             setup.sl_bep_price = Decimal(f"{sl_px:.8f}")
             setup.sl_bep_at = ref_now
+            action_label = _classify_sl_action_label(pos.direction, entry_px, sl_px)
+            detail_txt = event_note or f"SL digeser ke {sl_px:g}"
             _append_history(
                 setup,
                 event="AI_MOVE_SL",
                 status=setup.status,
                 price=sl_px,
-                note=f"[AI Position Manager] {event_note or f'SL digeser ke {sl_px:g}'}"[:400],
+                note=f"[AI Position Manager] {detail_txt}"[:400],
                 now=ref_now,
                 extra={"sl_bep_price": round(sl_px, 8)},
+            )
+            pos_tp_val = float(pos.take_profit) if pos.take_profit is not None else tp_px
+            _fire_ai_telegram(
+                db,
+                lambda rt_cfg: notify_ai_position_action(
+                    rt_cfg,
+                    venue_tag="PAPER",
+                    symbol=pos.symbol,
+                    direction=pos.direction,
+                    action_label=action_label,
+                    mark_price=mark_px,
+                    stop_loss=sl_px,
+                    take_profit=pos_tp_val,
+                    detail=detail_txt,
+                    position_id=pos.id,
+                ),
             )
         elif partial_closed:
             init_q = float(pos.initial_qty or 0.0)
@@ -201,14 +266,31 @@ def sync_setup_from_paper_position(
             closed_pct = round(max(0.0, min(100.0, (1.0 - (rem_q / init_q)) * 100.0)), 1) if init_q > 0 else 50.0
             setup.tp50_hit_at = ref_now
             setup.tp50_hit_price = Decimal(f"{(mark_px or entry_px):.8f}")
+            detail_txt = event_note or f"Partial close dieksekusi (total {closed_pct:g}%)"
             _append_history(
                 setup,
                 event="AI_PARTIAL_CLOSE",
                 status=setup.status,
                 price=mark_px or entry_px,
-                note=f"[AI Position Manager] {event_note or f'Partial close dieksekusi (total {closed_pct:g}%)'}"[:400],
+                note=f"[AI Position Manager] {detail_txt}"[:400],
                 now=ref_now,
                 extra={"closed_pct": closed_pct},
+            )
+            pos_tp_val = float(pos.take_profit) if pos.take_profit is not None else tp_px
+            _fire_ai_telegram(
+                db,
+                lambda rt_cfg: notify_ai_position_action(
+                    rt_cfg,
+                    venue_tag="PAPER",
+                    symbol=pos.symbol,
+                    direction=pos.direction,
+                    action_label=f"PARTIAL {closed_pct:g}%",
+                    mark_price=mark_px,
+                    stop_loss=sl_px,
+                    take_profit=pos_tp_val,
+                    detail=detail_txt,
+                    position_id=pos.id,
+                ),
             )
         elif was_not_entered:
             _append_history(
@@ -218,6 +300,23 @@ def sync_setup_from_paper_position(
                 price=entry_px,
                 note=f"[AI Paper] {event_note or f'Order terisi @ {entry_px:g}'}"[:400],
                 now=ref_now,
+            )
+            _fire_ai_telegram(
+                db,
+                lambda rt_cfg: notify_ai_position_entry(
+                    rt_cfg,
+                    venue_tag="PAPER",
+                    symbol=pos.symbol,
+                    direction=pos.direction,
+                    entry_type=str(pos.entry_type or "LIMIT").upper(),
+                    entry_price=entry_px,
+                    stop_loss=sl_px,
+                    take_profit=float(pos.take_profit or 0.0),
+                    leverage=int(pos.leverage or 5),
+                    margin_usdt=float(pos.margin_usdt or 0.0),
+                    risk_usdt=float(pos.risk_usdt or 0.0),
+                    position_id=pos.id,
+                ),
             )
 
         setup.updated_at = ref_now
@@ -240,6 +339,20 @@ def sync_setup_from_paper_position(
                 now=ref_now,
             )
             db.add(setup)
+            _fire_ai_telegram(
+                db,
+                lambda rt_cfg: notify_ai_position_closed(
+                    rt_cfg,
+                    venue_tag="PAPER",
+                    symbol=pos.symbol,
+                    direction=pos.direction,
+                    close_reason=str(pos.close_reason or target_status),
+                    entry_price=entry_px,
+                    close_price=close_px,
+                    realized_pnl_usdt=pnl_usdt,
+                    position_id=pos.id,
+                ),
+            )
         return setup
 
     if p_status == "CLOSED":
@@ -264,6 +377,20 @@ def sync_setup_from_paper_position(
                 now=ref_now,
             )
             db.add(setup)
+            _fire_ai_telegram(
+                db,
+                lambda rt_cfg: notify_ai_position_closed(
+                    rt_cfg,
+                    venue_tag="PAPER",
+                    symbol=pos.symbol,
+                    direction=pos.direction,
+                    close_reason=str(pos.close_reason or target_status),
+                    entry_price=entry_px,
+                    close_price=close_px,
+                    realized_pnl_usdt=pnl_usdt,
+                    position_id=pos.id,
+                ),
+            )
         return setup
 
     return setup

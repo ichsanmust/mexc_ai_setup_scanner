@@ -302,6 +302,152 @@ async def notify_btc_reversal(
     return ok
 
 
+async def notify_ai_position_entry(
+    rt_cfg: dict[str, Any],
+    *,
+    venue_tag: str = "PAPER",
+    symbol: str,
+    direction: str,
+    entry_type: str = "LIMIT",
+    entry_price: float,
+    stop_loss: float,
+    take_profit: float,
+    leverage: int = 5,
+    margin_usdt: float = 0.0,
+    risk_usdt: float = 0.0,
+    position_id: Optional[int | str] = None,
+    client: Optional[httpx.AsyncClient] = None,
+) -> bool:
+    """Notify Telegram when AI Automation opens/fills a position (Paper Shadow or Phase 6 Live)."""
+    ok_cfg, token, chat_id = _is_enabled(rt_cfg, "telegram_notify_entry_hit")
+    if not ok_cfg:
+        return False
+    dir_u = str(direction or "LONG").upper()
+    vtag = str(venue_tag or "PAPER").upper()
+    icon = "🟢" if dir_u == "LONG" else "🔴"
+    sym_esc = html_escape(symbol)
+    pos_txt = f" (#{position_id})" if position_id is not None else ""
+    tp_txt = _fmt_price(take_profit) if take_profit and take_profit > 0 else "Open (Trailing)"
+    lines = [
+        f"{icon} <b>[{html_escape(vtag)}] ENTRY TERISI: <code>{sym_esc}</code> ({dir_u}){pos_txt}</b>",
+        f"Tipe: <code>{html_escape(entry_type)}</code> | Leverage: <b>{int(leverage)}x</b>",
+        f"Entry: <code>{_fmt_price(entry_price)}</code> | SL: <code>{_fmt_price(stop_loss)}</code> | TP: <code>{tp_txt}</code>",
+        f"Margin: <b>${float(margin_usdt):.2f}</b> | Risk: <b>${float(risk_usdt):.2f}</b>",
+    ]
+    ok, _ = await send_telegram_message(token, chat_id, "\n".join(lines), client=client)
+    if ok:
+        emit_agent_event(
+            "telegram_bot",
+            "SUCCESS",
+            f"[{vtag}] Notif Entry {symbol} ({dir_u})",
+            symbol=symbol,
+            detail=f"Entry @ {_fmt_price(entry_price)}",
+            handoff_from="risk_broker",
+            handoff_label="Entry Hit",
+        )
+    return ok
+
+
+async def notify_ai_position_action(
+    rt_cfg: dict[str, Any],
+    *,
+    venue_tag: str = "PAPER",
+    symbol: str,
+    direction: str,
+    action_label: str,
+    mark_price: Optional[float] = None,
+    stop_loss: Optional[float] = None,
+    take_profit: Optional[float] = None,
+    detail: str = "",
+    position_id: Optional[int | str] = None,
+    client: Optional[httpx.AsyncClient] = None,
+) -> bool:
+    """Notify Telegram when AI Position Manager executes PARTIAL_CLOSE, MOVE_SL, SL-BEP, TRAILING SL, or TP EXT/OPEN."""
+    ok_cfg, token, chat_id = _is_enabled(rt_cfg, "telegram_notify_tp50_bep")
+    if not ok_cfg:
+        return False
+    dir_u = str(direction or "LONG").upper()
+    vtag = str(venue_tag or "PAPER").upper()
+    sym_esc = html_escape(symbol)
+    pos_txt = f" (#{position_id})" if position_id is not None else ""
+    tp_txt = _fmt_price(take_profit) if (take_profit is not None and take_profit > 0) else "Open (Trailing)"
+    lines = [
+        f"🛡️ <b>[{html_escape(vtag)}] AI {html_escape(action_label)}: <code>{sym_esc}</code> ({dir_u}){pos_txt}</b>",
+    ]
+    px_parts = []
+    if mark_price is not None and mark_price > 0:
+        px_parts.append(f"Mark: <code>{_fmt_price(mark_price)}</code>")
+    if stop_loss is not None and stop_loss > 0:
+        px_parts.append(f"SL: <code>{_fmt_price(stop_loss)}</code>")
+    if take_profit is not None:
+        px_parts.append(f"TP: <code>{tp_txt}</code>")
+    if px_parts:
+        lines.append(" | ".join(px_parts))
+    if detail:
+        lines.append(f"<i>{html_escape(detail[:260])}</i>")
+    ok, _ = await send_telegram_message(token, chat_id, "\n".join(lines), client=client)
+    if ok:
+        emit_agent_event(
+            "telegram_bot",
+            "SUCCESS",
+            f"[{vtag}] Notif {action_label} {symbol}",
+            symbol=symbol,
+            detail=detail[:160],
+            handoff_from="risk_broker",
+            handoff_label=action_label[:20],
+        )
+    return ok
+
+
+async def notify_ai_position_closed(
+    rt_cfg: dict[str, Any],
+    *,
+    venue_tag: str = "PAPER",
+    symbol: str,
+    direction: str,
+    close_reason: str,
+    entry_price: Optional[float] = None,
+    close_price: Optional[float] = None,
+    realized_pnl_usdt: float = 0.0,
+    position_id: Optional[int | str] = None,
+    client: Optional[httpx.AsyncClient] = None,
+) -> bool:
+    """Notify Telegram when an AI-managed position closes (HIT_TP, TRAILING_TP, SL_HIT, BEP, AI_CLOSE)."""
+    ok_cfg, token, chat_id = _is_enabled(rt_cfg, "telegram_notify_tp_sl")
+    if not ok_cfg:
+        return False
+    dir_u = str(direction or "LONG").upper()
+    vtag = str(venue_tag or "PAPER").upper()
+    reason_u = str(close_reason or "CLOSED").upper()
+    pnl = float(realized_pnl_usdt or 0.0)
+    if reason_u in ("TP_HIT", "TRAILING_TP") or pnl > 0.005:
+        icon = "🎯"
+    elif reason_u == "BEP" or abs(pnl) <= 0.005:
+        icon = "🛡️"
+    else:
+        icon = "🛑"
+    pnl_sign = "+" if pnl >= 0 else ""
+    sym_esc = html_escape(symbol)
+    pos_txt = f" (#{position_id})" if position_id is not None else ""
+    lines = [
+        f"{icon} <b>[{html_escape(vtag)}] CLOSED ({html_escape(reason_u)}): <code>{sym_esc}</code> ({dir_u}){pos_txt}</b>",
+        f"Entry: <code>{_fmt_price(entry_price)}</code> → Close: <code>{_fmt_price(close_price)}</code>",
+        f"Realized PnL: <b>{pnl_sign}${pnl:.4f} USDT</b>",
+    ]
+    ok, _ = await send_telegram_message(token, chat_id, "\n".join(lines), client=client)
+    if ok:
+        emit_agent_event(
+            "telegram_bot",
+            "SUCCESS",
+            f"[{vtag}] Closed {symbol} ({pnl_sign}${pnl:.2f})",
+            symbol=symbol,
+            detail=f"{reason_u} @ {_fmt_price(close_price)}",
+            handoff_from="risk_broker",
+            handoff_label=reason_u,
+        )
+    return ok
+
+
 def schedule_telegram_notification(coro: Coroutine[Any, Any, Any]) -> None:
     """Fire-and-forget a Telegram coroutine on the running event loop without blocking callers."""
     try:
