@@ -4849,7 +4849,7 @@ def get_agents_live_state(db: Session = Depends(get_db)):
         .filter(AIDecisionLog.execution_status == "PENDING_APPROVAL")
         .count()
     )
-    llm_active = resolve_llm_config(db)
+    llm_active = resolve_active_llm_config(db)
     entry_llm = resolve_agent_llm_config(db, "entry_agent", cfg=auto_cfg)
     pm_crit_llm = resolve_agent_llm_config(db, "position_manager", cfg=auto_cfg)
     pm_rout_llm = resolve_agent_llm_config(db, "position_manager_routine", cfg=auto_cfg)
@@ -4888,12 +4888,12 @@ def get_agents_live_state(db: Session = Depends(get_db)):
             }
             if scan_pipeline.is_running and ag["state"] == "IDLE":
                 ag["state"] = "WORKING"
-                ag["task"] = scan_pipeline.progress.get("stage_label") or "Scanning..."
+                ag["task"] = (scan_pipeline.current_progress or {}).get("stage_label") or "Scanning..."
         elif aid == "analyzer":
             ag["model"] = ag.get("model") or llm_active.get("model_id", "")
             if scan_pipeline.is_running and ag["state"] == "IDLE":
                 ag["state"] = "WORKING"
-                ag["task"] = scan_pipeline.progress.get("stage_label") or "Menganalisa setup..."
+                ag["task"] = (scan_pipeline.current_progress or {}).get("stage_label") or "Menganalisa setup..."
         elif aid == "entry_agent":
             ag["model"] = ag.get("model") or entry_llm.get("model_id", "")
             if not auto_cfg.enabled or auto_mode == "OFF":

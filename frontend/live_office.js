@@ -5,16 +5,16 @@ const THEME_STORAGE_KEY = "mexc_dash_theme";
 
 const DESK_LAYOUT = [
   // Top Row: SCANNER FLOOR (4 desks)
-  { id: "btc_radar",                x: 145, y: 125, shirt: "#f59e0b", hair: "#fde68a", accent: "#f59e0b", icon: "BTC" },
-  { id: "event_radar",              x: 395, y: 125, shirt: "#06b6d4", hair: "#a5f3fc", accent: "#06b6d4", icon: "RDR" },
-  { id: "autopilot",                x: 665, y: 125, shirt: "#8b5cf6", hair: "#ddd6fe", accent: "#8b5cf6", icon: "HNT" },
-  { id: "analyzer",                 x: 915, y: 125, shirt: "#3b82f6", hair: "#bfdbfe", accent: "#3b82f6", icon: "AI"  },
-  // Bottom Row: AUTOMATION & EXECUTION FLOOR (5 desks: Entry, Broker, PM Routine, PM Critical, Telegram)
-  { id: "entry_agent",              x: 115, y: 348, shirt: "#10b981", hair: "#a7f3d0", accent: "#10b981", icon: "GTE" },
-  { id: "risk_broker",              x: 320, y: 348, shirt: "#ec4899", hair: "#fbcfe8", accent: "#ec4899", icon: "BRK" },
-  { id: "position_manager_routine", x: 530, y: 348, shirt: "#14b8a6", hair: "#99f6e4", accent: "#14b8a6", icon: "PMR" },
-  { id: "position_manager_critical",x: 740, y: 348, shirt: "#f97316", hair: "#fed7aa", accent: "#f97316", icon: "PMC" },
-  { id: "telegram_bot",             x: 945, y: 348, shirt: "#0ea5e9", hair: "#bae6fd", accent: "#0ea5e9", icon: "TG"  },
+  { id: "btc_radar",                 name: "BTC Radar",         role: "Market Mover & Intraday Reversal",     x: 145, y: 125, shirt: "#f59e0b", hair: "#fde68a", accent: "#f59e0b", icon: "BTC" },
+  { id: "event_radar",               name: "Event Radar",       role: "24/7 Anomaly & 15m Queue",             x: 395, y: 125, shirt: "#06b6d4", hair: "#a5f3fc", accent: "#06b6d4", icon: "RDR" },
+  { id: "autopilot",                 name: "Autopilot Hunter",  role: "Stage 1/2 Pair Triage & Auto Scan",    x: 665, y: 125, shirt: "#8b5cf6", hair: "#ddd6fe", accent: "#8b5cf6", icon: "HNT" },
+  { id: "analyzer",                  name: "Setup Analyzer",    role: "Stage 3 Deep Chart AI",                x: 915, y: 125, shirt: "#3b82f6", hair: "#bfdbfe", accent: "#3b82f6", icon: "AI"  },
+  // Bottom Row: AUTOMATION & EXECUTION FLOOR (5 desks)
+  { id: "entry_agent",               name: "Entry Gatekeeper",  role: "Portfolio & Macro Approval AI",        x: 115, y: 348, shirt: "#10b981", hair: "#a7f3d0", accent: "#10b981", icon: "GTE" },
+  { id: "risk_broker",               name: "Risk & Broker",     role: "HardRiskEngine + Paper / MEXC Live",   x: 320, y: 348, shirt: "#ec4899", hair: "#fbcfe8", accent: "#ec4899", icon: "BRK" },
+  { id: "position_manager_routine",  name: "PM Routine",        role: "15m Candle & PnL Milestone AI",        x: 530, y: 348, shirt: "#14b8a6", hair: "#99f6e4", accent: "#14b8a6", icon: "PMR" },
+  { id: "position_manager_critical", name: "PM Critical",       role: "BTC Shock / Invalidation / Manual AI", x: 740, y: 348, shirt: "#f97316", hair: "#fed7aa", accent: "#f97316", icon: "PMC" },
+  { id: "telegram_bot",              name: "Telegram Courier",  role: "Scanner Alerts & 2-Way Approvals",     x: 945, y: 348, shirt: "#0ea5e9", hair: "#bae6fd", accent: "#0ea5e9", icon: "TG"  },
 ];
 
 const CABLE_LINKS = [
@@ -331,8 +331,8 @@ function renderAgentCards() {
   grid.innerHTML = DESK_LAYOUT.map((desk) => {
     const ag = officeState.agents.get(desk.id) || {
       id: desk.id,
-      name: desk.id,
-      role: "",
+      name: desk.name,
+      role: desk.role,
       state: "IDLE",
       task: "Standby",
     };
@@ -383,7 +383,7 @@ function renderLogFilterOptions() {
     const ag = officeState.agents.get(d.id);
     const opt = document.createElement("option");
     opt.value = d.id;
-    opt.textContent = ag ? ag.name : d.id;
+    opt.textContent = (ag && ag.name) || d.name;
     sel.appendChild(opt);
   });
 }
@@ -508,7 +508,7 @@ function drawOfficeCanvas(ts) {
   DESK_LAYOUT.forEach((desk) => {
     const ag = officeState.agents.get(desk.id) || {
       id: desk.id,
-      name: desk.id,
+      name: desk.name,
       state: "IDLE",
       task: "Standby",
     };
@@ -612,7 +612,7 @@ function drawOfficeCanvas(ts) {
     ctx.font = "bold 11.5px -apple-system, BlinkMacSystemFont, sans-serif";
     ctx.textAlign = "center";
     ctx.fillStyle = isDark ? "#f1f5f9" : "#0f172a";
-    ctx.fillText(ag.name || desk.id, cx, cy + 58);
+    ctx.fillText(ag.name || desk.name, cx, cy + 58);
 
     // Status or Countdown badge under name
     const cd = fmtCountdown(ag.next_run_at);
@@ -693,8 +693,9 @@ async function runDemoSimulation() {
   }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const simEmit = (id, state, task, sym = "", handoffTo = null, handoffLabel = "") => {
-    const prev = officeState.agents.get(id) || { id, name: id, role: "" };
-    const updated = { ...prev, state, task, symbol: sym, updated_at: new Date().toISOString() };
+    const deskMeta = getDeskById(id);
+    const prev = officeState.agents.get(id) || { id, name: deskMeta?.name || id, role: deskMeta?.role || "" };
+    const updated = { ...prev, name: prev.name || deskMeta?.name || id, state, task, symbol: sym, updated_at: new Date().toISOString() };
     officeState.agents.set(id, updated);
     if (handoffTo) spawnPacket(id, handoffTo, handoffLabel || sym, state);
     officeState.events.unshift({
