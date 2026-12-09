@@ -261,6 +261,19 @@ function connectWebSocket() {
   };
 }
 
+function getScanModeLabel(sys) {
+  const pmode = String(sys?.pair_selection_mode || "TOP_N").toUpperCase();
+  const isHybrid = Boolean(sys?.hybrid_radar_enabled);
+  const autoOn = Boolean(sys?.auto_scan_enabled);
+  const iv = Number(sys?.scan_interval_minutes || 15);
+  let base = "Top N by Volume";
+  if (pmode === "AUTO") base = "Auto Opportunity";
+  else if (pmode === "CUSTOM") base = "Custom Pairs";
+  else if (pmode === "AI_EVENT_DRIVEN") return "AI Event Radar (24/7)";
+  else if (pmode === "AI_AUTOPILOT") base = isHybrid ? "AI Hunter + Autopilot (Hybrid)" : "AI Hunter + Autopilot";
+  return `${base} • ${autoOn ? `Auto ${iv}m` : "Manual"}`;
+}
+
 function getAutomationModeLabel(mode, { locked = true } = {}) {
   const m = String(mode || "OFF").toUpperCase();
   if (m === "PAPER") return "Auto Approval — Paper (Shadow)";
@@ -299,9 +312,7 @@ function renderSystemSummary() {
 
   const scanEl = document.getElementById("sumScanMode");
   if (scanEl) {
-    const hybridTxt = sys.hybrid_radar_enabled ? " + Hybrid Radar" : "";
-    const autoTxt = sys.auto_scan_enabled ? ` (${sys.scan_interval_minutes}m)` : " (Manual)";
-    scanEl.textContent = `Scan: ${sys.pair_selection_mode || "-"}${hybridTxt}${autoTxt}`;
+    scanEl.textContent = `Scan: ${getScanModeLabel(sys)}`;
   }
   const autoEl = document.getElementById("sumAutoMode");
   if (autoEl) autoEl.textContent = `Mode AI: ${modeLabel}`;
@@ -378,7 +389,9 @@ function renderAgentCards() {
 
 function renderLogFilterOptions() {
   const sel = document.getElementById("officeLogFilter");
-  if (!sel || sel.options.length > 1) return;
+  if (!sel) return;
+  const prevVal = sel.value || "ALL";
+  sel.innerHTML = `<option value="ALL">Semua Agen (${DESK_LAYOUT.length})</option>`;
   DESK_LAYOUT.forEach((d) => {
     const ag = officeState.agents.get(d.id);
     const opt = document.createElement("option");
@@ -386,6 +399,7 @@ function renderLogFilterOptions() {
     opt.textContent = (ag && ag.name) || d.name;
     sel.appendChild(opt);
   });
+  sel.value = prevVal;
 }
 
 function renderLogs() {
@@ -471,7 +485,7 @@ function drawOfficeCanvas(ts) {
 
   ctx.font = "bold 11px ui-monospace, Menlo, monospace";
   ctx.fillStyle = isDark ? "#38bdf8" : "#0284c7";
-  ctx.fillText("SCANNER & RADAR FLOOR (0 TOKEN SAAT SEPI)", 34, 36);
+  ctx.fillText(`SCANNER & RADAR FLOOR — ${getScanModeLabel(officeState.system).toUpperCase()}`, 34, 36);
 
   const floorModeLabel = getAutomationModeLabel(officeState.system?.automation_mode, {
     locked: Boolean(officeState.system?.phase6_live_locked),

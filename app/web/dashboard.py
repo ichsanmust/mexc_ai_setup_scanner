@@ -4878,10 +4878,34 @@ def get_agents_live_state(db: Session = Depends(get_db)):
                 ag["task"] = "Nonaktif (Mode tidak pakai Event Radar)"
             ag["meta"] = {**(ag.get("meta") or {}), **radar_status}
         elif aid == "autopilot":
+            pmode = str(rt_cfg.get("pair_selection_mode") or "TOP_N").upper()
+            is_hybrid = pmode == "AI_AUTOPILOT" and bool(rt_cfg.get("autopilot_event_radar_enabled", False))
+            if pmode == "TOP_N":
+                ag["name"] = "Top N Volume"
+                ag["role"] = f"Top {int(rt_cfg.get('top_n_pairs') or 10)} Pair Volume 24h"
+            elif pmode == "AUTO":
+                ag["name"] = "Auto Opportunity"
+                ag["role"] = "Auto Pair Ranking & Opportunity"
+            elif pmode == "CUSTOM":
+                sel_n = len(rt_cfg.get("selected_pairs") or [])
+                ag["name"] = "Custom Pairs"
+                ag["role"] = f"{sel_n} Pair Pilihan Manual"
+            elif pmode == "AI_EVENT_DRIVEN":
+                ag["name"] = "Scheduled Scan"
+                ag["role"] = "Nonaktif (Mode Event Radar 24/7)"
+                ag["state"] = "OFF"
+                ag["task"] = "Pause — dikendalikan Event Radar"
+            elif is_hybrid:
+                ag["name"] = "Autopilot Hybrid"
+                ag["role"] = "Stage 1/2 Triage + Hybrid Radar"
+            else:
+                ag["name"] = "Autopilot Hunter"
+                ag["role"] = "Stage 1/2 Pair Triage & Auto Scan"
             ag["model"] = ag.get("model") or rt_cfg.get("autopilot_triage_model_id") or llm_active.get("model_id", "")
             ag["meta"] = {
                 **(ag.get("meta") or {}),
-                "pair_mode": rt_cfg.get("pair_selection_mode"),
+                "pair_mode": pmode,
+                "hybrid_radar": is_hybrid,
                 "auto_scan": bool(rt_cfg.get("auto_scan_enabled")),
                 "interval_min": int(rt_cfg.get("scan_interval_minutes") or 15),
                 "scan_running": bool(scan_pipeline.is_running),
