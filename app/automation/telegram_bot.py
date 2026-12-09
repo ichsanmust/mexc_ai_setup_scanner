@@ -10,6 +10,7 @@ from typing import Any, Optional
 import httpx
 from sqlalchemy.orm import Session
 
+from ..core.agent_activity import emit_agent_event
 from ..core.runtime_settings import resolve_runtime_settings
 from ..core.telegram_notifier import TELEGRAM_API_BASE, send_telegram_message
 from ..database import SessionLocal
@@ -601,6 +602,13 @@ async def send_semi_auto_approval_prompt(
             return False, f"HTTP {resp.status_code}: {resp.text[:200]}"
         data = resp.json()
         if data.get("ok"):
+            emit_agent_event(
+                "telegram_bot",
+                "SUCCESS",
+                f"Kirim prompt approval {decision_log.symbol} ({decision_log.ai_action})",
+                symbol=decision_log.symbol,
+                detail=f"Menunggu klik Approve / Reject user (#{decision_log.id})",
+            )
             msg_id = ((data.get("result") or {}).get("message_id")) if isinstance(data, dict) else None
             if msg_id is not None:
                 snap = dict(decision_log.input_snapshot_json or {}) if isinstance(decision_log.input_snapshot_json, dict) else {}

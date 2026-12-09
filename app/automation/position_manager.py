@@ -19,6 +19,7 @@ from ..ai.analyzer import (
     _post_llm_with_temp_fallback,
 )
 from ..config import PROMPTS_DIR
+from ..core.agent_activity import emit_agent_event
 from ..core.runtime_settings import resolve_runtime_settings
 from ..models import AIDecisionLog, AutomationConfig, PaperOrder, PaperPosition, TradeSetup, utcnow
 from .config import (
@@ -680,6 +681,13 @@ async def manage_paper_position(
         "held_minutes": held_minutes,
     }
 
+    emit_agent_event(
+        "position_manager",
+        "ALERT" if eff_trigger.trigger_type == "BTC_SHOCK" else "WORKING",
+        f"Evaluasi {pos.symbol} ({eff_trigger.trigger_type})",
+        symbol=pos.symbol,
+        detail=eff_trigger.detail[:180],
+    )
     ai_dec = await evaluate_position_with_ai(
         db,
         pos_payload,
@@ -698,6 +706,16 @@ async def manage_paper_position(
             effective_action = "HOLD"
         ai_dec.action = effective_action
 
+    emit_agent_event(
+        "position_manager",
+        "IDLE" if effective_action == "HOLD" else "SUCCESS",
+        f"{effective_action} {pos.symbol} ({ai_dec.confidence:.0f}%)",
+        symbol=pos.symbol,
+        model=ai_dec.model_used,
+        detail=ai_dec.reasoning[:180],
+        handoff_to="risk_broker" if effective_action != "HOLD" else None,
+        handoff_label=effective_action if effective_action != "HOLD" else "",
+    )
     outcome: ExecutionOutcome = ExecutionRouter.route_position_action(
         db,
         paper_position_id=pos.id,

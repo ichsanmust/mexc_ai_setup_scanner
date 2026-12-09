@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live AI Office — MEXC AI Setup Scanner</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261209-live1" />
+  <style>
+    :root {
+      --office-bg: #0b1120;
+      --office-card: #111827;
+      --office-border: rgba(148, 163, 184, 0.16);
+      --office-text: #e2e8f0;
+      --office-muted: #94a3b8;
+    }
+    html[data-theme="light"] {
+      --office-bg: #f1f5f9;
+      --office-card: #ffffff;
+      --office-border: rgba(15, 23, 42, 0.12);
+      --office-text: #0f172a;
+      --office-muted: #64748b;
+    }
+    body {
+      margin: 0;
+      background: var(--office-bg);
+      color: var(--office-text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .office-topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 18px;
+      background: var(--office-card);
+      border-bottom: 1px solid var(--office-border);
+    }
+    .office-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .office-nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .office-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      border: 1px solid var(--office-border);
+      background: rgba(148, 163, 184, 0.08);
+    }
+    .office-pill.ok { color: #22c55e; border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.12); }
+    .office-pill.warn { color: #f59e0b; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.12); }
+    .office-pill.err { color: #ef4444; border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.12); }
+    .office-pill.info { color: #38bdf8; border-color: rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.12); }
+    .office-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      display: inline-block;
+    }
+    .office-shell {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 16px 18px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .office-summary-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--office-card);
+      border: 1px solid var(--office-border);
+      font-size: 12.5px;
+    }
+    .office-summary-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .office-stage-card {
+      border-radius: 14px;
+      background: var(--office-card);
+      border: 1px solid var(--office-border);
+      padding: 12px;
+      overflow: hidden;
+    }
+    .office-stage-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .office-stage-header h2 {
+      margin: 0;
+      font-size: 15px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .office-canvas-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border-radius: 10px;
+      border: 1px solid var(--office-border);
+      background: #070d19;
+    }
+    #officeCanvas {
+      display: block;
+      width: 100%;
+      min-width: 740px;
+      height: auto;
+      image-rendering: pixelated;
+      cursor: pointer;
+    }
+    .office-legend {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+      font-size: 11.5px;
+      color: var(--office-muted);
+    }
+    .office-agents-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 1080px) {
+      .office-agents-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 600px) {
+      .office-agents-grid { grid-template-columns: 1fr; }
+    }
+    .agent-card {
+      border-radius: 12px;
+      background: var(--office-card);
+      border: 1px solid var(--office-border);
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .agent-card:hover {
+      border-color: rgba(56, 189, 248, 0.55);
+      transform: translateY(-1px);
+    }
+    .agent-card.is-working {
+      border-color: rgba(56, 189, 248, 0.75);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+    }
+    .agent-card.is-alert {
+      border-color: rgba(239, 68, 68, 0.75);
+      box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.25);
+    }
+    .agent-card.is-selected {
+      border-color: #38bdf8;
+    }
+    .agent-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .agent-card-name {
+      font-weight: 700;
+      font-size: 13px;
+    }
+    .agent-card-role {
+      font-size: 11px;
+      color: var(--office-muted);
+    }
+    .agent-card-task {
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--office-text);
+      min-height: 18px;
+    }
+    .agent-card-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--office-muted);
+      margin-top: auto;
+      padding-top: 4px;
+      border-top: 1px dashed var(--office-border);
+    }
+    .office-terminal-card {
+      border-radius: 14px;
+      background: var(--office-card);
+      border: 1px solid var(--office-border);
+      padding: 12px 14px;
+    }
+    .office-terminal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .office-terminal-head h3 {
+      margin: 0;
+      font-size: 14px;
+    }
+    .office-log-list {
+      max-height: 290px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .office-log-row {
+      display: grid;
+      grid-template-columns: 78px 130px 76px 1fr;
+      gap: 8px;
+      align-items: baseline;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: rgba(148, 163, 184, 0.06);
+      line-height: 1.4;
+    }
+    @media (max-width: 720px) {
+      .office-log-row { grid-template-columns: 68px 1fr; }
+    }
+    .office-auth-gate {
+      max-width: 440px;
+      margin: 80px auto;
+      padding: 24px;
+      border-radius: 14px;
+      background: var(--office-card);
+      border: 1px solid var(--office-border);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <header class="office-topbar" id="officeTopbar">
+    <div class="office-brand">
+      <span>🏢 Live AI Office</span>
+      <span id="officeVenuePill" class="office-pill info">SHADOW PAPER</span>
+      <span id="officeWsPill" class="office-pill warn"><span class="office-dot"></span>Menghubungkan...</span>
+    </div>
+    <nav class="office-nav">
+      <a href="/" class="btn btn-secondary" style="text-decoration:none;">📊 Scanner</a>
+      <a href="/automation" class="btn btn-secondary" style="text-decoration:none;">🤖 AI Automation</a>
+      <a href="/spot" class="btn btn-secondary" style="text-decoration:none;">💰 Spot</a>
+      <button type="button" id="btnOfficeDemo" class="btn btn-primary" title="Jalankan simulasi animasi seluruh alur 8 agen di layar ini (tidak memengaruhi trading asli)">▶ Demo Simulasi</button>
+      <button type="button" id="btnOfficeRefresh" class="btn btn-secondary">↻ Refresh</button>
+      <button type="button" id="btnOfficeTheme" class="btn btn-secondary" title="Ganti tema">☀️</button>
+    </nav>
+  </header>
+
+  <div id="officeAuthGate" class="office-auth-gate" style="display:none;">
+    <h3 style="margin-top:0;">Sesi Login Diperlukan</h3>
+    <p style="font-size:13px;color:var(--office-muted);">Silakan login terlebih dahulu di halaman Scanner utama agar Live AI Office dapat terhubung ke WebSocket real-time.</p>
+    <a href="/" class="btn btn-primary" style="text-decoration:none;">Buka Halaman Login</a>
+  </div>
+
+  <main class="office-shell" id="officeApp">
+    <section class="office-summary-strip">
+      <div class="office-summary-group">
+        <span id="sumScanMode" class="office-pill">Scan: -</span>
+        <span id="sumAutoMode" class="office-pill">Automation: -</span>
+        <span id="sumOpenPos" class="office-pill ok">Posisi Aktif: 0</span>
+        <span id="sumPendingApp" class="office-pill warn">Pending Approval: 0</span>
+        <span id="sumKillSwitch" class="office-pill err" style="display:none;">🔴 KILL SWITCH AKTIF</span>
+      </div>
+      <div style="font-size:11.5px;color:var(--office-muted);">
+        <span>Animasi berjalan 100% di browser • 0 token AI • Phase 6 Live Ready</span>
+      </div>
+    </section>
+
+    <section class="office-stage-card">
+      <div class="office-stage-header">
+        <h2>🖥️ 2D Pixel Trading Floor (Real-Time)</h2>
+        <span id="stageHint" style="font-size:12px;color:var(--office-muted);">Klik meja agen untuk memfilter log aktivitas</span>
+      </div>
+      <div class="office-canvas-wrap">
+        <canvas id="officeCanvas" width="960" height="470"></canvas>
+      </div>
+      <div class="office-legend">
+        <span><strong style="color:#94a3b8;">● IDLE</strong> Standby + Countdown lokal</span>
+        <span><strong style="color:#38bdf8;">● WORKING</strong> Sedang analisa / mengetik</span>
+        <span><strong style="color:#22c55e;">● SUCCESS</strong> Eksekusi / Approve</span>
+        <span><strong style="color:#f59e0b;">● WARNING</strong> Anomali / Menunggu Approval</span>
+        <span><strong style="color:#ef4444;">● ALERT</strong> BTC Shock / Kill Switch</span>
+        <span><strong style="color:#a855f7;">● LOCKED</strong> Phase 6 Live (Siap Aktif)</span>
+      </div>
+    </section>
+
+    <section class="office-agents-grid" id="officeAgentsGrid"></section>
+
+    <section class="office-terminal-card">
+      <div class="office-terminal-head">
+        <h3>📟 Live Activity Stream</h3>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <select id="officeLogFilter" style="padding:5px 9px;border-radius:8px;border:1px solid var(--office-border);background:var(--office-bg);color:var(--office-text);font-size:12px;">
+            <option value="ALL">Semua Agen (8)</option>
+          </select>
+          <button type="button" id="btnClearLog" class="btn btn-secondary" style="padding:5px 10px;font-size:12px;">Bersihkan</button>
+        </div>
+      </div>
+      <div class="office-log-list" id="officeLogList">
+        <div style="color:var(--office-muted);padding:10px;">Menunggu aktivitas real-time dari server...</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/live_office.js?v=20261209-live1"></script>
+</body>
+</html>

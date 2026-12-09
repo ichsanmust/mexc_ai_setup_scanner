@@ -20,6 +20,7 @@ from ..ai.analyzer import (
 )
 from ..config import PROMPTS_DIR
 from ..core.market_mover import LATEST_BTC_MOVER_KEY
+from ..core.agent_activity import emit_agent_event
 from ..core.runtime_settings import resolve_runtime_settings
 from ..models import AIDecisionLog, AppSetting, AutomationConfig, OrderExecution, PaperPosition, TradeSetup, utcnow
 from .config import get_or_create_automation_config, resolve_agent_llm_config
@@ -483,6 +484,7 @@ async def approve_and_route_setup(
     # Pre-LLM Emergency Kill Switch guard (0 LLM tokens when Kill Switch is active)
     if cfg.kill_switch_active:
         ks_reason = f"Emergency Kill Switch aktif ({cfg.kill_switch_reason or 'dihentikan manual'}) — 0 token AI."
+        emit_agent_event("entry_agent", "ALERT", "Diblokir: Kill Switch Aktif", symbol=sym_upper, detail=ks_reason)
         if mode in ("PAPER", "SEMI_AUTO") and setup.id:
             sync_setup_skipped_by_ai(
                 db,
@@ -599,6 +601,13 @@ async def approve_and_route_setup(
         "spread_pct": spread_pct,
     }
 
+    emit_agent_event(
+        "entry_agent",
+        "WORKING",
+        f"Evaluasi entry {setup.symbol} ({setup.decision})",
+        symbol=setup.symbol,
+        detail=f"Strategi {setup.strategy_used} • Conf {setup.confidence}%",
+    )
     ai_dec = await evaluate_entry_with_ai(
         db,
         setup_payload,
@@ -612,6 +621,14 @@ async def approve_and_route_setup(
     idem_key = f"scanner_setup:{setup.id}" if setup.id else build_idempotency_key("OPEN_ORDER", setup.symbol, now=ref_now)
 
     if ai_dec.decision != "OPEN_ORDER":
+        emit_agent_event(
+            "entry_agent",
+            "WARNING",
+            f"SKIP {setup.symbol} ({ai_dec.confidence:.0f}%)",
+            symbol=setup.symbol,
+            model=ai_dec.model_used,
+            detail=ai_dec.reasoning[:180],
+        )
         if mode in ("PAPER", "SEMI_AUTO") and setup.id:
             sync_setup_skipped_by_ai(
                 db,
@@ -657,6 +674,16 @@ async def approve_and_route_setup(
         current_price=current_price,
     )
 
+    emit_agent_event(
+        "entry_agent",
+        "SUCCESS",
+        f"APPROVE {eff_entry_type} {setup.symbol} ({ai_dec.confidence:.0f}%)",
+        symbol=setup.symbol,
+        model=ai_dec.model_used,
+        detail=ai_dec.reasoning[:180],
+        handoff_to="risk_broker",
+        handoff_label=f"{eff_entry_type} {setup.decision}",
+    )
     # AI approved OPEN_ORDER -> hand off to ExecutionRouter (which enforces HardRiskEngine!)
     outcome = ExecutionRouter.route_entry(
         db,

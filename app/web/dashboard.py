@@ -36,6 +36,7 @@ from ..core.auth import (
     resolve_user_from_bearer,
     resolve_user_from_token,
 )
+from ..core.agent_activity import agent_hub, emit_agent_event, iso_in_seconds
 from ..core.event_radar import event_radar
 from ..core.invalidation_checker import check_setups_invalidation, evaluate_setup_invalidation_with_ai
 from ..core.market_mover import (
@@ -467,12 +468,33 @@ async def _scheduler_scan_loop() -> None:
 
             interval_sec = max(60, scanner_cfg["scan_interval_minutes"] * 60)
             now_mono = time.monotonic()
+            is_auto_active = (
+                scanner_cfg.get("pair_selection_mode") != "AI_EVENT_DRIVEN"
+                and bool(scanner_cfg["auto_scan_enabled"])
+            )
+            if is_auto_active and last_auto_scan_at > 0.0:
+                rem_sec = max(0.0, interval_sec - (now_mono - last_auto_scan_at))
+                agent_hub.set_next_run(
+                    "autopilot",
+                    iso_in_seconds(rem_sec),
+                    meta={"mode": scanner_cfg.get("pair_selection_mode"), "interval_min": scanner_cfg["scan_interval_minutes"]},
+                )
+            elif not is_auto_active:
+                agent_hub.set_next_run("autopilot", None, meta={"mode": scanner_cfg.get("pair_selection_mode")})
+
             # Opsi B: when AI_EVENT_DRIVEN radar mode is active, interval auto-scan is paused
             if (
-                scanner_cfg.get("pair_selection_mode") != "AI_EVENT_DRIVEN"
-                and scanner_cfg["auto_scan_enabled"]
+                is_auto_active
                 and (last_auto_scan_at == 0.0 or (now_mono - last_auto_scan_at) >= interval_sec)
             ):
+                emit_agent_event(
+                    "autopilot",
+                    "WORKING",
+                    f"Auto Scan ({scanner_cfg.get('pair_selection_mode')})",
+                    detail=f"Menjalankan scan terjadwal (interval {scanner_cfg['scan_interval_minutes']}m)",
+                    handoff_to="analyzer",
+                    handoff_label="Kandidat Pair",
+                )
                 await scan_pipeline.run_once()
                 last_auto_scan_at = time.monotonic()
                 if (
@@ -480,6 +502,14 @@ async def _scheduler_scan_loop() -> None:
                     and bool(scanner_cfg.get("autopilot_event_radar_enabled", False))
                 ):
                     event_radar._pending_queue.clear()
+                emit_agent_event(
+                    "autopilot",
+                    "IDLE",
+                    "Standby — menunggu jadwal scan",
+                    next_run_at=iso_in_seconds(interval_sec),
+                    log_event=False,
+                )
+                emit_agent_event("analyzer", "IDLE", "Standby — menunggu kandidat", log_event=False)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -549,6 +579,15 @@ async def _event_radar_loop() -> None:
                         interval_label=iv_label,
                         btc_shock=eval_res.get("btc_shock"),
                         total_contracts=eval_res.get("total_contracts", len(cached_contracts)),
+                    )
+                    emit_agent_event(
+                        "event_radar",
+                        "WARNING",
+                        f"Anomali terdeteksi ({queued_n} antre close {iv_label})",
+                        symbol=str(triggered[0].get("symbol") or ""),
+                        detail=", ".join(str(x.get("symbol") or "") for x in triggered[:5]),
+                        next_run_at=iso_in_seconds(poll_sec),
+                        meta={"pending_count": queued_n, "tracked_symbols": eval_res.get("total_contracts", len(cached_contracts))},
                     )
                     log.info(
                         "Event Radar queued %s anomaly pair(s) awaiting %s candle close (total pending: %s): %s",
@@ -4780,6 +4819,158 @@ def serve_spot_page():
     if spot_file.exists():
         return FileResponse(str(spot_file), headers={"Cache-Control": "no-store"})
     raise HTTPException(status_code=404, detail="Halaman /spot tidak ditemukan.")
+
+
+@app.get("/api/agents/live-state")
+def get_agents_live_state(db: Session = Depends(get_db)):
+    """Return lightweight real-time snapshot of all 8 trading-floor agents for Live AI Office (/live)."""
+    from ..automation.config import get_or_create_automation_config, resolve_agent_llm_config
+    from ..models import AIDecisionLog, PaperPosition
+
+    rt_cfg = resolve_runtime_settings(db)
+    auto_cfg = get_or_create_automation_config(db)
+    auto_mode = str(auto_cfg.mode or "OFF").upper()
+    is_live_mode = auto_mode in ("LIVE", "SEMI_AUTO_LIVE")
+    execution_venue = "MEXC_LIVE" if is_live_mode else "PAPER"
+
+    open_pos_count = (
+        db.query(PaperPosition)
+        .filter(PaperPosition.status.in_(["OPEN", "PARTIAL"]))
+        .count()
+    )
+    pending_pos_count = (
+        db.query(PaperPosition)
+        .filter(PaperPosition.status == "PENDING")
+        .count()
+    )
+    pending_approvals = (
+        db.query(AIDecisionLog)
+        .filter(AIDecisionLog.execution_status == "PENDING_APPROVAL")
+        .count()
+    )
+    llm_active = resolve_llm_config(db)
+    entry_llm = resolve_agent_llm_config(db, "entry_agent", cfg=auto_cfg)
+    pm_llm = resolve_agent_llm_config(db, "position_manager", cfg=auto_cfg)
+
+    snap = agent_hub.snapshot()
+    radar_active = (
+        rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN"
+        or (
+            rt_cfg.get("pair_selection_mode") == "AI_AUTOPILOT"
+            and bool(rt_cfg.get("autopilot_event_radar_enabled", False))
+        )
+    )
+    radar_status = event_radar.get_status(active=radar_active)
+    btc_alert = get_active_btc_reversal_alert()
+
+    for ag in snap["agents"]:
+        aid = ag["id"]
+        if aid == "btc_radar":
+            if btc_alert:
+                ag["state"] = "ALERT"
+                ag["task"] = f"BTC Reversal {btc_alert.get('direction', '')} ({btc_alert.get('move_pct', 0):+.2f}%)"
+            ag["meta"] = {**(ag.get("meta") or {}), "guard_enabled": bool(rt_cfg.get("btc_reversal_guard_enabled", True))}
+        elif aid == "event_radar":
+            if not radar_active:
+                ag["state"] = "OFF"
+                ag["task"] = "Nonaktif (Mode tidak pakai Event Radar)"
+            ag["meta"] = {**(ag.get("meta") or {}), **radar_status}
+        elif aid == "autopilot":
+            ag["model"] = ag.get("model") or rt_cfg.get("autopilot_triage_model_id") or llm_active.get("model_id", "")
+            ag["meta"] = {
+                **(ag.get("meta") or {}),
+                "pair_mode": rt_cfg.get("pair_selection_mode"),
+                "auto_scan": bool(rt_cfg.get("auto_scan_enabled")),
+                "interval_min": int(rt_cfg.get("scan_interval_minutes") or 15),
+                "scan_running": bool(scan_pipeline.is_running),
+            }
+            if scan_pipeline.is_running and ag["state"] == "IDLE":
+                ag["state"] = "WORKING"
+                ag["task"] = scan_pipeline.progress.get("stage_label") or "Scanning..."
+        elif aid == "analyzer":
+            ag["model"] = ag.get("model") or llm_active.get("model_id", "")
+            if scan_pipeline.is_running and ag["state"] == "IDLE":
+                ag["state"] = "WORKING"
+                ag["task"] = scan_pipeline.progress.get("stage_label") or "Menganalisa setup..."
+        elif aid == "entry_agent":
+            ag["model"] = ag.get("model") or entry_llm.get("model_id", "")
+            if not auto_cfg.enabled or auto_mode == "OFF":
+                ag["state"] = "OFF"
+                ag["task"] = "Automation OFF"
+            elif auto_cfg.kill_switch_active:
+                ag["state"] = "ALERT"
+                ag["task"] = "Kill Switch Aktif (0 token AI)"
+        elif aid == "risk_broker":
+            ag["meta"] = {
+                **(ag.get("meta") or {}),
+                "venue": execution_venue,
+                "mode": auto_mode,
+                "kill_switch": bool(auto_cfg.kill_switch_active),
+                "open_positions": open_pos_count,
+                "pending_orders": pending_pos_count,
+                "phase6_live_locked": True,
+            }
+            if auto_cfg.kill_switch_active:
+                ag["state"] = "ALERT"
+                ag["task"] = "EMERGENCY KILL SWITCH AKTIF"
+            elif is_live_mode:
+                ag["state"] = "LOCKED"
+                ag["task"] = f"{auto_mode} (Phase 6 Live Terkunci)"
+            elif not auto_cfg.enabled or auto_mode == "OFF":
+                ag["state"] = "OFF"
+                ag["task"] = "Automation OFF"
+        elif aid == "position_manager":
+            ag["model"] = ag.get("model") or pm_llm.get("model_id", "")
+            ag["meta"] = {
+                **(ag.get("meta") or {}),
+                "open_positions": open_pos_count,
+                "pending_orders": pending_pos_count,
+                "poll_seconds": int(auto_cfg.position_manager_poll_seconds or 60),
+            }
+            if not auto_cfg.enabled or auto_mode == "OFF":
+                ag["state"] = "OFF"
+                ag["task"] = "Automation OFF"
+        elif aid == "telegram_bot":
+            ag["meta"] = {
+                **(ag.get("meta") or {}),
+                "telegram_enabled": bool(rt_cfg.get("telegram_enabled")),
+                "pending_approvals": pending_approvals,
+            }
+            if not rt_cfg.get("telegram_enabled"):
+                ag["state"] = "OFF"
+                ag["task"] = "Telegram Nonaktif"
+            elif pending_approvals > 0 and ag["state"] == "IDLE":
+                ag["state"] = "WARNING"
+                ag["task"] = f"{pending_approvals} approval menunggu konfirmasi"
+
+    snap["system"] = {
+        "automation_enabled": bool(auto_cfg.enabled),
+        "automation_mode": auto_mode,
+        "execution_venue": execution_venue,
+        "phase6_live_locked": True,
+        "kill_switch_active": bool(auto_cfg.kill_switch_active),
+        "pair_selection_mode": rt_cfg.get("pair_selection_mode"),
+        "hybrid_radar_enabled": bool(
+            rt_cfg.get("pair_selection_mode") == "AI_AUTOPILOT"
+            and rt_cfg.get("autopilot_event_radar_enabled", False)
+        ),
+        "auto_scan_enabled": bool(rt_cfg.get("auto_scan_enabled")),
+        "scan_interval_minutes": int(rt_cfg.get("scan_interval_minutes") or 15),
+        "open_positions_count": open_pos_count,
+        "pending_orders_count": pending_pos_count,
+        "pending_approvals_count": pending_approvals,
+        "ws_clients": ws_manager.active_connections_count,
+    }
+    return snap
+
+
+@app.get("/live", include_in_schema=False)
+def serve_live_office_page():
+    """Serve 2D Pixel Live AI Office visualization page."""
+    live_file = FRONTEND_DIR / "live_office.html"
+    if live_file.exists():
+        return FileResponse(str(live_file), headers={"Cache-Control": "no-store"})
+    raise HTTPException(status_code=404, detail="Halaman /live tidak ditemukan.")
 
 
 @app.get("/automation", include_in_schema=False)

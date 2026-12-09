@@ -1,0 +1,728 @@
+/* 2D Pixel Live AI Office — Zero-overhead browser canvas renderer + WS live stream */
+
+const AUTH_TOKEN_KEY = "mexc_auth_token";
+const THEME_STORAGE_KEY = "mexc_dash_theme";
+
+const DESK_LAYOUT = [
+  // Top Row: SCANNER FLOOR
+  { id: "btc_radar",        x: 120, y: 125, shirt: "#f59e0b", hair: "#fde68a", accent: "#f59e0b", icon: "BTC" },
+  { id: "event_radar",      x: 360, y: 125, shirt: "#06b6d4", hair: "#a5f3fc", accent: "#06b6d4", icon: "RDR" },
+  { id: "autopilot",        x: 600, y: 125, shirt: "#8b5cf6", hair: "#ddd6fe", accent: "#8b5cf6", icon: "HNT" },
+  { id: "analyzer",         x: 840, y: 125, shirt: "#3b82f6", hair: "#bfdbfe", accent: "#3b82f6", icon: "AI"  },
+  // Bottom Row: AUTOMATION & EXECUTION FLOOR
+  { id: "entry_agent",      x: 120, y: 345, shirt: "#10b981", hair: "#a7f3d0", accent: "#10b981", icon: "GTE" },
+  { id: "risk_broker",      x: 360, y: 345, shirt: "#ec4899", hair: "#fbcfe8", accent: "#ec4899", icon: "BRK" },
+  { id: "position_manager", x: 600, y: 345, shirt: "#14b8a6", hair: "#99f6e4", accent: "#14b8a6", icon: "PM"  },
+  { id: "telegram_bot",     x: 840, y: 345, shirt: "#0ea5e9", hair: "#bae6fd", accent: "#0ea5e9", icon: "TG"  },
+];
+
+const CABLE_LINKS = [
+  ["btc_radar", "event_radar"],
+  ["event_radar", "autopilot"],
+  ["autopilot", "analyzer"],
+  ["analyzer", "entry_agent"],
+  ["entry_agent", "risk_broker"],
+  ["risk_broker", "telegram_bot"],
+  ["position_manager", "risk_broker"],
+  ["btc_radar", "position_manager"],
+];
+
+const STATE_COLORS = {
+  IDLE: "#64748b",
+  WORKING: "#38bdf8",
+  SUCCESS: "#22c55e",
+  WARNING: "#f59e0b",
+  ALERT: "#ef4444",
+  LOCKED: "#a855f7",
+  OFF: "#334155",
+};
+
+const officeState = {
+  agents: new Map(),
+  system: {},
+  events: [],
+  packets: [],
+  selectedAgentId: "ALL",
+  ws: null,
+  wsReconnectTimer: null,
+  demoRunning: false,
+  frameTick: 0,
+  lastRenderMs: 0,
+  rafId: null,
+};
+
+function getToken() {
+  return localStorage.getItem(AUTH_TOKEN_KEY) || "";
+}
+
+function esc(val) {
+  return String(val ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function applyTheme(theme) {
+  const isDark = theme !== "light";
+  document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+  localStorage.setItem(THEME_STORAGE_KEY, isDark ? "dark" : "light");
+  const btn = document.getElementById("btnOfficeTheme");
+  if (btn) btn.textContent = isDark ? "☀️" : "🌙";
+}
+
+function fmtWibTime(isoStr) {
+  if (!isoStr) return "-";
+  try {
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return "-";
+    return d.toLocaleTimeString("id-ID", {
+      timeZone: "Asia/Jakarta",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+  } catch (_) {
+    return "-";
+  }
+}
+
+function fmtCountdown(isoStr) {
+  if (!isoStr) return "";
+  const targetMs = Date.parse(isoStr);
+  if (!Number.isFinite(targetMs)) return "";
+  const diffSec = Math.max(0, Math.floor((targetMs - Date.now()) / 1000));
+  if (diffSec <= 0) return "sebentar lagi";
+  const m = Math.floor(diffSec / 60);
+  const s = diffSec % 60;
+  if (m >= 60) {
+    const h = Math.floor(m / 60);
+    return `${h}j ${String(m % 60).padStart(2, "0")}m`;
+  }
+  if (m > 0) return `${m}m ${String(s).padStart(2, "0")}d`;
+  return `${s}d`;
+}
+
+function getDeskById(id) {
+  return DESK_LAYOUT.find((d) => d.id === id) || null;
+}
+
+function spawnPacket(fromId, toId, label, state) {
+  const a = getDeskById(fromId);
+  const b = getDeskById(toId);
+  if (!a || !b) return;
+  officeState.packets.push({
+    fromX: a.x,
+    fromY: a.y + 18,
+    toX: b.x,
+    toY: b.y + 18,
+    progress: 0,
+    speed: 0.022,
+    color: STATE_COLORS[state] || "#38bdf8",
+    label: String(label || "").slice(0, 24),
+  });
+}
+
+function setWsStatus(kind, text) {
+  const el = document.getElementById("officeWsPill");
+  if (!el) return;
+  el.className = `office-pill ${kind}`;
+  el.innerHTML = `<span class="office-dot"></span>${esc(text)}`;
+}
+
+async function fetchLiveSnapshot() {
+  const token = getToken();
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const resp = await fetch("/api/agents/live-state", { headers });
+  if (resp.status === 401) {
+    document.getElementById("officeApp").style.display = "none";
+    document.getElementById("officeAuthGate").style.display = "block";
+    return null;
+  }
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const data = await resp.json();
+  (data.agents || []).forEach((ag) => officeState.agents.set(ag.id, ag));
+  officeState.system = data.system || {};
+  if (Array.isArray(data.recent_events)) {
+    officeState.events = data.recent_events.slice(0, 80);
+  }
+  renderSystemSummary();
+  renderAgentCards();
+  renderLogFilterOptions();
+  renderLogs();
+  return data;
+}
+
+function connectWebSocket() {
+  const token = getToken();
+  if (!token) {
+    setWsStatus("warn", "Mode Tanpa Token");
+    return;
+  }
+  if (officeState.ws) {
+    try { officeState.ws.close(); } catch (_) {}
+  }
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const wsUrl = `${proto}//${window.location.host}/ws/events?token=${encodeURIComponent(token)}`;
+  setWsStatus("warn", "Menghubungkan...");
+
+  const ws = new WebSocket(wsUrl);
+  officeState.ws = ws;
+
+  ws.onopen = () => setWsStatus("ok", "Live WebSocket");
+  ws.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      const evtType = msg.type || msg.event;
+      const payload = msg.data || msg.payload || {};
+      if (evtType === "agent_activity") {
+        if (payload.agent && payload.agent.id) {
+          officeState.agents.set(payload.agent.id, payload.agent);
+        }
+        if (payload.handoff && payload.handoff.from && payload.handoff.to) {
+          spawnPacket(payload.handoff.from, payload.handoff.to, payload.handoff.label || payload.handoff.symbol, payload.handoff.state);
+        }
+        if (payload.event) {
+          officeState.events.unshift(payload.event);
+          if (officeState.events.length > 80) officeState.events.pop();
+          renderLogs();
+        }
+        renderAgentCards();
+      } else if (evtType === "btc_reversal_alert" || evtType === "btc_reversal_alert_cleared" || evtType === "setups_updated") {
+        fetchLiveSnapshot().catch(() => {});
+      }
+    } catch (_) {}
+  };
+  ws.onclose = () => {
+    setWsStatus("warn", "Reconnecting...");
+    clearTimeout(officeState.wsReconnectTimer);
+    officeState.wsReconnectTimer = setTimeout(connectWebSocket, 4000);
+  };
+  ws.onerror = () => {
+    try { ws.close(); } catch (_) {}
+  };
+}
+
+function renderSystemSummary() {
+  const sys = officeState.system || {};
+  const venueEl = document.getElementById("officeVenuePill");
+  const mode = String(sys.automation_mode || "OFF").toUpperCase();
+  const isLive = sys.execution_venue === "MEXC_LIVE";
+  if (venueEl) {
+    if (isLive && sys.phase6_live_locked) {
+      venueEl.className = "office-pill warn";
+      venueEl.textContent = `🔒 ${mode} (PHASE 6 READY)`;
+    } else if (isLive) {
+      venueEl.className = "office-pill err";
+      venueEl.textContent = `⚡ MEXC LIVE (${mode})`;
+    } else if (mode === "SEMI_AUTO") {
+      venueEl.className = "office-pill info";
+      venueEl.textContent = "🛡️ SEMI-AUTO PAPER";
+    } else if (mode === "PAPER") {
+      venueEl.className = "office-pill ok";
+      venueEl.textContent = "🧪 FULL AUTO PAPER";
+    } else {
+      venueEl.className = "office-pill";
+      venueEl.textContent = "AUTOMATION OFF";
+    }
+  }
+
+  const scanEl = document.getElementById("sumScanMode");
+  if (scanEl) {
+    const hybridTxt = sys.hybrid_radar_enabled ? " + Hybrid Radar" : "";
+    const autoTxt = sys.auto_scan_enabled ? ` (${sys.scan_interval_minutes}m)` : " (Manual)";
+    scanEl.textContent = `Scan: ${sys.pair_selection_mode || "-"}${hybridTxt}${autoTxt}`;
+  }
+  const autoEl = document.getElementById("sumAutoMode");
+  if (autoEl) autoEl.textContent = `Automation: ${mode}`;
+  const openEl = document.getElementById("sumOpenPos");
+  if (openEl) openEl.textContent = `Posisi Aktif: ${sys.open_positions_count || 0} (Pending: ${sys.pending_orders_count || 0})`;
+  const appEl = document.getElementById("sumPendingApp");
+  if (appEl) appEl.textContent = `Pending Approval: ${sys.pending_approvals_count || 0}`;
+  const ksEl = document.getElementById("sumKillSwitch");
+  if (ksEl) ksEl.style.display = sys.kill_switch_active ? "" : "none";
+}
+
+function statePillClass(st) {
+  if (st === "WORKING") return "info";
+  if (st === "SUCCESS") return "ok";
+  if (st === "WARNING") return "warn";
+  if (st === "ALERT") return "err";
+  return "";
+}
+
+function renderAgentCards() {
+  const grid = document.getElementById("officeAgentsGrid");
+  if (!grid) return;
+  grid.innerHTML = DESK_LAYOUT.map((desk) => {
+    const ag = officeState.agents.get(desk.id) || {
+      id: desk.id,
+      name: desk.id,
+      role: "",
+      state: "IDLE",
+      task: "Standby",
+    };
+    const st = String(ag.state || "IDLE").toUpperCase();
+    const cd = fmtCountdown(ag.next_run_at);
+    const cdHtml = cd ? `<span style="color:#38bdf8;font-weight:600;">⏱ ${esc(cd)}</span>` : `<span>${esc(fmtWibTime(ag.updated_at))}</span>`;
+    const cls = [
+      "agent-card",
+      st === "WORKING" ? "is-working" : "",
+      st === "ALERT" ? "is-alert" : "",
+      officeState.selectedAgentId === ag.id ? "is-selected" : "",
+    ].filter(Boolean).join(" ");
+    const modelShort = ag.model ? ag.model.split("/").pop() : (ag.meta?.venue || ag.zone || "-");
+    return `
+      <div class="${cls}" data-agent-card="${esc(ag.id)}">
+        <div class="agent-card-top">
+          <div>
+            <div class="agent-card-name">${esc(ag.name)}</div>
+            <div class="agent-card-role">${esc(ag.role)}</div>
+          </div>
+          <span class="office-pill ${statePillClass(st)}">${esc(st)}</span>
+        </div>
+        <div class="agent-card-task">${ag.symbol ? `<strong>${esc(ag.symbol)}</strong> — ` : ""}${esc(ag.task || "Standby")}</div>
+        <div class="agent-card-meta">
+          <span title="${esc(ag.model || "")}">${esc(modelShort)}</span>
+          ${cdHtml}
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  grid.querySelectorAll("[data-agent-card]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const id = el.getAttribute("data-agent-card");
+      officeState.selectedAgentId = officeState.selectedAgentId === id ? "ALL" : id;
+      const sel = document.getElementById("officeLogFilter");
+      if (sel) sel.value = officeState.selectedAgentId;
+      renderAgentCards();
+      renderLogs();
+    });
+  });
+}
+
+function renderLogFilterOptions() {
+  const sel = document.getElementById("officeLogFilter");
+  if (!sel || sel.options.length > 1) return;
+  DESK_LAYOUT.forEach((d) => {
+    const ag = officeState.agents.get(d.id);
+    const opt = document.createElement("option");
+    opt.value = d.id;
+    opt.textContent = ag ? ag.name : d.id;
+    sel.appendChild(opt);
+  });
+}
+
+function renderLogs() {
+  const box = document.getElementById("officeLogList");
+  if (!box) return;
+  const filter = officeState.selectedAgentId;
+  const rows = filter === "ALL"
+    ? officeState.events
+    : officeState.events.filter((e) => e.agent_id === filter);
+
+  if (!rows.length) {
+    box.innerHTML = `<div style="color:var(--office-muted);padding:10px;">Belum ada aktivitas tercatat${filter !== "ALL" ? " untuk agen ini" : ""}. Klik <strong>▶ Demo Simulasi</strong> untuk melihat animasi alur kerja.</div>`;
+    return;
+  }
+  box.innerHTML = rows.slice(0, 50).map((ev) => {
+    const st = String(ev.state || "IDLE").toUpperCase();
+    const color = STATE_COLORS[st] || "#94a3b8";
+    const symTxt = ev.symbol ? `[${ev.symbol}] ` : "";
+    const detailTxt = ev.detail ? ` — <span style="color:var(--office-muted);">${esc(ev.detail)}</span>` : "";
+    return `
+      <div class="office-log-row">
+        <span style="color:var(--office-muted);">${esc(fmtWibTime(ev.at))}</span>
+        <strong style="color:#e2e8f0;">${esc(ev.agent_name || ev.agent_id)}</strong>
+        <span style="color:${color};font-weight:700;">${esc(st)}</span>
+        <span>${esc(symTxt)}${esc(ev.task)}${detailTxt}</span>
+      </div>
+    `;
+  }).join("");
+}
+
+/* ==================== 2D PIXEL CANVAS RENDERER ==================== */
+
+function drawPixelRect(ctx, x, y, w, h, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+}
+
+function drawRoundedPill(ctx, x, y, w, h, r, fill, stroke) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+}
+
+function drawOfficeCanvas(ts) {
+  const canvas = document.getElementById("officeCanvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+  const W = canvas.width;
+  const H = canvas.height;
+  const tick = officeState.frameTick;
+
+  // 1. Background pixel tile floor
+  drawPixelRect(ctx, 0, 0, W, H, isDark ? "#080f1e" : "#e2e8f0");
+  ctx.strokeStyle = isDark ? "rgba(148,163,184,0.06)" : "rgba(15,23,42,0.06)";
+  ctx.lineWidth = 1;
+  for (let gx = 0; gx < W; gx += 24) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 0);
+    ctx.lineTo(gx, H);
+    ctx.stroke();
+  }
+  for (let gy = 0; gy < H; gy += 24) {
+    ctx.beginPath();
+    ctx.moveTo(0, gy);
+    ctx.lineTo(W, gy);
+    ctx.stroke();
+  }
+
+  // Zone dividers & headers
+  drawRoundedPill(ctx, 18, 16, W - 36, 206, 12, isDark ? "rgba(30,41,59,0.45)" : "rgba(255,255,255,0.65)", isDark ? "rgba(56,189,248,0.18)" : "rgba(15,23,42,0.1)");
+  drawRoundedPill(ctx, 18, 240, W - 36, 212, 12, isDark ? "rgba(30,41,59,0.45)" : "rgba(255,255,255,0.65)", isDark ? "rgba(16,185,129,0.2)" : "rgba(15,23,42,0.1)");
+
+  ctx.font = "bold 11px ui-monospace, Menlo, monospace";
+  ctx.fillStyle = isDark ? "#38bdf8" : "#0284c7";
+  ctx.fillText("SCANNER & RADAR FLOOR (0 TOKEN SAAT SEPI)", 34, 36);
+
+  const venue = officeState.system?.execution_venue === "MEXC_LIVE" ? "MEXC LIVE (PHASE 6)" : "SHADOW PAPER / SEMI-AUTO";
+  ctx.fillStyle = isDark ? "#34d399" : "#059669";
+  ctx.fillText(`AI AUTOMATION & EXECUTION FLOOR — ${venue}`, 34, 260);
+
+  // 2. Floor cables connecting desks
+  CABLE_LINKS.forEach(([fromId, toId]) => {
+    const a = getDeskById(fromId);
+    const b = getDeskById(toId);
+    if (!a || !b) return;
+    ctx.save();
+    ctx.beginPath();
+    if (fromId === "btc_radar" && toId === "position_manager") {
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = isDark ? "rgba(245,158,11,0.22)" : "rgba(217,119,6,0.28)";
+    } else {
+      ctx.strokeStyle = isDark ? "rgba(148,163,184,0.2)" : "rgba(71,85,105,0.22)";
+    }
+    ctx.lineWidth = 3;
+    ctx.moveTo(a.x, a.y + 18);
+    ctx.lineTo(b.x, b.y + 18);
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  // 3. Draw each of the 8 pixel workstations + characters
+  DESK_LAYOUT.forEach((desk) => {
+    const ag = officeState.agents.get(desk.id) || {
+      id: desk.id,
+      name: desk.id,
+      state: "IDLE",
+      task: "Standby",
+    };
+    const st = String(ag.state || "IDLE").toUpperCase();
+    const stColor = STATE_COLORS[st] || "#64748b";
+    const isWorking = st === "WORKING";
+    const isAlert = st === "ALERT";
+    const isOff = st === "OFF";
+    const isSelected = officeState.selectedAgentId === desk.id;
+
+    const cx = desk.x;
+    const cy = desk.y;
+
+    // Desk aura glow when working or alert
+    if (isWorking || isAlert || isSelected) {
+      const pulse = 0.22 + 0.14 * Math.sin(tick * 0.18);
+      ctx.save();
+      ctx.fillStyle = isAlert
+        ? `rgba(239, 68, 68, ${pulse})`
+        : isWorking
+          ? `rgba(56, 189, 248, ${pulse})`
+          : "rgba(56, 189, 248, 0.14)";
+      ctx.beginPath();
+      ctx.roundRect(cx - 88, cy - 58, 176, 134, 12);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Pixel Chair back
+    drawPixelRect(ctx, cx - 16, cy - 36, 32, 22, isDark ? "#1e293b" : "#94a3b8");
+
+    // Pixel Character (bobbing when idle, rapid typing bounce when working)
+    const bobY = isOff ? 2 : isWorking ? Math.sin(tick * 0.55) * 2.5 : Math.sin(tick * 0.08 + cx) * 1.2;
+    const charY = cy - 34 + bobY;
+
+    // Head + Hair
+    drawPixelRect(ctx, cx - 10, charY - 12, 20, 18, isOff ? "#64748b" : "#fde2c4");
+    drawPixelRect(ctx, cx - 11, charY - 15, 22, 6, isOff ? "#475569" : desk.hair);
+    // Eyes
+    if (st === "IDLE" || isOff) {
+      drawPixelRect(ctx, cx - 6, charY - 4, 4, 2, "#0f172a");
+      drawPixelRect(ctx, cx + 2, charY - 4, 4, 2, "#0f172a");
+    } else {
+      drawPixelRect(ctx, cx - 6, charY - 6, 3, 4, "#0f172a");
+      drawPixelRect(ctx, cx + 3, charY - 6, 3, 4, "#0f172a");
+    }
+    // Shirt / Torso
+    drawPixelRect(ctx, cx - 13, charY + 6, 26, 16, isOff ? "#475569" : desk.shirt);
+    // Animated Arms (typing fast when WORKING)
+    const leftArmY = isWorking ? charY + 12 + (tick % 6 < 3 ? -3 : 2) : charY + 14;
+    const rightArmY = isWorking ? charY + 12 + (tick % 6 < 3 ? 2 : -3) : charY + 14;
+    drawPixelRect(ctx, cx - 18, leftArmY, 6, 8, isOff ? "#475569" : desk.shirt);
+    drawPixelRect(ctx, cx + 12, rightArmY, 6, 8, isOff ? "#475569" : desk.shirt);
+
+    // Pixel Desk Surface
+    drawPixelRect(ctx, cx - 62, cy + 12, 124, 26, isDark ? "#1e293b" : "#cbd5e1");
+    drawPixelRect(ctx, cx - 62, cy + 12, 124, 4, isDark ? "#334155" : "#94a3b8");
+    drawPixelRect(ctx, cx - 56, cy + 38, 8, 12, isDark ? "#0f172a" : "#64748b");
+    drawPixelRect(ctx, cx + 48, cy + 38, 8, 12, isDark ? "#0f172a" : "#64748b");
+
+    // Pixel Monitor on Desk
+    drawPixelRect(ctx, cx - 22, cy - 6, 44, 22, "#0f172a");
+    const screenFill = isOff ? "#1e293b" : isAlert ? "#7f1d1d" : isWorking ? "#0c4a6e" : "#111827";
+    drawPixelRect(ctx, cx - 19, cy - 3, 38, 16, screenFill);
+    // Animated chart bars inside monitor
+    if (!isOff) {
+      for (let b = 0; b < 5; b++) {
+        const bh = isWorking
+          ? 4 + Math.abs(Math.sin(tick * 0.28 + b * 1.3)) * 10
+          : 3 + ((b * 3) % 7);
+        const bc = isAlert ? "#ef4444" : b % 2 === 0 ? "#22c55e" : "#38bdf8";
+        drawPixelRect(ctx, cx - 15 + b * 7, cy + 12 - bh, 4, bh, bc);
+      }
+    }
+
+    // Coffee Mug on right side of desk (steaming when IDLE!)
+    drawPixelRect(ctx, cx + 34, cy + 16, 9, 10, "#e2e8f0");
+    if (st === "IDLE") {
+      const steamY = cy + 10 - ((tick * 0.4) % 8);
+      drawPixelRect(ctx, cx + 37, steamY, 2, 3, "rgba(226,232,240,0.45)");
+      // Floating Zzz
+      const zOff = (tick * 0.35) % 14;
+      ctx.font = "bold 10px ui-monospace, monospace";
+      ctx.fillStyle = "rgba(148,163,184,0.75)";
+      ctx.fillText("z", cx + 16, cy - 38 - zOff);
+    }
+
+    // Alert Siren Beacon (BTC_SHOCK / KILL_SWITCH)
+    if (isAlert && tick % 16 < 8) {
+      drawPixelRect(ctx, cx - 44, cy + 4, 12, 10, "#ef4444");
+      drawPixelRect(ctx, cx - 41, cy + 1, 6, 4, "#fca5a5");
+    }
+
+    // Phase 6 Lock icon on Risk & Broker when locked
+    if (st === "LOCKED") {
+      ctx.font = "13px sans-serif";
+      ctx.fillText("🔒", cx - 48, cy + 25);
+    }
+
+    // Agent Nameplate & Status Dot under desk
+    ctx.font = "bold 11.5px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = isDark ? "#f1f5f9" : "#0f172a";
+    ctx.fillText(ag.name || desk.id, cx, cy + 58);
+
+    // Status or Countdown badge under name
+    const cd = fmtCountdown(ag.next_run_at);
+    const badgeTxt = isWorking
+      ? (ag.symbol || "WORKING")
+      : cd
+        ? `⏱ ${cd}`
+        : st;
+    ctx.font = "bold 10px ui-monospace, Menlo, monospace";
+    const bw = Math.max(54, ctx.measureText(badgeTxt).width + 14);
+    drawRoundedPill(ctx, cx - bw / 2, cy + 63, bw, 16, 8, isDark ? "#0f172a" : "#ffffff", stColor);
+    ctx.fillStyle = stColor;
+    ctx.fillText(badgeTxt, cx, cy + 74);
+
+    // Floating Speech Bubble when WORKING / SUCCESS / WARNING / ALERT
+    if (isWorking || st === "ALERT" || st === "WARNING" || st === "SUCCESS") {
+      const bubbleTxt = (ag.symbol ? `${ag.symbol}: ` : "") + String(ag.task || "");
+      const clipped = bubbleTxt.length > 26 ? `${bubbleTxt.slice(0, 25)}…` : bubbleTxt;
+      ctx.font = "bold 10px -apple-system, sans-serif";
+      const tw = Math.min(182, Math.max(76, ctx.measureText(clipped).width + 14));
+      const bx = Math.max(24, Math.min(W - tw - 24, cx - tw / 2));
+      const by = cy - 72;
+      drawRoundedPill(ctx, bx, by, tw, 20, 6, isDark ? "#0f172a" : "#ffffff", stColor);
+      ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a";
+      ctx.fillText(clipped, bx + tw / 2, by + 13);
+    }
+
+    ctx.textAlign = "left";
+  });
+
+  // 4. Animate Glowing Data Packets along cables
+  for (let i = officeState.packets.length - 1; i >= 0; i--) {
+    const p = officeState.packets[i];
+    p.progress += p.speed;
+    if (p.progress >= 1) {
+      officeState.packets.splice(i, 1);
+      continue;
+    }
+    const px = p.fromX + (p.toX - p.fromX) * p.progress;
+    const py = p.fromY + (p.toY - p.fromY) * p.progress;
+    ctx.save();
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    if (p.label) {
+      ctx.shadowBlur = 0;
+      ctx.font = "bold 9.5px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(p.label, px, py - 9);
+    }
+    ctx.restore();
+  }
+}
+
+function animationLoop(ts) {
+  officeState.rafId = requestAnimationFrame(animationLoop);
+  if (document.hidden) return;
+  // Cap at ~24 FPS so browser CPU & battery stay super light
+  if (ts - officeState.lastRenderMs < 42) return;
+  officeState.lastRenderMs = ts;
+  officeState.frameTick += 1;
+  drawOfficeCanvas(ts);
+}
+
+/* ==================== INTERACTIVE DEMO SIMULATION ==================== */
+
+async function runDemoSimulation() {
+  if (officeState.demoRunning) return;
+  officeState.demoRunning = true;
+  const btn = document.getElementById("btnOfficeDemo");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ Simulasi Berjalan...";
+  }
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const simEmit = (id, state, task, sym = "", handoffTo = null, handoffLabel = "") => {
+    const prev = officeState.agents.get(id) || { id, name: id, role: "" };
+    const updated = { ...prev, state, task, symbol: sym, updated_at: new Date().toISOString() };
+    officeState.agents.set(id, updated);
+    if (handoffTo) spawnPacket(id, handoffTo, handoffLabel || sym, state);
+    officeState.events.unshift({
+      at: updated.updated_at,
+      agent_id: id,
+      agent_name: updated.name,
+      state,
+      task: `[DEMO] ${task}`,
+      symbol: sym,
+      detail: "Simulasi visual lokal (tidak mengubah data trading)",
+    });
+    renderAgentCards();
+    renderLogs();
+  };
+
+  try {
+    simEmit("btc_radar", "WORKING", "Cek struktur BTC 15m/1H", "BTC_USDT");
+    await wait(900);
+    simEmit("btc_radar", "IDLE", "BTC Stabil (Ranging)", "BTC_USDT");
+    simEmit("event_radar", "WARNING", "Price Burst +1.8% & OI Spike", "SOL_USDT", "autopilot", "Anomali");
+    await wait(1200);
+    simEmit("autopilot", "WORKING", "Stage-2 Triage & Route Strategi", "SOL_USDT", "analyzer", "Breakout");
+    await wait(1300);
+    simEmit("autopilot", "IDLE", "Standby — menunggu jadwal scan");
+    simEmit("analyzer", "WORKING", "Analisa Chart & RR 2.4x", "SOL_USDT");
+    await wait(1400);
+    simEmit("analyzer", "SUCCESS", "Setup A-Grade VALID!", "SOL_USDT", "entry_agent", "Setup LONG");
+    await wait(1100);
+    simEmit("analyzer", "IDLE", "Standby — menunggu kandidat");
+    simEmit("entry_agent", "WORKING", "Cek Portfolio, Makro & Size", "SOL_USDT");
+    await wait(1300);
+    simEmit("entry_agent", "SUCCESS", "APPROVE LIMIT (85%)", "SOL_USDT", "risk_broker", "OPEN LONG");
+    await wait(1200);
+    simEmit("risk_broker", "WARNING", "Risk PASS → Antre Semi-Auto", "SOL_USDT", "telegram_bot", "Approval");
+    await wait(1200);
+    simEmit("telegram_bot", "SUCCESS", "User klik Approve Market!", "SOL_USDT", "risk_broker", "Market Fill");
+    await wait(1200);
+    simEmit("risk_broker", "SUCCESS", "Order OPEN terisi!", "SOL_USDT");
+    await wait(1000);
+    simEmit("position_manager", "WORKING", "Profit +52% → Geser SL BEP", "SOL_USDT", "risk_broker", "MOVE_SL");
+    await wait(1300);
+    simEmit("position_manager", "SUCCESS", "Trailing SL aktif di area profit!", "SOL_USDT");
+    await wait(1200);
+  } finally {
+    officeState.demoRunning = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "▶ Demo Simulasi";
+    }
+    fetchLiveSnapshot().catch(() => {});
+  }
+}
+
+/* ==================== INIT ==================== */
+
+document.addEventListener("DOMContentLoaded", async () => {
+  applyTheme(localStorage.getItem(THEME_STORAGE_KEY) || "dark");
+
+  document.getElementById("btnOfficeTheme")?.addEventListener("click", () => {
+    const curr = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    applyTheme(curr === "dark" ? "light" : "dark");
+  });
+  document.getElementById("btnOfficeRefresh")?.addEventListener("click", () => {
+    fetchLiveSnapshot().catch(() => {});
+  });
+  document.getElementById("btnOfficeDemo")?.addEventListener("click", runDemoSimulation);
+  document.getElementById("btnClearLog")?.addEventListener("click", () => {
+    officeState.events = [];
+    renderLogs();
+  });
+  document.getElementById("officeLogFilter")?.addEventListener("change", (e) => {
+    officeState.selectedAgentId = e.target.value || "ALL";
+    renderAgentCards();
+    renderLogs();
+  });
+
+  // Canvas click selects an agent desk to filter logs
+  document.getElementById("officeCanvas")?.addEventListener("click", (e) => {
+    const canvas = e.currentTarget;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const mx = (e.clientX - rect.left) * scaleX;
+    const my = (e.clientY - rect.top) * scaleY;
+    for (const d of DESK_LAYOUT) {
+      if (Math.abs(mx - d.x) <= 84 && Math.abs(my - d.y) <= 68) {
+        officeState.selectedAgentId = officeState.selectedAgentId === d.id ? "ALL" : d.id;
+        const sel = document.getElementById("officeLogFilter");
+        if (sel) sel.value = officeState.selectedAgentId;
+        renderAgentCards();
+        renderLogs();
+        return;
+      }
+    }
+  });
+
+  await fetchLiveSnapshot().catch(() => {});
+  connectWebSocket();
+
+  // Refresh local countdown text in cards once per second (zero server calls!)
+  setInterval(() => {
+    if (!document.hidden && !officeState.demoRunning) {
+      renderAgentCards();
+    }
+  }, 1000);
+
+  // Light snapshot sync every 45s as safety net for DB counts
+  setInterval(() => {
+    if (!document.hidden && !officeState.demoRunning) {
+      fetchLiveSnapshot().catch(() => {});
+    }
+  }, 45000);
+
+  officeState.rafId = requestAnimationFrame(animationLoop);
+});

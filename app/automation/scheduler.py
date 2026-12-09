@@ -11,6 +11,7 @@ from typing import Any, Optional
 import httpx
 from sqlalchemy.orm import Session
 
+from ..core.agent_activity import agent_hub, emit_agent_event, iso_in_seconds
 from ..core.market_mover import LATEST_BTC_MOVER_KEY
 from ..core.runtime_settings import resolve_runtime_settings
 from ..database import SessionLocal
@@ -348,6 +349,11 @@ async def position_manager_background_loop(poll_interval_seconds: float = 60.0) 
                 cfg = get_or_create_automation_config(db)
                 sleep_seconds = max(15.0, min(600.0, float(cfg.position_manager_poll_seconds or default_interval)))
                 res = await run_position_manager_cycle(db)
+                agent_hub.set_next_run(
+                    "position_manager",
+                    iso_in_seconds(sleep_seconds),
+                    meta={"open_positions": res.get("positions_checked", 0), "poll_seconds": int(sleep_seconds)},
+                )
                 if res["triggers_fired"] > 0:
                     log.info(
                         "Auto Position Manager cycle: checked=%s triggers=%s actions=%s",

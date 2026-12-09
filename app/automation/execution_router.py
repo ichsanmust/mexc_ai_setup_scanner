@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
+from ..core.agent_activity import emit_agent_event
 from ..models import AIDecisionLog, PaperPosition, TradeSetup, utcnow
 from .config import get_or_create_automation_config, get_semi_auto_reject_cooldown_minutes
 from .paper_broker import PaperBroker
@@ -221,6 +222,14 @@ class ExecutionRouter:
                 now=ref_now,
             )
             exec_status = "EXECUTED" if created else "SKIPPED"
+            emit_agent_event(
+                "risk_broker",
+                "SUCCESS" if created else "IDLE",
+                f"Paper #{pos.id} {pos.status} ({entry_type})",
+                symbol=sym,
+                detail=f"{dir_u} @ {entry_price:g} • Risk ${scaled_risk_usdt:.2f}",
+                meta={"venue": "PAPER"},
+            )
             log_row = record_ai_decision_log(
                 db,
                 decision_type="ENTRY",
@@ -254,6 +263,15 @@ class ExecutionRouter:
         if mode == "SEMI_AUTO":
             snap_semi = dict(input_snapshot or portfolio.to_dict())
             snap_semi["recommended_entry_type"] = str(entry_type or "LIMIT").strip().upper()
+            emit_agent_event(
+                "risk_broker",
+                "WARNING",
+                f"Menunggu approval {sym} ({snap_semi['recommended_entry_type']})",
+                symbol=sym,
+                detail="Mode SEMI_AUTO: diteruskan ke Telegram & Web",
+                handoff_to="telegram_bot",
+                handoff_label="Approval Entry",
+            )
             log_row = record_ai_decision_log(
                 db,
                 decision_type="ENTRY",

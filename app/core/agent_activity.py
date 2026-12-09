@@ -1,0 +1,238 @@
+"""Lightweight in-memory real-time telemetry hub for Live AI Office (/live).
+
+Zero DB queries, zero LLM tokens, and near-zero CPU/RAM overhead:
+- Keeps latest state of all 8 trading-floor agents + 60-event ring buffer in RAM.
+- Broadcasts compact JSON events over existing `ws_manager` ONLY when browser clients are connected.
+- Phase 6 Live-ready: `risk_broker` and global snapshot expose `execution_venue` (`PAPER` | `MEXC_LIVE`)
+  and `reconciler` heartbeat hooks so Live MEXC trading updates the visual office seamlessly.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from datetime import datetime, timedelta, timezone
+import threading
+from typing import Any, Optional
+
+from ..web.ws_manager import ws_manager
+
+AGENT_DEFINITIONS: list[dict[str, str]] = [
+    {
+        "id": "btc_radar",
+        "name": "BTC Radar",
+        "role": "Market Mover & Intraday Reversal",
+        "zone": "scanner",
+    },
+    {
+        "id": "event_radar",
+        "name": "Event Radar",
+        "role": "24/7 Anomaly & 15m Queue",
+        "zone": "scanner",
+    },
+    {
+        "id": "autopilot",
+        "name": "Autopilot Hunter",
+        "role": "Stage 1/2 Pair Triage & Auto Scan",
+        "zone": "scanner",
+    },
+    {
+        "id": "analyzer",
+        "name": "Setup Analyzer",
+        "role": "Stage 3 Deep Chart AI",
+        "zone": "scanner",
+    },
+    {
+        "id": "entry_agent",
+        "name": "Entry Gatekeeper",
+        "role": "Portfolio & Macro Approval AI",
+        "zone": "automation",
+    },
+    {
+        "id": "risk_broker",
+        "name": "Risk & Broker",
+        "role": "HardRiskEngine + Paper / MEXC Live",
+        "zone": "automation",
+    },
+    {
+        "id": "position_manager",
+        "name": "Position Manager",
+        "role": "Trailing SL / Partial / Anti-Panic AI",
+        "zone": "automation",
+    },
+    {
+        "id": "telegram_bot",
+        "name": "Telegram Courier",
+        "role": "2-Way Approval & Live Alerts",
+        "zone": "automation",
+    },
+]
+
+
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def iso_in_seconds(seconds: float) -> str:
+    dt = datetime.now(timezone.utc) + timedelta(seconds=max(0.0, float(seconds)))
+    return dt.isoformat().replace("+00:00", "Z")
+
+
+class AgentActivityHub:
+    """Thread-safe in-memory state store + WebSocket broadcaster for all trading agents."""
+
+    def __init__(self, max_events: int = 60) -> None:
+        self._lock = threading.Lock()
+        self._event_seq = 0
+        self._events: deque[dict[str, Any]] = deque(maxlen=max_events)
+        now_iso = _iso_now()
+        self._agents: dict[str, dict[str, Any]] = {}
+        for meta in AGENT_DEFINITIONS:
+            self._agents[meta["id"]] = {
+                "id": meta["id"],
+                "name": meta["name"],
+                "role": meta["role"],
+                "zone": meta["zone"],
+                "state": "IDLE",  # IDLE | WORKING | SUCCESS | WARNING | ALERT | LOCKED | OFF
+                "task": "Standby",
+                "detail": "",
+                "symbol": "",
+                "model": "",
+                "next_run_at": None,
+                "updated_at": now_iso,
+                "meta": {},
+            }
+
+    def emit(
+        self,
+        agent_id: str,
+        state: str,
+        task: str,
+        *,
+        detail: str = "",
+        symbol: str = "",
+        model: str = "",
+        next_run_at: Optional[str] = None,
+        clear_next_run: bool = False,
+        handoff_to: Optional[str] = None,
+        handoff_label: str = "",
+        meta: Optional[dict[str, Any]] = None,
+        log_event: bool = True,
+    ) -> dict[str, Any]:
+        """Update agent state in RAM and push lightweight event to connected WS clients."""
+        st = str(state or "IDLE").strip().upper()
+        now_iso = _iso_now()
+        with self._lock:
+            agent = self._agents.get(agent_id)
+            if agent is None:
+                agent = {
+                    "id": agent_id,
+                    "name": agent_id,
+                    "role": "Background Worker",
+                    "zone": "automation",
+                    "state": "IDLE",
+                    "task": "Standby",
+                    "detail": "",
+                    "symbol": "",
+                    "model": "",
+                    "next_run_at": None,
+                    "updated_at": now_iso,
+                    "meta": {},
+                }
+                self._agents[agent_id] = agent
+
+            agent["state"] = st
+            agent["task"] = str(task or "")[:120]
+            agent["detail"] = str(detail or "")[:240]
+            if symbol is not None:
+                agent["symbol"] = str(symbol).strip().upper()[:32]
+            if model:
+                agent["model"] = str(model).strip()[:120]
+            if clear_next_run:
+                agent["next_run_at"] = None
+            elif next_run_at is not None:
+                agent["next_run_at"] = next_run_at
+            if meta is not None:
+                merged = dict(agent.get("meta") or {})
+                merged.update(meta)
+                agent["meta"] = merged
+            agent["updated_at"] = now_iso
+            agent_copy = dict(agent)
+
+            event_obj: Optional[dict[str, Any]] = None
+            if log_event:
+                self._event_seq += 1
+                event_obj = {
+                    "seq": self._event_seq,
+                    "at": now_iso,
+                    "agent_id": agent_id,
+                    "agent_name": agent["name"],
+                    "state": st,
+                    "task": agent["task"],
+                    "detail": agent["detail"],
+                    "symbol": agent["symbol"],
+                    "model": agent["model"],
+                    "handoff_to": handoff_to,
+                    "handoff_label": str(handoff_label or "")[:60],
+                }
+                self._events.appendleft(event_obj)
+
+        payload: dict[str, Any] = {
+            "agent": agent_copy,
+            "handoff": (
+                {
+                    "from": agent_id,
+                    "to": handoff_to,
+                    "label": str(handoff_label or "")[:60],
+                    "symbol": agent_copy["symbol"],
+                    "state": st,
+                }
+                if handoff_to
+                else None
+            ),
+            "event": event_obj,
+        }
+        try:
+            ws_manager.broadcast_from_sync("agent_activity", payload)
+        except Exception:
+            pass
+        return agent_copy
+
+    def set_next_run(self, agent_id: str, next_run_at: Optional[str], *, meta: Optional[dict[str, Any]] = None) -> None:
+        """Quietly update an agent's next scheduled timestamp without spamming the event log."""
+        with self._lock:
+            agent = self._agents.get(agent_id)
+            if agent is None:
+                return
+            agent["next_run_at"] = next_run_at
+            if meta:
+                merged = dict(agent.get("meta") or {})
+                merged.update(meta)
+                agent["meta"] = merged
+            agent_copy = dict(agent)
+        try:
+            ws_manager.broadcast_from_sync("agent_activity", {"agent": agent_copy, "handoff": None, "event": None})
+        except Exception:
+            pass
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            ordered = [dict(self._agents[m["id"]]) for m in AGENT_DEFINITIONS if m["id"] in self._agents]
+            events = list(self._events)
+        return {
+            "server_time": _iso_now(),
+            "agents": ordered,
+            "recent_events": events,
+        }
+
+
+agent_hub = AgentActivityHub()
+
+
+def emit_agent_event(
+    agent_id: str,
+    state: str,
+    task: str,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Convenience wrapper around singleton `agent_hub.emit(...)`."""
+    return agent_hub.emit(agent_id, state, task, **kwargs)
