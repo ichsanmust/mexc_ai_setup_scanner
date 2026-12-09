@@ -285,6 +285,18 @@ def _setup_to_out(
 _last_btc_reversal_alert: Optional[dict[str, Any]] = None
 _last_btc_reversal_alert_mono: float = 0.0
 _last_btc_reversal_dir: Optional[str] = None
+BTC_REVERSAL_ALERT_TTL_SECONDS: float = 2700.0  # 45 menit
+
+
+def get_active_btc_reversal_alert(max_age_seconds: float = BTC_REVERSAL_ALERT_TTL_SECONDS) -> Optional[dict[str, Any]]:
+    """Return active BTC reversal alert only if still within TTL; auto-clear stale alerts."""
+    global _last_btc_reversal_alert
+    if _last_btc_reversal_alert is None:
+        return None
+    if (time.monotonic() - _last_btc_reversal_alert_mono) > max_age_seconds:
+        _last_btc_reversal_alert = None
+        return None
+    return _last_btc_reversal_alert
 
 
 async def _btc_radar_and_mover_loop() -> None:
@@ -1261,11 +1273,7 @@ def get_scanner_status(db: Session = Depends(get_db)):
         "invalidation_check_enabled": rt_cfg["invalidation_check_enabled"],
         "invalidation_check_interval_seconds": rt_cfg["invalidation_check_interval_seconds"],
         "bep_suggest_tp_pct": rt_cfg["bep_suggest_tp_pct"],
-        "last_btc_reversal_alert": (
-            _last_btc_reversal_alert
-            if (_last_btc_reversal_alert is not None and (time.monotonic() - _last_btc_reversal_alert_mono) <= 2700.0)
-            else None
-        ),
+        "last_btc_reversal_alert": get_active_btc_reversal_alert(),
         "mexc_base_url": rt_cfg["mexc_base_url"],
         "active_strategies": rt_cfg["active_strategies"],
         "active_provider": llm_cfg["provider"],

@@ -39,23 +39,31 @@ def clear_scheduler_trigger_cache() -> None:
 
 
 def _get_active_btc_reversal_direction(db: Session) -> Optional[str]:
-    # 1. Check live in-memory BTC Intraday Reversal Radar alert from dashboard background loop
+    # 1. Check live in-memory BTC Intraday Reversal Radar alert (strictly TTL-gated 45 min!)
     try:
         from ..web import dashboard as dash_mod
 
-        live_alert = getattr(dash_mod, "_last_btc_reversal_alert", None)
+        getter = getattr(dash_mod, "get_active_btc_reversal_alert", None)
+        live_alert = getter() if callable(getter) else None
         if isinstance(live_alert, dict) and live_alert.get("direction"):
             return str(live_alert["direction"]).strip().upper()
     except Exception:
         pass
 
-    # 2. Fallback to persisted latest_btc_market_mover JSON in AppSetting
+    # 2. Fallback to persisted latest_btc_market_mover JSON in AppSetting ONLY if fresh (<= 45 min)
     row = db.query(AppSetting).filter(AppSetting.key == LATEST_BTC_MOVER_KEY).first()
     if not row or not row.value:
         return None
     try:
         data = json.loads(row.value)
-        alert = data.get("reversal_alert") if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        upd_str = data.get("updated_at")
+        if upd_str:
+            upd_dt = datetime.fromisoformat(str(upd_str).replace("Z", "+00:00")).replace(tzinfo=None)
+            if (utcnow() - upd_dt).total_seconds() > 2700.0:
+                return None
+        alert = data.get("reversal_alert")
         if isinstance(alert, dict) and alert.get("direction"):
             return str(alert["direction"]).strip().upper()
     except Exception:
@@ -102,10 +110,16 @@ def _should_fire_trigger(
     prev_sig, prev_at = prev
     if prev_sig != signature:
         return True
-    # For persistent critical signals (BTC_SHOCK / INVALIDATION / DD50), allow re-check after cooldown
+    # For persistent critical signals:
+    # - BTC_SHOCK enters intensive monitoring (~5 min cadence) so AI can track bounces to BEP / tighten SL instead of panic-closing.
+    # - Other critical signals (INVALIDATION / DD50) re-check after action cooldown.
     if is_critical:
         elapsed_min = (ref_now - prev_at).total_seconds() / 60.0
-        if elapsed_min >= max(5, int(cooldown_minutes or 10)):
+        if signature.startswith("BTC_SHOCK:"):
+            intensive_min = min(5, max(3, int(cooldown_minutes or 5)))
+            if elapsed_min >= intensive_min:
+                return True
+        elif elapsed_min >= max(5, int(cooldown_minutes or 10)):
             return True
     return False
 
