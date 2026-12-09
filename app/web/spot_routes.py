@@ -497,11 +497,31 @@ async def get_spot_chart(
 
     candles = await fetch_indodax_ohlcv(chart_sym, resolution=resolution, days=days)
     live_prices, usdt_idr = await fetch_indodax_summaries()
+    # Fallback: if Indodax has no direct *USDT OHLCV (or returned empty), derive USDT candles from *IDR / usdt_idr
+    if q_mode == "USDT" and base_asset != "USDT" and not candles and usdt_idr and usdt_idr > 0:
+        idr_candles = await fetch_indodax_ohlcv(norm_sym, resolution=resolution, days=days)
+        if idr_candles:
+            candles = [
+                CandlePoint(
+                    time=c.time,
+                    open=round(c.open / usdt_idr, 8),
+                    high=round(c.high / usdt_idr, 8),
+                    low=round(c.low / usdt_idr, 8),
+                    close=round(c.close / usdt_idr, 8),
+                    volume=c.volume,
+                )
+                for c in idr_candles
+            ]
     summary = compute_spot_asset_summaries(tx_rows, live_prices, usdt_idr)
     asset_sum = summary.assets[0] if summary.assets else None
 
     if q_mode == "USDT" and base_asset != "USDT":
-        live_px = live_prices.get(chart_sym) or (candles[-1].close if candles else None)
+        idr_live = live_prices.get(norm_sym)
+        live_px = (
+            live_prices.get(chart_sym)
+            or (round(idr_live / usdt_idr, 8) if (idr_live and usdt_idr and usdt_idr > 0) else None)
+            or (candles[-1].close if candles else None)
+        )
         avg_buy = asset_sum.avg_buy_price_usdt if asset_sum else None
     else:
         live_px = live_prices.get(norm_sym) or (candles[-1].close if candles else None)

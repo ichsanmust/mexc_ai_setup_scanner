@@ -25,6 +25,7 @@ const spotState = {
   simAvgLine: null,
   chartData: null,
   chartLoadSeq: 0,
+  chartAbortController: null,
   markerTxByTime: new Map(),
   ringPoints: [],
   hoveredCandleTime: null,
@@ -732,6 +733,11 @@ function setChartLoading(isLoading, label = "Memuat chart...") {
 
 async function loadSpotChart() {
   initSpotChart();
+  if (spotState.chartAbortController) {
+    try { spotState.chartAbortController.abort(); } catch (_) {}
+  }
+  const abortCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  spotState.chartAbortController = abortCtrl;
   const reqSeq = ++spotState.chartLoadSeq;
   const sym = spotState.selectedSymbol;
   const qMode = spotState.quoteMode;
@@ -744,7 +750,8 @@ async function loadSpotChart() {
 
   try {
     const data = await spotApi(
-      `/api/spot/chart?symbol=${encodeURIComponent(sym)}&resolution=${encodeURIComponent(res)}&quote_mode=${encodeURIComponent(qMode)}`
+      `/api/spot/chart?symbol=${encodeURIComponent(sym)}&resolution=${encodeURIComponent(res)}&quote_mode=${encodeURIComponent(qMode)}`,
+      abortCtrl ? { signal: abortCtrl.signal } : {}
     );
     // Discard stale response if user switched IDR/USDT, symbol, or timeframe mid-flight
     if (reqSeq !== spotState.chartLoadSeq) return;
@@ -754,15 +761,14 @@ async function loadSpotChart() {
     const isIntraday = !["1D", "3D", "1W"].includes(res);
     spotState.chart.timeScale().applyOptions({ timeVisible: isIntraday, secondsVisible: false });
 
-    // Clear old price lines BEFORE setting new candles so IDR price lines never squash USDT Y-axis scale
-    if (spotState.avgBuyLine) {
-      try { spotState.candleSeries.removePriceLine(spotState.avgBuyLine); } catch (_) {}
-      spotState.avgBuyLine = null;
+    // Always recreate the main series on load so Lightweight Charts never retains stale IDR/USDT priceScale or TF range
+    if (spotState.candleSeries) {
+      try { spotState.chart.removeSeries(spotState.candleSeries); } catch (_) {}
+      spotState.candleSeries = null;
     }
-    if (spotState.simAvgLine) {
-      try { spotState.candleSeries.removePriceLine(spotState.simAvgLine); } catch (_) {}
-      spotState.simAvgLine = null;
-    }
+    spotState.avgBuyLine = null;
+    spotState.simAvgLine = null;
+    spotState.candleSeries = createSpotMainSeries(spotState.chart);
 
     setSpotSeriesCandles(candles, qMode);
 
@@ -813,7 +819,20 @@ async function loadSpotChart() {
     spotState.hoveredCandleTime = null;
     spotState.candleSeries.setMarkers([]);
     if (candles.length) {
-      spotState.chart.timeScale().fitContent();
+      try {
+        spotState.chart.priceScale("right").applyOptions({ autoScale: true });
+        spotState.chart.timeScale().fitContent();
+      } catch (_) {}
+      requestAnimationFrame(() => {
+        if (reqSeq !== spotState.chartLoadSeq || !spotState.chart) return;
+        try {
+          spotState.chart.priceScale("right").applyOptions({ autoScale: true });
+          spotState.chart.timeScale().fitContent();
+        } catch (_) {}
+        scheduleRenderRingOverlay();
+      });
+    } else {
+      showSpotToast(`Data candle ${dispPair} (${res}) sementara kosong dari Indodax — coba refresh atau ganti TF.`, true);
     }
     scheduleRenderRingOverlay();
 
@@ -837,7 +856,7 @@ async function loadSpotChart() {
 
     updateDcaSimulation();
   } catch (err) {
-    if (reqSeq !== spotState.chartLoadSeq) return;
+    if (err?.name === "AbortError" || reqSeq !== spotState.chartLoadSeq) return;
     document.getElementById("meta-live").textContent = "-";
     showSpotToast(`Gagal memuat chart: ${err.message}`, true);
   } finally {
