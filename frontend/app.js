@@ -3235,37 +3235,6 @@ function renderPositionOverlay() {
       : `TAKE PROFIT ${formatPositionPrice(pos.tp)} (+${tpPct}% | ${rr}R)`;
     const rrBadgeText = isTpRemoved ? "TRAILING RUNNER" : `R:R 1 : ${rr}`;
 
-    let extraHandlesHtml = "";
-    if (pos.isSetupBox) {
-      if (Number(pos.aiEntry) > 0) {
-        const yAi = cs.priceToCoordinate(pos.aiEntry);
-        if (yAi !== null) {
-          extraHandlesHtml += `
-            <div class="pos-handle pos-handle-ai-entry" style="top:${yAi - topY}px;">
-              <span class="pos-label pos-label-ai-entry">AI ENTRY ${formatPositionPrice(pos.aiEntry)}</span>
-            </div>`;
-        }
-      }
-      if (Number(pos.slBep) > 0) {
-        const yBep = cs.priceToCoordinate(pos.slBep);
-        if (yBep !== null) {
-          extraHandlesHtml += `
-            <div class="pos-handle pos-handle-slbep" style="top:${yBep - topY}px;">
-              <span class="pos-label pos-label-slbep">${escapeHtml(pos.slBepLabel || "SL-BEP")} ${formatPositionPrice(pos.slBep)}</span>
-            </div>`;
-        }
-      }
-      if (isTpExtended && Number(pos.originalTp) > 0) {
-        const yOrigTp = cs.priceToCoordinate(pos.originalTp);
-        if (yOrigTp !== null) {
-          extraHandlesHtml += `
-            <div class="pos-handle pos-handle-orig-tp" style="top:${yOrigTp - topY}px;">
-              <span class="pos-label pos-label-orig-tp">TP AWAL ${formatPositionPrice(pos.originalTp)}</span>
-            </div>`;
-        }
-      }
-    }
-
     html.push(`
       <div class="pos-box${pos.isSetupBox ? " is-setup-box" : ""}${isActive && !isReadonly ? " active" : ""}${isReadonly ? " readonly" : ""}${isTpRemoved ? " is-tp-open" : ""}" data-pos-id="${pos.id}" data-pos-handle="move" style="left:${left}px;top:${topY}px;width:${width}px;height:${boxH}px;">
         <div class="pos-zone-profit${isTpRemoved ? " is-open-runner" : ""}" style="top:${profitTop}px;height:${profitH}px;"></div>
@@ -3275,15 +3244,14 @@ function renderPositionOverlay() {
           <span class="pos-dot"></span>
           <span class="pos-label pos-label-tp">${tpLabelText}</span>
         </div>
-        <div class="pos-handle pos-handle-entry" data-pos-id="${pos.id}" data-pos-handle="entry" style="top:${relEntry}px;">
+        ${pos.isSetupBox ? "" : `<div class="pos-handle pos-handle-entry" data-pos-id="${pos.id}" data-pos-handle="entry" style="top:${relEntry}px;">
           <span class="pos-dot"></span>
           <span class="pos-label pos-label-entry">${entryTag} ${formatPositionPrice(pos.entry)}</span>
-        </div>
+        </div>`}
         <div class="pos-handle pos-handle-sl" data-pos-id="${pos.id}" data-pos-handle="sl" style="top:${relSl}px;">
           <span class="pos-dot"></span>
           <span class="pos-label pos-label-sl">STOP LOSS ${formatPositionPrice(pos.sl)} (-${slPct}%)</span>
         </div>
-        ${extraHandlesHtml}
         <div class="pos-handle-edge-r" data-pos-id="${pos.id}" data-pos-handle="resize-r" title="Geser lebar kotak"></div>
       </div>
     `);
@@ -3366,7 +3334,6 @@ function syncSetupPriceLines() {
   if (!state.selectedSetup) return;
 
   const isSetupBoxMode = state.drawMode === "setup";
-  const mainLineWidth = isSetupBoxMode ? 1 : 2;
   const setup = state.selectedSetup;
   const nextLines = [];
   const hasManualEntry =
@@ -3378,7 +3345,7 @@ function syncSetupPriceLines() {
       state.candleSeries.createPriceLine({
         price: Number(setup.entry_price),
         color: "#6b7280",
-        lineWidth: mainLineWidth,
+        lineWidth: 2,
         lineStyle: LightweightCharts.LineStyle.Dashed,
         axisLabelVisible: true,
         title: "AI ENTRY",
@@ -3386,7 +3353,7 @@ function syncSetupPriceLines() {
       state.candleSeries.createPriceLine({
         price: Number(setup.manual_entry_price),
         color: "#6b21a8",
-        lineWidth: mainLineWidth,
+        lineWidth: 2,
         lineStyle: LightweightCharts.LineStyle.Dashed,
         axisLabelVisible: true,
         title: "ENTRY (MANUAL)",
@@ -3397,23 +3364,25 @@ function syncSetupPriceLines() {
       state.candleSeries.createPriceLine({
         price: hasManualEntry ? setup.manual_entry_price : setup.entry_price,
         color: "#1877f2",
-        lineWidth: mainLineWidth,
+        lineWidth: 2,
         lineStyle: LightweightCharts.LineStyle.Dashed,
         axisLabelVisible: true,
         title: hasManualEntry ? "ENTRY (MANUAL)" : `ENTRY (${setup.entry_type})`,
       })
     );
   }
-  nextLines.push(
-    state.candleSeries.createPriceLine({
-      price: setup.stop_loss,
-      color: "#e41e3f",
-      lineWidth: mainLineWidth,
-      lineStyle: LightweightCharts.LineStyle.Solid,
-      axisLabelVisible: true,
-      title: "STOP LOSS",
-    })
-  );
+  if (!isSetupBoxMode) {
+    nextLines.push(
+      state.candleSeries.createPriceLine({
+        price: setup.stop_loss,
+        color: "#e41e3f",
+        lineWidth: 2,
+        lineStyle: LightweightCharts.LineStyle.Solid,
+        axisLabelVisible: true,
+        title: "STOP LOSS",
+      })
+    );
+  }
   const tpRunner = getSetupTpRunnerState(setup);
   if (tpRunner.mode === "REMOVED") {
     nextLines.push(
@@ -3435,22 +3404,26 @@ function syncSetupPriceLines() {
         lineStyle: LightweightCharts.LineStyle.Dashed,
         axisLabelVisible: true,
         title: "TP AWAL",
-      }),
-      state.candleSeries.createPriceLine({
-        price: tpRunner.effectiveTp,
-        color: "#16a34a",
-        lineWidth: mainLineWidth,
-        lineStyle: LightweightCharts.LineStyle.Solid,
-        axisLabelVisible: true,
-        title: "TAKE PROFIT (EXT)",
       })
     );
-  } else {
+    if (!isSetupBoxMode) {
+      nextLines.push(
+        state.candleSeries.createPriceLine({
+          price: tpRunner.effectiveTp,
+          color: "#16a34a",
+          lineWidth: 2,
+          lineStyle: LightweightCharts.LineStyle.Solid,
+          axisLabelVisible: true,
+          title: "TAKE PROFIT (EXT)",
+        })
+      );
+    }
+  } else if (!isSetupBoxMode) {
     nextLines.push(
       state.candleSeries.createPriceLine({
         price: setup.take_profit,
         color: "#16a34a",
-        lineWidth: mainLineWidth,
+        lineWidth: 2,
         lineStyle: LightweightCharts.LineStyle.Solid,
         axisLabelVisible: true,
         title: "TAKE PROFIT",
