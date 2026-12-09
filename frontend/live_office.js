@@ -324,6 +324,23 @@ function renderSystemSummary() {
     appEl.style.display = isSemiAuto || pendCount > 0 ? "" : "none";
     appEl.textContent = `Pending Approval: ${pendCount}`;
   }
+  const tgEl = document.getElementById("sumTelegram");
+  if (tgEl) {
+    const tgOn = Boolean(sys.telegram_enabled);
+    if (!tgOn) {
+      tgEl.className = "office-pill";
+      tgEl.textContent = isSemiAuto ? "📨 Telegram: OFF (Approval di Web)" : "📨 Telegram: OFF";
+    } else {
+      const flags = [];
+      if (sys.telegram_notify_new_setup) flags.push("Setup");
+      if (sys.telegram_notify_entry_hit) flags.push("Entry");
+      if (sys.telegram_notify_tp50_bep) flags.push("BEP");
+      if (sys.telegram_notify_tp_sl) flags.push("TP/SL");
+      if (isSemiAuto) flags.push("Semi-Auto");
+      tgEl.className = "office-pill info";
+      tgEl.textContent = `📨 Telegram: ON (${flags.length ? flags.join(", ") : "Command Only"})`;
+    }
+  }
   const ksEl = document.getElementById("sumKillSwitch");
   if (ksEl) ksEl.style.display = sys.kill_switch_active ? "" : "none";
 }
@@ -500,14 +517,15 @@ function drawOfficeCanvas(ts) {
     if (!a || !b) return;
     ctx.save();
     ctx.beginPath();
-    if (
-      (fromId === "btc_radar" && toId === "position_manager_critical") ||
-      (fromId === "analyzer" && toId === "telegram_bot")
-    ) {
+    if (fromId === "btc_radar" && toId === "position_manager_critical") {
       ctx.setLineDash([5, 5]);
-      ctx.strokeStyle = fromId === "btc_radar"
-        ? (isDark ? "rgba(245,158,11,0.25)" : "rgba(217,119,6,0.28)")
-        : (isDark ? "rgba(14,165,233,0.24)" : "rgba(2,132,199,0.25)");
+      ctx.strokeStyle = isDark ? "rgba(245,158,11,0.25)" : "rgba(217,119,6,0.28)";
+    } else if (fromId === "analyzer" && toId === "telegram_bot") {
+      const tgSetupOn = Boolean(officeState.system?.telegram_enabled && officeState.system?.telegram_notify_new_setup);
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = tgSetupOn
+        ? (isDark ? "rgba(14,165,233,0.3)" : "rgba(2,132,199,0.28)")
+        : (isDark ? "rgba(148,163,184,0.07)" : "rgba(71,85,105,0.08)");
     } else {
       ctx.strokeStyle = isDark ? "rgba(148,163,184,0.2)" : "rgba(71,85,105,0.22)";
     }
@@ -736,9 +754,14 @@ async function runDemoSimulation() {
     simEmit("autopilot", "IDLE", "Standby — menunggu jadwal scan");
     simEmit("analyzer", "WORKING", "Analisa Chart & RR 2.4x", "SOL_USDT");
     await wait(1400);
+    const tgOn = Boolean(officeState.system?.telegram_enabled);
+    const tgSetupOn = tgOn && Boolean(officeState.system?.telegram_notify_new_setup);
+
     simEmit("analyzer", "SUCCESS", "Setup A-Grade VALID!", "SOL_USDT", "entry_agent", "Setup LONG");
-    spawnPacket("analyzer", "telegram_bot", "Notif Setup", "SUCCESS");
-    simEmit("telegram_bot", "SUCCESS", "Notif Setup Baru SOL_USDT", "SOL_USDT");
+    if (tgSetupOn) {
+      spawnPacket("analyzer", "telegram_bot", "Notif Setup", "SUCCESS");
+      simEmit("telegram_bot", "SUCCESS", "Notif Setup Baru SOL_USDT", "SOL_USDT");
+    }
     await wait(1100);
     simEmit("analyzer", "IDLE", "Standby — menunggu kandidat");
     const activeMode = String(officeState.system?.automation_mode || "PAPER").toUpperCase();
@@ -753,14 +776,19 @@ async function runDemoSimulation() {
       simEmit("risk_broker", "LOCKED", `${activeMode} — Phase 6 Terkunci`, "SOL_USDT");
       await wait(1200);
     } else if (isSemiDemo) {
-      simEmit("risk_broker", "WARNING", "Risk PASS → Antre Semi-Auto", "SOL_USDT", "telegram_bot", "Approval");
-      await wait(1100);
-      simEmit("telegram_bot", "SUCCESS", "User klik Approve Market!", "SOL_USDT", "risk_broker", "Market Fill");
-      await wait(1100);
+      if (tgOn) {
+        simEmit("risk_broker", "WARNING", "Risk PASS → Antre Semi-Auto", "SOL_USDT", "telegram_bot", "Approval");
+        await wait(1100);
+        simEmit("telegram_bot", "SUCCESS", "User klik Approve Market!", "SOL_USDT", "risk_broker", "Market Fill");
+        await wait(1100);
+      } else {
+        simEmit("risk_broker", "WARNING", "Antre Approval di Web (/automation)", "SOL_USDT");
+        await wait(1200);
+      }
       simEmit("risk_broker", "SUCCESS", "Paper Order OPEN terisi!", "SOL_USDT");
       await wait(1000);
     } else {
-      simEmit("risk_broker", "SUCCESS", "Risk PASS → Auto Paper OPEN!", "SOL_USDT");
+      simEmit("risk_broker", "SUCCESS", "Risk PASS → Auto Paper OPEN!", "SOL_USDT", "position_manager_routine", "Pantau");
       await wait(1100);
     }
     simEmit("position_manager_routine", "WORKING", "15m Candle +52% → BEP", "SOL_USDT", "risk_broker", "MOVE_SL");

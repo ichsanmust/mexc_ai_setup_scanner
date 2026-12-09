@@ -4988,17 +4988,43 @@ def get_agents_live_state(db: Session = Depends(get_db)):
                 ag["state"] = "OFF"
                 ag["task"] = "Automation OFF"
         elif aid == "telegram_bot":
+            tg_on = bool(rt_cfg.get("telegram_enabled"))
+            tg_new = bool(rt_cfg.get("telegram_notify_new_setup", True))
+            tg_entry = bool(rt_cfg.get("telegram_notify_entry_hit", True))
+            tg_bep = bool(rt_cfg.get("telegram_notify_tp50_bep", True))
+            tg_tpsl = bool(rt_cfg.get("telegram_notify_tp_sl", True))
+            active_flags = []
+            if tg_new:
+                active_flags.append("Setup")
+            if tg_entry:
+                active_flags.append("Entry")
+            if tg_bep:
+                active_flags.append("BEP")
+            if tg_tpsl:
+                active_flags.append("TP/SL")
+            is_semi = auto_mode in ("SEMI_AUTO", "SEMI_AUTO_LIVE")
             ag["meta"] = {
                 **(ag.get("meta") or {}),
-                "telegram_enabled": bool(rt_cfg.get("telegram_enabled")),
+                "telegram_enabled": tg_on,
+                "notify_new_setup": tg_new,
+                "notify_entry_hit": tg_entry,
+                "notify_tp50_bep": tg_bep,
+                "notify_tp_sl": tg_tpsl,
+                "active_flags": active_flags,
+                "semi_auto_approval": is_semi,
                 "pending_approvals": pending_approvals,
             }
-            if not rt_cfg.get("telegram_enabled"):
+            if not tg_on:
                 ag["state"] = "OFF"
-                ag["task"] = "Telegram Nonaktif"
-            elif pending_approvals > 0 and ag["state"] == "IDLE":
-                ag["state"] = "WARNING"
-                ag["task"] = f"{pending_approvals} approval menunggu konfirmasi"
+                ag["task"] = "Telegram Nonaktif" + (" (Approval tetap aktif di Web)" if is_semi else "")
+                ag["role"] = "Nonaktif di Scanner Settings"
+            else:
+                flags_txt = ", ".join(active_flags) if active_flags else "Tidak ada notif scanner"
+                semi_txt = " + Approval Semi-Auto" if is_semi else ""
+                ag["role"] = f"Aktif: {flags_txt}{semi_txt}"
+                if pending_approvals > 0 and ag["state"] == "IDLE":
+                    ag["state"] = "WARNING"
+                    ag["task"] = f"{pending_approvals} approval menunggu konfirmasi"
 
     snap["system"] = {
         "automation_enabled": bool(auto_cfg.enabled),
@@ -5016,6 +5042,11 @@ def get_agents_live_state(db: Session = Depends(get_db)):
         "open_positions_count": open_pos_count,
         "pending_orders_count": pending_pos_count,
         "pending_approvals_count": pending_approvals,
+        "telegram_enabled": bool(rt_cfg.get("telegram_enabled")),
+        "telegram_notify_new_setup": bool(rt_cfg.get("telegram_notify_new_setup", True)),
+        "telegram_notify_entry_hit": bool(rt_cfg.get("telegram_notify_entry_hit", True)),
+        "telegram_notify_tp50_bep": bool(rt_cfg.get("telegram_notify_tp50_bep", True)),
+        "telegram_notify_tp_sl": bool(rt_cfg.get("telegram_notify_tp_sl", True)),
         "ws_clients": ws_manager.active_connections_count,
     }
     return snap
