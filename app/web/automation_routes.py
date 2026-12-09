@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 
 from ..automation.config import (
     AGENT_MODEL_FIELD_BY_ROLE,
+    get_losing_streak_reduce_after,
+    get_losing_streak_size_multiplier,
     get_or_create_automation_config,
     get_semi_auto_reject_cooldown_minutes,
     resolve_agent_llm_config,
@@ -77,6 +79,8 @@ def _serialize_config(db: Session, cfg: AutomationConfig) -> AutomationConfigOut
     base = AutomationConfigOut.model_validate(cfg)
     base.resolved_models = resolved_models
     base.semi_auto_reject_cooldown_minutes = get_semi_auto_reject_cooldown_minutes(db)
+    base.losing_streak_reduce_after = get_losing_streak_reduce_after(db)
+    base.losing_streak_size_multiplier = get_losing_streak_size_multiplier(db)
     return base
 
 

@@ -308,6 +308,14 @@
             <input id="cfgStreakLimit" type="number" min="0" max="20" />
           </div>
           <div class="auto-field">
+            <label>Kecilkan Size di Streak <button type="button" class="auto-info-btn" data-info-title="Mulai Kecilkan Size di Streak" data-info="Jumlah kekalahan beruntun (consecutive losses) untuk mulai mengecilkan ukuran posisi (position_size_multiplier) oleh Entry Approval Agent. Isi 0 untuk menonaktifkan pengurangan size akibat losing streak (selalu 1.0x penuh).">i</button></label>
+            <input id="cfgStreakReduceAfter" type="number" min="0" max="20" />
+          </div>
+          <div class="auto-field">
+            <label>Multiplier Size Streak <button type="button" class="auto-info-btn" data-info-title="Multiplier Size saat Losing Streak (0.50–1.00)" data-info="Pengali ukuran risiko/posisi saat consecutive losses mencapai ambang 'Kecilkan Size di Streak'. Contoh: 0.60 = 60% dari risiko normal, 1.00 = penuh tanpa pengurangan.">i</button></label>
+            <input id="cfgStreakSizeMult" type="number" step="0.05" min="0.5" max="1" />
+          </div>
+          <div class="auto-field">
             <label>Streak Cooldown (m) <button type="button" class="auto-info-btn" data-info-title="Streak Cooldown (Menit)" data-info="Durasi jeda (menit) seluruh entry baru dihentikan sementara setelah Losing Streak Limit tercapai.">i</button></label>
             <input id="cfgCooldownMin" type="number" min="0" max="1440" />
           </div>
@@ -658,6 +666,6 @@
   </div>
 
   <div id="autoToast" class="auto-toast"></div>
-  <script src="/static/automation.js?v=20261208w"></script>
+  <script src="/static/automation.js?v=20261210a"></script>
 </body>
 </html>

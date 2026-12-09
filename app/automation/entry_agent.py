@@ -23,7 +23,12 @@ from ..core.market_mover import LATEST_BTC_MOVER_KEY
 from ..core.agent_activity import emit_agent_event
 from ..core.runtime_settings import resolve_runtime_settings
 from ..models import AIDecisionLog, AppSetting, AutomationConfig, OrderExecution, PaperPosition, TradeSetup, utcnow
-from .config import get_or_create_automation_config, resolve_agent_llm_config
+from .config import (
+    get_losing_streak_reduce_after,
+    get_losing_streak_size_multiplier,
+    get_or_create_automation_config,
+    resolve_agent_llm_config,
+)
 from .execution_router import ExecutionOutcome, ExecutionRouter, build_idempotency_key
 from .portfolio_state import PortfolioStateSnapshot, build_portfolio_state
 from .risk_engine import clamp_position_size_multiplier, record_ai_decision_log
@@ -210,6 +215,9 @@ def _build_entry_input_snapshot(
     config: AutomationConfig,
     macro_context: dict[str, Any],
     recent_trades: list[dict[str, Any]],
+    *,
+    losing_streak_reduce_after: int = 3,
+    losing_streak_size_multiplier: float = 0.60,
 ) -> dict[str, Any]:
     direction = str(setup_payload.get("direction") or "LONG").upper()
     same_dir_used = portfolio.long_count if direction == "LONG" else portfolio.short_count
@@ -219,6 +227,8 @@ def _build_entry_input_snapshot(
     streak_limit = int(config.losing_streak_limit) if config.losing_streak_limit is not None else 3
     daily_pnl_pct = float(portfolio.daily_pnl_pct or 0.0)
     consec_losses = int(portfolio.consecutive_losses or 0)
+    reduce_after = max(0, int(losing_streak_reduce_after))
+    streak_mult = round(max(0.5, min(1.0, float(losing_streak_size_multiplier))), 2)
 
     pf_dict = portfolio.to_dict()
     pf_dict["max_open_positions"] = max_open
@@ -231,6 +241,11 @@ def _build_entry_input_snapshot(
     )
     pf_dict["losing_streak_limit"] = streak_limit
     pf_dict["losing_streak_remaining"] = "UNLIMITED" if streak_limit <= 0 else max(0, streak_limit - consec_losses)
+    pf_dict["losing_streak_reduce_after"] = reduce_after
+    pf_dict["losing_streak_size_multiplier"] = streak_mult
+    pf_dict["losing_streak_size_reduction_active"] = bool(
+        reduce_after > 0 and streak_mult < 1.0 and consec_losses >= reduce_after
+    )
     pf_dict["max_risk_per_trade_pct"] = float(config.max_risk_per_trade_pct) if config.max_risk_per_trade_pct is not None else 1.0
     pf_dict["min_entry_confidence"] = int(config.min_entry_confidence) if config.min_entry_confidence is not None else 75
 
@@ -343,7 +358,17 @@ async def evaluate_entry_with_ai(
 
     eff_macro = macro_context if macro_context is not None else _collect_macro_context(db)
     eff_trades = recent_trades if recent_trades is not None else _collect_recent_trades(db, eff_cfg.mode)
-    input_snapshot = _build_entry_input_snapshot(setup_payload, portfolio, eff_cfg, eff_macro, eff_trades)
+    streak_reduce_after = get_losing_streak_reduce_after(db)
+    streak_size_mult = get_losing_streak_size_multiplier(db)
+    input_snapshot = _build_entry_input_snapshot(
+        setup_payload,
+        portfolio,
+        eff_cfg,
+        eff_macro,
+        eff_trades,
+        losing_streak_reduce_after=streak_reduce_after,
+        losing_streak_size_multiplier=streak_size_mult,
+    )
 
     api_key = (llm_cfg.get("api_key") or "").strip()
     base_url = (llm_cfg.get("base_url") or "").strip()
@@ -436,12 +461,22 @@ async def evaluate_entry_with_ai(
                 raw_error="EMPTY_CONTENT",
             )
 
-        return _parse_entry_agent_json(
+        dec = _parse_entry_agent_json(
             content,
             provider_used=provider,
             model_used=model_id,
             input_snapshot=input_snapshot,
         )
+        # Enforce user-configured losing-streak size multiplier deterministically when active
+        if (
+            dec.decision == "OPEN_ORDER"
+            and streak_reduce_after > 0
+            and streak_size_mult < 1.0
+            and int(portfolio.consecutive_losses or 0) >= streak_reduce_after
+            and dec.position_size_multiplier > streak_size_mult
+        ):
+            dec.position_size_multiplier = clamp_position_size_multiplier(streak_size_mult)
+        return dec
     except Exception as exc:
         err_str = str(exc)[:250]
         log.warning("Entry Approval Agent failed for %s: %s", setup_payload.get("symbol"), err_str)

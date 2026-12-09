@@ -295,3 +295,68 @@ def test_entry_agent_evaluate_api_endpoint(api_client, db_session, monkeypatch):
     body = resp.json()
     assert body["execution_status"] == "EXECUTED"
     assert body["paper_position_id"] is not None
+
+
+@pytest.mark.asyncio
+async def test_losing_streak_size_reduction_configurable_in_settings(api_client, db_session):
+    from app.automation.portfolio_state import PortfolioStateSnapshot
+
+    db, _, _ = db_session
+    _seed_keys_and_paper(db)
+
+    # 1. Save custom losing-streak size reduction settings via /api/automation/config
+    r_save = api_client.post(
+        "/api/automation/config",
+        json={"losing_streak_reduce_after": 4, "losing_streak_size_multiplier": 0.75},
+    )
+    assert r_save.status_code == 200
+    cfg_json = r_save.json()
+    assert cfg_json["losing_streak_reduce_after"] == 4
+    assert cfg_json["losing_streak_size_multiplier"] == pytest.approx(0.75)
+
+    setup_payload = {"symbol": "SOL_USDT", "direction": "LONG", "entry_price": 150.0, "stop_loss": 145.0, "take_profit": 165.0}
+    ai_full_resp = json.dumps(
+        {
+            "decision": "OPEN_ORDER",
+            "entry_type": "LIMIT",
+            "confidence": 86.0,
+            "position_size_multiplier": 1.0,
+            "reasoning": "Setup kuat",
+            "key_risks": [],
+        }
+    )
+
+    # 2. Streak = 3 (< 4) -> size reduction NOT active, multiplier stays 1.0
+    pf_3 = PortfolioStateSnapshot(
+        captured_at=datetime(2026, 12, 10, 6, 30, 0),
+        mode="PAPER",
+        equity_usdt=1000.0,
+        available_balance_usdt=1000.0,
+        used_margin_usdt=0.0,
+        consecutive_losses=3,
+    )
+    dec_3 = await evaluate_entry_with_ai(db, setup_payload, pf_3, client=_FakeLLMClient(ai_full_resp))
+    assert dec_3.input_snapshot["portfolio"]["losing_streak_reduce_after"] == 4
+    assert dec_3.input_snapshot["portfolio"]["losing_streak_size_reduction_active"] is False
+    assert dec_3.position_size_multiplier == pytest.approx(1.0)
+
+    # 3. Streak = 4 (>= 4) -> size reduction active, multiplier capped to 0.75
+    pf_4 = PortfolioStateSnapshot(
+        captured_at=datetime(2026, 12, 10, 6, 30, 0),
+        mode="PAPER",
+        equity_usdt=1000.0,
+        available_balance_usdt=1000.0,
+        used_margin_usdt=0.0,
+        consecutive_losses=4,
+    )
+    dec_4 = await evaluate_entry_with_ai(db, setup_payload, pf_4, client=_FakeLLMClient(ai_full_resp))
+    assert dec_4.input_snapshot["portfolio"]["losing_streak_size_reduction_active"] is True
+    assert dec_4.position_size_multiplier == pytest.approx(0.75)
+
+    # 4. Disable by setting losing_streak_reduce_after = 0 -> even at streak 5, stays 1.0
+    r_off = api_client.post("/api/automation/config", json={"losing_streak_reduce_after": 0})
+    assert r_off.status_code == 200
+    assert r_off.json()["losing_streak_reduce_after"] == 0
+    dec_off = await evaluate_entry_with_ai(db, setup_payload, pf_4, client=_FakeLLMClient(ai_full_resp))
+    assert dec_off.input_snapshot["portfolio"]["losing_streak_size_reduction_active"] is False
+    assert dec_off.position_size_multiplier == pytest.approx(1.0)

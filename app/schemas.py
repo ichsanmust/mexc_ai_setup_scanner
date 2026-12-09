@@ -937,6 +937,8 @@ class AutomationConfigOut(BaseModel):
     max_risk_per_trade_pct: float
     max_spread_pct: float
     losing_streak_limit: int
+    losing_streak_reduce_after: int = 3
+    losing_streak_size_multiplier: float = 0.60
     cooldown_minutes: int
     symbol_sl_cooldown_minutes: int
     min_entry_confidence: int
@@ -968,6 +970,8 @@ class AutomationConfigUpdate(BaseModel):
     max_risk_per_trade_pct: Optional[float] = Field(default=None, ge=0.1, le=20.0)
     max_spread_pct: Optional[float] = Field(default=None, ge=0.0, le=5.0)
     losing_streak_limit: Optional[int] = Field(default=None, ge=0, le=20)
+    losing_streak_reduce_after: Optional[int] = Field(default=None, ge=0, le=20)
+    losing_streak_size_multiplier: Optional[float] = Field(default=None, ge=0.5, le=1.0)
     cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
     symbol_sl_cooldown_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
     min_entry_confidence: Optional[int] = Field(default=None, ge=0, le=100)

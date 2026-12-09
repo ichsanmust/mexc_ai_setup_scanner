@@ -13,6 +13,10 @@ from ..models import AppSetting, AutomationConfig, RiskCircuitEvent, utcnow
 AUTOMATION_MODES = {"OFF", "PAPER", "SEMI_AUTO", "SEMI_AUTO_LIVE", "LIVE"}
 SEMI_AUTO_REJECT_COOLDOWN_KEY = "automation_semi_auto_reject_cooldown_minutes"
 DEFAULT_SEMI_AUTO_REJECT_COOLDOWN_MINUTES = 30
+LOSING_STREAK_REDUCE_AFTER_KEY = "automation_losing_streak_reduce_after"
+DEFAULT_LOSING_STREAK_REDUCE_AFTER = 3
+LOSING_STREAK_SIZE_MULTIPLIER_KEY = "automation_losing_streak_size_multiplier"
+DEFAULT_LOSING_STREAK_SIZE_MULTIPLIER = 0.60
 AGENT_MODEL_FIELD_BY_ROLE = {
     "entry_agent": "entry_agent_model_id",
     "position_manager": "position_manager_model_id",
@@ -50,6 +54,50 @@ def set_semi_auto_reject_cooldown_minutes(db: Session, minutes: int) -> int:
         db.add(AppSetting(key=SEMI_AUTO_REJECT_COOLDOWN_KEY, value=str(val)))
     else:
         row.value = str(val)
+    return val
+
+
+def get_losing_streak_reduce_after(db: Session) -> int:
+    """Read losing-streak threshold to start reducing position size (0 = disabled)."""
+    row = db.query(AppSetting).filter(AppSetting.key == LOSING_STREAK_REDUCE_AFTER_KEY).first()
+    if row is None or row.value is None or str(row.value).strip() == "":
+        return DEFAULT_LOSING_STREAK_REDUCE_AFTER
+    try:
+        return max(0, min(20, int(float(str(row.value).strip()))))
+    except Exception:
+        return DEFAULT_LOSING_STREAK_REDUCE_AFTER
+
+
+def set_losing_streak_reduce_after(db: Session, streak: int) -> int:
+    """Persist losing-streak size-reduction threshold (0..20, 0 = disabled)."""
+    val = max(0, min(20, int(streak)))
+    row = db.query(AppSetting).filter(AppSetting.key == LOSING_STREAK_REDUCE_AFTER_KEY).first()
+    if row is None:
+        db.add(AppSetting(key=LOSING_STREAK_REDUCE_AFTER_KEY, value=str(val)))
+    else:
+        row.value = str(val)
+    return val
+
+
+def get_losing_streak_size_multiplier(db: Session) -> float:
+    """Read position_size_multiplier applied once losing streak reaches threshold (0.50..1.00)."""
+    row = db.query(AppSetting).filter(AppSetting.key == LOSING_STREAK_SIZE_MULTIPLIER_KEY).first()
+    if row is None or row.value is None or str(row.value).strip() == "":
+        return DEFAULT_LOSING_STREAK_SIZE_MULTIPLIER
+    try:
+        return round(max(0.5, min(1.0, float(str(row.value).strip()))), 2)
+    except Exception:
+        return DEFAULT_LOSING_STREAK_SIZE_MULTIPLIER
+
+
+def set_losing_streak_size_multiplier(db: Session, mult: float) -> float:
+    """Persist losing-streak position_size_multiplier (clamped 0.50..1.00)."""
+    val = round(max(0.5, min(1.0, float(mult))), 2)
+    row = db.query(AppSetting).filter(AppSetting.key == LOSING_STREAK_SIZE_MULTIPLIER_KEY).first()
+    if row is None:
+        db.add(AppSetting(key=LOSING_STREAK_SIZE_MULTIPLIER_KEY, value=f"{val:.2f}"))
+    else:
+        row.value = f"{val:.2f}"
     return val
 
 
@@ -117,6 +165,10 @@ def update_automation_config(db: Session, updates: dict[str, Any]) -> Automation
 
     if "semi_auto_reject_cooldown_minutes" in updates and updates["semi_auto_reject_cooldown_minutes"] is not None:
         set_semi_auto_reject_cooldown_minutes(db, int(updates["semi_auto_reject_cooldown_minutes"]))
+    if "losing_streak_reduce_after" in updates and updates["losing_streak_reduce_after"] is not None:
+        set_losing_streak_reduce_after(db, int(updates["losing_streak_reduce_after"]))
+    if "losing_streak_size_multiplier" in updates and updates["losing_streak_size_multiplier"] is not None:
+        set_losing_streak_size_multiplier(db, float(updates["losing_streak_size_multiplier"]))
 
     # Keep max_same_direction <= max_open_positions for logical consistency
     if cfg.max_same_direction > cfg.max_open_positions:

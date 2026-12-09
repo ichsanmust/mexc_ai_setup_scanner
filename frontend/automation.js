@@ -493,6 +493,10 @@ function renderConfig(cfg) {
   document.getElementById("cfgMaxSpread").value = cfg.max_spread_pct;
   document.getElementById("cfgMinConf").value = cfg.min_entry_confidence;
   document.getElementById("cfgStreakLimit").value = cfg.losing_streak_limit;
+  const streakReduceEl = document.getElementById("cfgStreakReduceAfter");
+  if (streakReduceEl) streakReduceEl.value = cfg.losing_streak_reduce_after ?? 3;
+  const streakMultEl = document.getElementById("cfgStreakSizeMult");
+  if (streakMultEl) streakMultEl.value = Number(cfg.losing_streak_size_multiplier ?? 0.6).toFixed(2);
   document.getElementById("cfgCooldownMin").value = cfg.cooldown_minutes;
   document.getElementById("cfgSymCooldownMin").value = cfg.symbol_sl_cooldown_minutes;
   document.getElementById("cfgMinHoldMin").value = cfg.min_hold_minutes;
@@ -1430,6 +1434,8 @@ async function saveConfigPayload() {
     max_spread_pct: Number(document.getElementById("cfgMaxSpread").value),
     min_entry_confidence: Number(document.getElementById("cfgMinConf").value),
     losing_streak_limit: Number(document.getElementById("cfgStreakLimit").value),
+    losing_streak_reduce_after: Number(document.getElementById("cfgStreakReduceAfter")?.value ?? 3),
+    losing_streak_size_multiplier: Number(document.getElementById("cfgStreakSizeMult")?.value ?? 0.6),
     cooldown_minutes: Number(document.getElementById("cfgCooldownMin").value),
     symbol_sl_cooldown_minutes: Number(document.getElementById("cfgSymCooldownMin").value),
     min_hold_minutes: Number(document.getElementById("cfgMinHoldMin").value),
