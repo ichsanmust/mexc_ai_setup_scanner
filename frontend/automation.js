@@ -1224,13 +1224,20 @@ function _renderAuditChartFromData(payload) {
     });
   }
   if (currSl > 0 && Math.abs(currSl - initSl) > 1e-12) {
+    let currSlTitle = "MOVE_SL";
+    if (entryRef > 0) {
+      const isLongPos = String(pos.direction || "LONG").toUpperCase() === "LONG";
+      const inProfit = isLongPos ? currSl > entryRef * 1.0025 : currSl < entryRef * 0.9975;
+      const stillLossSide = isLongPos ? currSl < entryRef * 0.999 : currSl > entryRef * 1.001;
+      currSlTitle = inProfit ? "TRAILING SL" : (stillLossSide ? "MOVE_SL" : "SL-BEP");
+    }
     candleSeries.createPriceLine({
       price: currSl,
       color: "#f59e0b",
       lineWidth: 2,
       lineStyle: LightweightCharts.LineStyle.LargeDashed,
       axisLabelVisible: true,
-      title: "SL AKTIF (AI MOVE)",
+      title: currSlTitle,
     });
   }
   const origTp = Number(pos.original_take_profit || 0);

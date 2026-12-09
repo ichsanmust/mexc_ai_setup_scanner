@@ -196,16 +196,19 @@ def sync_setup_from_paper_position(
                 extra={"sl_bep_price": round(sl_px, 8)},
             )
         elif partial_closed:
-            if setup.tp50_hit_at is None:
-                setup.tp50_hit_at = ref_now
-                setup.tp50_hit_price = Decimal(f"{(mark_px or entry_px):.8f}")
+            init_q = float(pos.initial_qty or 0.0)
+            rem_q = float(pos.remaining_qty or 0.0)
+            closed_pct = round(max(0.0, min(100.0, (1.0 - (rem_q / init_q)) * 100.0)), 1) if init_q > 0 else 50.0
+            setup.tp50_hit_at = ref_now
+            setup.tp50_hit_price = Decimal(f"{(mark_px or entry_px):.8f}")
             _append_history(
                 setup,
                 event="AI_PARTIAL_CLOSE",
                 status=setup.status,
                 price=mark_px or entry_px,
-                note=f"[AI Position Manager] {event_note or 'Partial close dieksekusi'}"[:400],
+                note=f"[AI Position Manager] {event_note or f'Partial close dieksekusi (total {closed_pct:g}%)'}"[:400],
                 now=ref_now,
+                extra={"closed_pct": closed_pct},
             )
         elif was_not_entered:
             _append_history(

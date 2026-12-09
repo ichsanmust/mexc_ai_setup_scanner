@@ -665,9 +665,15 @@ function statusBadge(setupOrStatus, manualActionAt = null) {
   if (s.manual_action_at && (st === "HIT_TP" || st === "HIT_SL" || st === "BEP" || st === "EXPIRED" || st === "CLOSED_MANUAL_TP" || st === "CLOSED_MANUAL_CL")) {
     tags.push(`<span class="badge badge-manual" title="Setup ini sempat ditandai Taken manual">TAKEN</span>`);
   }
+  const aiMeta = getAiSetupActionMeta(s);
   if (s.sl_bep_price && st !== "BEP") {
     const bepAtStr = s.sl_bep_at ? formatJakartaDateTime(s.sl_bep_at) : "-";
-    tags.push(`<span class="badge badge-bep" title="SL dipindah ke BEP (${fmtPrice(s.sl_bep_price)}) pada ${escapeHtml(bepAtStr)}">SL-BEP</span>`);
+    if (aiMeta.isAiManaged) {
+      const slInfo = classifyAiSlBadge(s);
+      tags.push(`<span class="badge ${slInfo.cls}" title="${escapeHtml(slInfo.desc)} (${fmtPrice(s.sl_bep_price)}) pada ${escapeHtml(bepAtStr)}">${escapeHtml(slInfo.label)}</span>`);
+    } else {
+      tags.push(`<span class="badge badge-bep" title="SL dipindah ke BEP (${fmtPrice(s.sl_bep_price)}) pada ${escapeHtml(bepAtStr)}">SL-BEP</span>`);
+    }
   }
   const tpRunner = getSetupTpRunnerState(s);
   if (tpRunner.mode === "REMOVED") {
@@ -678,6 +684,44 @@ function statusBadge(setupOrStatus, manualActionAt = null) {
     tags.push(`<span class="badge badge-tp-runner" title="TP diperpanjang oleh AI ke ${fmtPrice(tpRunner.effectiveTp)} (${escapeHtml(atStr)})">TP EXT: ${fmtPrice(tpRunner.effectiveTp)}</span>`);
   }
   return `<div style="display:flex; flex-wrap:wrap; gap:4px;">${tags.join("")}</div>`;
+}
+
+function getAiSetupActionMeta(s) {
+  const hist = Array.isArray(s?.status_history) ? s.status_history : [];
+  let isAiManaged = false;
+  let partialCount = 0;
+  let latestPartialAt = null;
+  let latestClosedPct = null;
+  for (const h of hist) {
+    if (!h || !h.event) continue;
+    const ev = String(h.event).toUpperCase();
+    if (ev.startsWith("AI_")) isAiManaged = true;
+    if (ev === "AI_PARTIAL_CLOSE") {
+      partialCount += 1;
+      latestPartialAt = h.at || latestPartialAt;
+      if (h.closed_pct != null && Number.isFinite(Number(h.closed_pct))) {
+        latestClosedPct = Number(h.closed_pct);
+      }
+    }
+  }
+  return { isAiManaged, partialCount, latestPartialAt, latestClosedPct };
+}
+
+function classifyAiSlBadge(s) {
+  const sl = Number(s?.sl_bep_price || 0);
+  const entry = Number(s?.entry_price || 0);
+  const dir = String(s?.decision || "LONG").toUpperCase();
+  if (!(sl > 0) || !(entry > 0)) return { label: "MOVE_SL", cls: "badge-open", desc: "SL digeser oleh AI Position Manager" };
+  const isLong = dir === "LONG";
+  const inProfit = isLong ? sl > entry * 1.0025 : sl < entry * 0.9975;
+  const stillLossSide = isLong ? sl < entry * 0.999 : sl > entry * 1.001;
+  if (inProfit) {
+    return { label: "TRAILING SL", cls: "badge-tp-runner", desc: "AI mengunci Trailing SL di area profit" };
+  }
+  if (stillLossSide) {
+    return { label: "MOVE_SL", cls: "badge-open", desc: "AI memperketat SL untuk memperkecil risiko" };
+  }
+  return { label: "SL-BEP", cls: "badge-bep", desc: "AI memindahkan SL ke area BEP" };
 }
 
 function syncScanButtonsState(isRunning) {
@@ -2431,7 +2475,8 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
       const changedCls = fresh ? "just-changed" : "";
       const dirBadge = s.decision === "LONG" ? "badge-long" : "badge-short";
       const meLine = s.manual_entry_price ? `<div class="text-accent">ME: ${fmtPrice(s.manual_entry_price)}</div>` : "";
-      const bepLine = s.sl_bep_price ? `<div class="text-bep">SL-BEP: ${fmtPrice(s.sl_bep_price)}</div>` : "";
+      const bepLineLabel = rowAiMeta.isAiManaged ? classifyAiSlBadge(s).label : "SL-BEP";
+      const bepLine = s.sl_bep_price ? `<div class="text-bep">${escapeHtml(bepLineLabel)}: ${fmtPrice(s.sl_bep_price)}</div>` : "";
       const tpRunner = getSetupTpRunnerState(s);
       let tpRowHtml = `<div class="text-green">TP: ${fmtPrice(s.take_profit)}</div>`;
       if (tpRunner.mode === "REMOVED") {
@@ -2456,7 +2501,16 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
           <div data-live-pnl-setup="${s.id}" class="subtitle-sm">-</div>`;
       }
       let tp50Html = "";
-      if (s.tp50_hit_at) {
+      const rowAiMeta = getAiSetupActionMeta(s);
+      if (rowAiMeta.isAiManaged && rowAiMeta.partialCount > 0) {
+        const pctNum = rowAiMeta.latestClosedPct != null
+          ? Math.round(rowAiMeta.latestClosedPct)
+          : (rowAiMeta.partialCount === 1 ? 50 : Math.min(90, Math.round((1 - Math.pow(0.5, rowAiMeta.partialCount)) * 100)));
+        const latestAt = rowAiMeta.latestPartialAt || s.tp50_hit_at;
+        const hitTime = latestAt ? formatJakartaShortTime(latestAt) : "";
+        const countSuffix = rowAiMeta.partialCount > 1 ? ` &bull; ${rowAiMeta.partialCount}x` : "";
+        tp50Html = `<div class="tp50-row-alert" title="AI Position Manager telah mengeksekusi Partial TP ${rowAiMeta.partialCount}x (total ~${pctNum}% posisi ditutup, terakhir ${escapeHtml(formatJakartaDateTime(latestAt))})."><span class="badge badge-tp50-done">PARTIAL ${pctNum}%${countSuffix}${hitTime ? ` (${escapeHtml(hitTime)})` : ""}</span></div>`;
+      } else if (!rowAiMeta.isAiManaged && s.tp50_hit_at) {
         const pctLbl = s.tp50_hit_pct || 50;
         const hitTime = formatJakartaShortTime(s.tp50_hit_at);
         const needsBep = !s.sl_bep_price && ACTIVE_STATUS_SET.has(s.status);
@@ -3361,6 +3415,7 @@ function syncSetupPriceLines() {
     setup.sl_bep_price !== undefined &&
     Number(setup.sl_bep_price) > 0
   ) {
+    const slLineTitle = getAiSetupActionMeta(setup).isAiManaged ? classifyAiSlBadge(setup).label : "SL-BEP";
     nextLines.push(
       state.candleSeries.createPriceLine({
         price: Number(setup.sl_bep_price),
@@ -3368,7 +3423,7 @@ function syncSetupPriceLines() {
         lineWidth: 2,
         lineStyle: LightweightCharts.LineStyle.LargeDashed,
         axisLabelVisible: true,
-        title: "SL-BEP",
+        title: slLineTitle,
       })
     );
   }
