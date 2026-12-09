@@ -134,17 +134,29 @@ def test_detect_position_trigger_event_driven_rules():
     assert t_tp50.trigger_type == "PNL_MILESTONE"
     assert t_tp50.is_critical is False
 
-    # -50% drawdown to SL -> critical PNL_MILESTONE
-    t_dd50 = detect_position_trigger(
+    # -60% drawdown to SL without BTC_SHOCK/INVALIDATION -> no panic trigger (respect initial SL breathing room)
+    assert (
+        detect_position_trigger(
+            direction="LONG",
+            entry_price=100.0,
+            stop_loss=95.0,
+            take_profit=110.0,
+            current_price=97.0,
+        )
+        is None
+    )
+
+    # -75%+ drawdown to SL -> routine (non-critical) PNL_MILESTONE
+    t_dd75 = detect_position_trigger(
         direction="LONG",
         entry_price=100.0,
         stop_loss=95.0,
         take_profit=110.0,
-        current_price=97.0,
+        current_price=96.0,
     )
-    assert t_dd50 is not None
-    assert t_dd50.trigger_type == "PNL_MILESTONE"
-    assert t_dd50.is_critical is True
+    assert t_dd75 is not None
+    assert t_dd75.trigger_type == "PNL_MILESTONE"
+    assert t_dd75.is_critical is False
 
     # Routine candle close
     t_cc = detect_position_trigger(
@@ -400,3 +412,143 @@ def test_position_manager_api_and_comparison_endpoints(api_client, db_session, m
     assert r_comp.status_code == 200
     assert "ai_managed" in r_comp.json()
     assert "static_rules" in r_comp.json()
+
+
+@pytest.mark.asyncio
+async def test_drawdown_anti_panic_guardrail_blocks_loss_zone_move_sl_without_btc_shock(db_session):
+    db, _, _ = db_session
+    now = datetime(2026, 12, 10, 6, 0, 0)
+    cfg = _setup_env(db)
+
+    pos, _ = PaperBroker.open_position(
+        db,
+        cfg,
+        symbol="WIF_USDT",
+        direction="LONG",
+        entry_type="MARKET",
+        entry_price=0.1200,
+        stop_loss=0.1144,
+        take_profit=0.1320,
+        risk_usdt=10.0,
+        current_price=0.1200,
+        now=now - timedelta(minutes=60),
+    )
+
+    fake_move_sl = _FakeLLMClient(
+        json.dumps(
+            {
+                "action": "MOVE_SL",
+                "confidence": 82.0,
+                "new_stop_loss": 0.1145,
+                "partial_close_pct": None,
+                "move_sl_to_bep": False,
+                "severe_invalidation": False,
+                "reasoning": "Drawdown dalam, perketat SL ke 0.1145",
+                "key_risks": ["Support tipis"],
+            }
+        )
+    )
+
+    # 1. Calm drawdown (PNL_MILESTONE, no BTC_SHOCK, not INVALIDATED) -> MOVE_SL in loss zone is overridden to HOLD
+    res_calm = await manage_paper_position(
+        db,
+        pos.id,
+        mark_price=0.1165,
+        trigger=PositionTrigger("PNL_MILESTONE", "Evaluasi rutin drawdown", is_critical=False),
+        client=fake_move_sl,
+        now=now,
+    )
+    db.refresh(pos)
+    assert res_calm["decision"]["action"] == "HOLD"
+    assert "Guardrail Anti-Panik Drawdown" in res_calm["decision"]["reasoning"]
+    assert float(pos.stop_loss) == pytest.approx(0.1144)
+
+    # 2. With real BTC_SHOCK trigger -> defensive MOVE_SL in loss zone IS allowed
+    res_shock = await manage_paper_position(
+        db,
+        pos.id,
+        mark_price=0.1165,
+        trigger=PositionTrigger("BTC_SHOCK", "BTC reversal DOWN berlawanan dengan LONG", is_critical=True),
+        client=fake_move_sl,
+        now=now + timedelta(minutes=15),
+    )
+    db.refresh(pos)
+    assert res_shock["decision"]["action"] == "MOVE_SL"
+    assert res_shock["execution"]["execution_status"] == "EXECUTED"
+    assert float(pos.stop_loss) == pytest.approx(0.1145)
+
+
+@pytest.mark.asyncio
+async def test_profit_anti_over_partial_guardrail_protects_upside_without_btc_shock(db_session):
+    db, _, _ = db_session
+    now = datetime(2026, 12, 10, 6, 15, 0)
+    cfg = _setup_env(db)
+
+    pos, _ = PaperBroker.open_position(
+        db,
+        cfg,
+        symbol="ARB_USDT",
+        direction="LONG",
+        entry_type="MARKET",
+        entry_price=1.0,
+        stop_loss=0.95,
+        take_profit=1.10,
+        risk_usdt=10.0,
+        current_price=1.0,
+        now=now - timedelta(minutes=60),
+    )
+
+    # 1. Early PARTIAL_CLOSE at +30% TP (1.03) without BTC_SHOCK -> downgraded to MOVE_SL to BEP (size stays 100%!)
+    res_early = await manage_paper_position(
+        db,
+        pos.id,
+        mark_price=1.03,
+        trigger=PositionTrigger("PNL_MILESTONE", "Profit +30% TP", is_critical=False),
+        client=_FakeLLMClient(
+            json.dumps(
+                {
+                    "action": "PARTIAL_CLOSE",
+                    "confidence": 80.0,
+                    "new_stop_loss": None,
+                    "partial_close_pct": 50.0,
+                    "move_sl_to_bep": True,
+                    "severe_invalidation": False,
+                    "reasoning": "Ambil partial cepat di +30%",
+                    "key_risks": [],
+                }
+            )
+        ),
+        now=now,
+    )
+    db.refresh(pos)
+    assert res_early["decision"]["action"] == "MOVE_SL"
+    assert "Guardrail Anti-Over-Partial" in res_early["decision"]["reasoning"]
+    assert float(pos.remaining_qty) == pytest.approx(float(pos.initial_qty))
+    assert float(pos.stop_loss) == pytest.approx(round(float(pos.avg_entry_price) * 1.001, 8))
+
+    # 2. At +60% TP (1.06), oversized PARTIAL_CLOSE 70% without BTC_SHOCK -> clamped to 50%
+    res_clamped = await manage_paper_position(
+        db,
+        pos.id,
+        mark_price=1.06,
+        trigger=PositionTrigger("PNL_MILESTONE", "Profit +60% TP", is_critical=False),
+        client=_FakeLLMClient(
+            json.dumps(
+                {
+                    "action": "PARTIAL_CLOSE",
+                    "confidence": 85.0,
+                    "new_stop_loss": None,
+                    "partial_close_pct": 70.0,
+                    "move_sl_to_bep": True,
+                    "severe_invalidation": False,
+                    "reasoning": "Ambil 70% di +60% TP",
+                    "key_risks": [],
+                }
+            )
+        ),
+        now=now + timedelta(minutes=20),
+    )
+    db.refresh(pos)
+    assert res_clamped["decision"]["action"] == "PARTIAL_CLOSE"
+    assert res_clamped["decision"]["partial_close_pct"] == pytest.approx(50.0)
+    assert float(pos.remaining_qty) == pytest.approx(float(pos.initial_qty) * 0.5)

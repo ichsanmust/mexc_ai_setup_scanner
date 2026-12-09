@@ -20,6 +20,7 @@ from ..scanner.mexc_public import MexcPublicClient
 from .config import get_or_create_automation_config
 from .paper_broker import ACTIVE_PAPER_STATUSES, PaperBroker
 from .position_manager import (
+    DRAWDOWN_MILESTONE_SL_PCT,
     PositionTrigger,
     compute_position_progress,
     detect_pending_order_trigger,
@@ -86,8 +87,8 @@ def _build_trigger_signature(
 ) -> str:
     t = trigger.trigger_type
     if t == "PNL_MILESTONE":
-        if sl_pct >= 50.0:
-            return "PNL_MILESTONE:DD50"
+        if sl_pct >= DRAWDOWN_MILESTONE_SL_PCT:
+            return f"PNL_MILESTONE:DD{int(DRAWDOWN_MILESTONE_SL_PCT)}"
         bucket = 75 if tp_pct >= 75 else (50 if tp_pct >= 50 else 25)
         return f"PNL_MILESTONE:TP{bucket}"
     if t == "CANDLE_CLOSE":

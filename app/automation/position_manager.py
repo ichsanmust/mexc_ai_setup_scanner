@@ -44,6 +44,9 @@ CRITICAL_TRIGGERS = {
     "SETUP_EXPIRED",
 }
 PNL_MILESTONES_TP = (25, 50, 75)
+DRAWDOWN_MILESTONE_SL_PCT = 75.0
+MIN_NORMAL_PARTIAL_TP_PCT = 50.0
+MAX_NORMAL_PARTIAL_CLOSE_PCT = 50.0
 
 _FALLBACK_PM_PROMPT = (
     "You are a disciplined crypto futures Position Manager Agent. "
@@ -184,13 +187,17 @@ def detect_position_trigger(
             is_critical=True,
         )
 
-    # 3. PnL Milestone (+25% / +50% / +75% to TP, or -50% drawdown to SL)
+    # 3. PnL Milestone (+25% / +50% / +75% to TP, or routine check at -75% drawdown to SL)
+    # Drawdown without BTC_SHOCK / INVALIDATED is NOT marked critical so AI respects initial SL breathing room.
     tp_pct, sl_pct = compute_position_progress(dir_u, entry_price, stop_loss, take_profit, current_price)
-    if sl_pct >= 50.0:
+    if sl_pct >= DRAWDOWN_MILESTONE_SL_PCT:
         return PositionTrigger(
             trigger_type="PNL_MILESTONE",
-            detail=f"Drawdown mencapai -{sl_pct:.1f}% dari jarak SL",
-            is_critical=True,
+            detail=(
+                f"Evaluasi rutin: floating drawdown -{sl_pct:.1f}% dari jarak SL awal "
+                "(tanpa sinyal BTC shock/invalidasi — hormati SL awal jika struktur utuh)"
+            ),
+            is_critical=False,
         )
     for milestone in reversed(PNL_MILESTONES_TP):
         if tp_pct >= milestone:
@@ -710,6 +717,75 @@ async def manage_paper_position(
         elif effective_action not in ("HOLD", "CANCEL_ORDER"):
             effective_action = "HOLD"
         ai_dec.action = effective_action
+    elif effective_action == "MOVE_SL" and ai_dec.new_stop_loss is not None:
+        # Deterministic anti-panic guardrail: during calm floating drawdown (no BTC_SHOCK, not INVALIDATED, not MANUAL),
+        # forbid tightening SL inside the loss zone so the initial setup SL keeps its planned breathing room.
+        dir_u = str(pos.direction or "LONG").upper()
+        is_in_drawdown = sl_pct > 0.0 and tp_pct <= 0.0
+        sl_in_loss_zone = (dir_u == "LONG" and float(ai_dec.new_stop_loss) < entry_px) or (
+            dir_u == "SHORT" and float(ai_dec.new_stop_loss) > entry_px
+        )
+        has_emergency = (
+            eff_trigger.trigger_type in ("BTC_SHOCK", "MANUAL_TRIGGER")
+            or str(setup_ctx.get("invalidation_status") or "").strip().upper() == "INVALIDATED"
+        )
+        if is_in_drawdown and sl_in_loss_zone and not has_emergency:
+            old_req_sl = ai_dec.new_stop_loss
+            effective_action = "HOLD"
+            ai_dec.action = "HOLD"
+            ai_dec.new_stop_loss = None
+            ai_dec.reasoning = (
+                f"[Guardrail Anti-Panik Drawdown] MOVE_SL di area rugi ({old_req_sl:g}) dibatalkan otomatis "
+                f"karena tidak ada BTC_SHOCK maupun invalidasi struktur — hormati SL awal ({sl:g}). "
+                f"Alasan AI sebelumnya: {ai_dec.reasoning}"
+            )[:1000]
+    elif effective_action == "PARTIAL_CLOSE":
+        # Deterministic anti-over-partial guardrail: during normal conditions (no BTC_SHOCK, not INVALIDATED, not MANUAL),
+        # avoid cutting position size before +50% progress to TP (prefer MOVE_SL to BEP or HOLD) and cap partial at 50%.
+        has_emergency = (
+            eff_trigger.trigger_type in ("BTC_SHOCK", "MANUAL_TRIGGER")
+            or str(setup_ctx.get("invalidation_status") or "").strip().upper() == "INVALIDATED"
+        )
+        if not has_emergency:
+            dir_u = str(pos.direction or "LONG").upper()
+            if tp_pct < MIN_NORMAL_PARTIAL_TP_PCT:
+                bep_px = round(entry_px * 1.001, 8) if dir_u == "LONG" else round(entry_px * 0.999, 8)
+                can_move_bep = (
+                    tp_pct >= 25.0
+                    and (
+                        (dir_u == "LONG" and bep_px > sl and bep_px < mark_price)
+                        or (dir_u == "SHORT" and bep_px < sl and bep_px > mark_price)
+                    )
+                )
+                if can_move_bep:
+                    effective_action = "MOVE_SL"
+                    ai_dec.action = "MOVE_SL"
+                    ai_dec.new_stop_loss = bep_px
+                    ai_dec.partial_close_pct = None
+                    ai_dec.move_sl_to_bep = False
+                    ai_dec.reasoning = (
+                        f"[Guardrail Anti-Over-Partial] Profit baru +{tp_pct:.1f}% (<+{MIN_NORMAL_PARTIAL_TP_PCT:.0f}% TP) "
+                        f"tanpa BTC_SHOCK — PARTIAL_CLOSE dialihkan ke MOVE_SL BEP ({bep_px:g}) agar ukuran posisi tetap 100%. "
+                        f"Alasan AI sebelumnya: {ai_dec.reasoning}"
+                    )[:1000]
+                else:
+                    effective_action = "HOLD"
+                    ai_dec.action = "HOLD"
+                    ai_dec.partial_close_pct = None
+                    ai_dec.move_sl_to_bep = False
+                    ai_dec.reasoning = (
+                        f"[Guardrail Anti-Over-Partial] Profit baru +{tp_pct:.1f}% (<+{MIN_NORMAL_PARTIAL_TP_PCT:.0f}% TP) "
+                        f"tanpa BTC_SHOCK — PARTIAL_CLOSE ditahan menjadi HOLD agar profit lebih maksimal. "
+                        f"Alasan AI sebelumnya: {ai_dec.reasoning}"
+                    )[:1000]
+            elif ai_dec.partial_close_pct is not None and float(ai_dec.partial_close_pct) > MAX_NORMAL_PARTIAL_CLOSE_PCT:
+                orig_pct = float(ai_dec.partial_close_pct)
+                ai_dec.partial_close_pct = MAX_NORMAL_PARTIAL_CLOSE_PCT
+                ai_dec.reasoning = (
+                    f"[Guardrail Anti-Over-Partial] Porsi PARTIAL_CLOSE dipangkas dari {orig_pct:g}% menjadi "
+                    f"{MAX_NORMAL_PARTIAL_CLOSE_PCT:g}% agar sisa posisi tetap cukup besar mengejar TP. "
+                    f"Alasan AI sebelumnya: {ai_dec.reasoning}"
+                )[:1000]
 
     emit_agent_event(
         pm_agent_id,
