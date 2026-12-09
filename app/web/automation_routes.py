@@ -41,6 +41,7 @@ from ..core.runtime_settings import resolve_runtime_settings
 from ..core.telegram_notifier import send_telegram_message
 from ..database import get_db
 from ..models import AIDecisionLog, AutomationConfig, PaperOrder, PaperPosition, RiskCircuitEvent, TradeSetup, utcnow
+from ..web.ws_manager import ws_manager
 from ..schemas import (
     AIDecisionLogListResponse,
     AIDecisionLogOut,
@@ -93,6 +94,7 @@ def save_automation_config(payload: AutomationConfigUpdate, db: Session = Depend
         cfg = update_automation_config(db, payload.model_dump(exclude_unset=True))
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    ws_manager.broadcast_from_sync("config_updated", {"source": "automation"})
     return _serialize_config(db, cfg)
 
 
@@ -100,6 +102,7 @@ def save_automation_config(payload: AutomationConfigUpdate, db: Session = Depend
 def toggle_kill_switch(payload: KillSwitchRequest, db: Session = Depends(get_db)):
     """Activate or release the global emergency Kill Switch."""
     cfg = set_kill_switch(db, active=payload.active, reason=payload.reason)
+    ws_manager.broadcast_from_sync("config_updated", {"source": "kill_switch"})
     return _serialize_config(db, cfg)
 
 

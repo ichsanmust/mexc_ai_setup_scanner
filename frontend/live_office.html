@@ -74,6 +74,18 @@
       background: currentColor;
       display: inline-block;
     }
+    .office-spinner {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: officeSpin 0.65s linear infinite;
+      vertical-align: -2px;
+      margin-right: 5px;
+    }
+    @keyframes officeSpin { to { transform: rotate(360deg); } }
     .office-shell {
       max-width: 1320px;
       margin: 0 auto;
@@ -338,6 +350,6 @@
     </section>
   </main>
 
-  <script src="/static/live_office.js?v=20261209-live2"></script>
+  <script src="/static/live_office.js?v=20261209-live3"></script>
 </body>
 </html>

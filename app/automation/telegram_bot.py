@@ -410,6 +410,14 @@ def handle_telegram_update(
                     live_price=live_price,
                 )
                 st_header = "✅ <b>APPROVED</b>" if res.get("execution_status") == "EXECUTED" else f"ℹ️ <b>{html_escape(str(res.get('execution_status') or 'INFO'))}</b>"
+                emit_agent_event(
+                    "telegram_bot",
+                    "SUCCESS" if res.get("execution_status") == "EXECUTED" else "WARNING",
+                    f"User APPROVE #{dec_id} ({etype_override or 'AUTO'})",
+                    detail=str(res.get("message") or "")[:180],
+                    handoff_to="risk_broker" if res.get("execution_status") == "EXECUTED" else None,
+                    handoff_label="Approved",
+                )
                 return {
                     "handled": True,
                     "action": "APPROVE" if res.get("execution_status") == "EXECUTED" else "APPROVE_REJECTED",

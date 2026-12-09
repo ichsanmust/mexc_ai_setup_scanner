@@ -713,7 +713,7 @@ async def manage_paper_position(
 
     emit_agent_event(
         pm_agent_id,
-        "IDLE" if effective_action == "HOLD" else "SUCCESS",
+        "SUCCESS",
         f"{effective_action} {pos.symbol} ({ai_dec.confidence:.0f}%)",
         symbol=pos.symbol,
         model=ai_dec.model_used,

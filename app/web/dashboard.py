@@ -1690,6 +1690,7 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
 
     db.commit()
     await _reconcile_realtime_trackers()
+    ws_manager.broadcast_from_sync("config_updated", {"source": "scanner"})
     return _build_scanner_settings_out(db)
 
 

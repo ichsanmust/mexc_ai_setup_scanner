@@ -241,7 +241,12 @@ function connectWebSocket() {
           renderLogs();
         }
         renderAgentCards();
-      } else if (evtType === "btc_reversal_alert" || evtType === "btc_reversal_alert_cleared" || evtType === "setups_updated") {
+      } else if (
+        evtType === "config_updated" ||
+        evtType === "btc_reversal_alert" ||
+        evtType === "btc_reversal_alert_cleared" ||
+        evtType === "setups_updated"
+      ) {
         fetchLiveSnapshot().catch(() => {});
       }
     } catch (_) {}
@@ -256,24 +261,36 @@ function connectWebSocket() {
   };
 }
 
+function getAutomationModeLabel(mode, { locked = true } = {}) {
+  const m = String(mode || "OFF").toUpperCase();
+  if (m === "PAPER") return "Auto Approval — Paper (Shadow)";
+  if (m === "SEMI_AUTO") return "Semi-Auto Approval — Paper (Shadow)";
+  if (m === "SEMI_AUTO_LIVE") return locked ? "Semi-Auto Approval — LIVE (Phase 6 • Terkunci)" : "Semi-Auto Approval — LIVE";
+  if (m === "LIVE") return locked ? "Auto Approval — LIVE (Phase 6 • Terkunci)" : "Auto Approval — LIVE";
+  return "OFF";
+}
+
 function renderSystemSummary() {
   const sys = officeState.system || {};
   const venueEl = document.getElementById("officeVenuePill");
   const mode = String(sys.automation_mode || "OFF").toUpperCase();
   const isLive = sys.execution_venue === "MEXC_LIVE";
+  const modeLabel = getAutomationModeLabel(mode, { locked: Boolean(sys.phase6_live_locked) });
+  const isSemiAuto = mode === "SEMI_AUTO" || mode === "SEMI_AUTO_LIVE";
+
   if (venueEl) {
     if (isLive && sys.phase6_live_locked) {
       venueEl.className = "office-pill warn";
-      venueEl.textContent = `🔒 ${mode} (PHASE 6 READY)`;
+      venueEl.textContent = `🔒 ${modeLabel}`;
     } else if (isLive) {
       venueEl.className = "office-pill err";
-      venueEl.textContent = `⚡ MEXC LIVE (${mode})`;
+      venueEl.textContent = `⚡ ${modeLabel}`;
     } else if (mode === "SEMI_AUTO") {
       venueEl.className = "office-pill info";
-      venueEl.textContent = "🛡️ SEMI-AUTO PAPER";
+      venueEl.textContent = `🛡️ ${modeLabel}`;
     } else if (mode === "PAPER") {
       venueEl.className = "office-pill ok";
-      venueEl.textContent = "🧪 FULL AUTO PAPER";
+      venueEl.textContent = `🧪 ${modeLabel}`;
     } else {
       venueEl.className = "office-pill";
       venueEl.textContent = "AUTOMATION OFF";
@@ -287,11 +304,15 @@ function renderSystemSummary() {
     scanEl.textContent = `Scan: ${sys.pair_selection_mode || "-"}${hybridTxt}${autoTxt}`;
   }
   const autoEl = document.getElementById("sumAutoMode");
-  if (autoEl) autoEl.textContent = `Automation: ${mode}`;
+  if (autoEl) autoEl.textContent = `Mode AI: ${modeLabel}`;
   const openEl = document.getElementById("sumOpenPos");
   if (openEl) openEl.textContent = `Posisi Aktif: ${sys.open_positions_count || 0} (Pending: ${sys.pending_orders_count || 0})`;
   const appEl = document.getElementById("sumPendingApp");
-  if (appEl) appEl.textContent = `Pending Approval: ${sys.pending_approvals_count || 0}`;
+  if (appEl) {
+    const pendCount = Number(sys.pending_approvals_count || 0);
+    appEl.style.display = isSemiAuto || pendCount > 0 ? "" : "none";
+    appEl.textContent = `Pending Approval: ${pendCount}`;
+  }
   const ksEl = document.getElementById("sumKillSwitch");
   if (ksEl) ksEl.style.display = sys.kill_switch_active ? "" : "none";
 }
@@ -452,9 +473,11 @@ function drawOfficeCanvas(ts) {
   ctx.fillStyle = isDark ? "#38bdf8" : "#0284c7";
   ctx.fillText("SCANNER & RADAR FLOOR (0 TOKEN SAAT SEPI)", 34, 36);
 
-  const venue = officeState.system?.execution_venue === "MEXC_LIVE" ? "MEXC LIVE (PHASE 6)" : "SHADOW PAPER / SEMI-AUTO";
+  const floorModeLabel = getAutomationModeLabel(officeState.system?.automation_mode, {
+    locked: Boolean(officeState.system?.phase6_live_locked),
+  }).toUpperCase();
   ctx.fillStyle = isDark ? "#34d399" : "#059669";
-  ctx.fillText(`AI AUTOMATION & EXECUTION FLOOR — ${venue}`, 34, 260);
+  ctx.fillText(`AI AUTOMATION & EXECUTION FLOOR — ${floorModeLabel}`, 34, 260);
 
   // 2. Floor cables connecting desks
   CABLE_LINKS.forEach(([fromId, toId]) => {
@@ -703,16 +726,28 @@ async function runDemoSimulation() {
     simEmit("telegram_bot", "SUCCESS", "Notif Setup Baru SOL_USDT", "SOL_USDT");
     await wait(1100);
     simEmit("analyzer", "IDLE", "Standby — menunggu kandidat");
+    const activeMode = String(officeState.system?.automation_mode || "PAPER").toUpperCase();
+    const isSemiDemo = activeMode === "SEMI_AUTO" || activeMode === "SEMI_AUTO_LIVE";
+    const isLiveLockedDemo = (activeMode === "LIVE" || activeMode === "SEMI_AUTO_LIVE") && Boolean(officeState.system?.phase6_live_locked);
+
     simEmit("entry_agent", "WORKING", "Cek Portfolio, Makro & Size", "SOL_USDT");
     await wait(1200);
     simEmit("entry_agent", "SUCCESS", "APPROVE LIMIT (85%)", "SOL_USDT", "risk_broker", "OPEN LONG");
     await wait(1100);
-    simEmit("risk_broker", "WARNING", "Risk PASS → Antre Semi-Auto", "SOL_USDT", "telegram_bot", "Approval");
-    await wait(1100);
-    simEmit("telegram_bot", "SUCCESS", "User klik Approve Market!", "SOL_USDT", "risk_broker", "Market Fill");
-    await wait(1100);
-    simEmit("risk_broker", "SUCCESS", "Order OPEN terisi!", "SOL_USDT");
-    await wait(1000);
+    if (isLiveLockedDemo) {
+      simEmit("risk_broker", "LOCKED", `${activeMode} — Phase 6 Terkunci`, "SOL_USDT");
+      await wait(1200);
+    } else if (isSemiDemo) {
+      simEmit("risk_broker", "WARNING", "Risk PASS → Antre Semi-Auto", "SOL_USDT", "telegram_bot", "Approval");
+      await wait(1100);
+      simEmit("telegram_bot", "SUCCESS", "User klik Approve Market!", "SOL_USDT", "risk_broker", "Market Fill");
+      await wait(1100);
+      simEmit("risk_broker", "SUCCESS", "Paper Order OPEN terisi!", "SOL_USDT");
+      await wait(1000);
+    } else {
+      simEmit("risk_broker", "SUCCESS", "Risk PASS → Auto Paper OPEN!", "SOL_USDT");
+      await wait(1100);
+    }
     simEmit("position_manager_routine", "WORKING", "15m Candle +52% → BEP", "SOL_USDT", "risk_broker", "MOVE_SL");
     await wait(1200);
     simEmit("position_manager_routine", "SUCCESS", "Trailing SL aktif!", "SOL_USDT");
@@ -742,8 +777,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     const curr = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
     applyTheme(curr === "dark" ? "light" : "dark");
   });
-  document.getElementById("btnOfficeRefresh")?.addEventListener("click", () => {
-    fetchLiveSnapshot().catch(() => {});
+  document.getElementById("btnOfficeRefresh")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const origHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = `<span class="office-spinner"></span>Memuat...`;
+    try {
+      await fetchLiveSnapshot();
+    } catch (_) {
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
   });
   document.getElementById("btnOfficeDemo")?.addEventListener("click", runDemoSimulation);
   document.getElementById("btnClearLog")?.addEventListener("click", () => {
