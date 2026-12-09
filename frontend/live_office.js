@@ -154,31 +154,52 @@ function scheduleAutoReturnToIdle(agentId, delayMs = 6000) {
   officeState.idleResetTimers.set(agentId, timer);
 }
 
+function getDynamicAgentName(agentId, fallbackName) {
+  if (agentId === "autopilot") {
+    const pmode = String(officeState.system?.pair_selection_mode || "").toUpperCase();
+    if (pmode === "TOP_N") return "Top N Volume";
+    if (pmode === "AUTO") return "Auto Opportunity";
+    if (pmode === "CUSTOM") return "Custom Pairs";
+    if (pmode === "AI_EVENT_DRIVEN") return "Scheduled Scan";
+    if (pmode === "AI_AUTOPILOT") {
+      return officeState.system?.hybrid_radar_enabled ? "Autopilot Hybrid" : "Autopilot Hunter";
+    }
+  }
+  return fallbackName || getDeskById(agentId)?.name || agentId;
+}
+
 function applyAgentUpdate(ag, { isInitialSnapshot = false } = {}) {
   if (!ag || !ag.id) return;
-  const st = String(ag.state || "IDLE").toUpperCase();
-  const prevTimer = officeState.idleResetTimers.get(ag.id);
+  const resolvedName = getDynamicAgentName(ag.id, ag.name);
+  const existing = officeState.agents.get(ag.id);
+  const normalizedAg = {
+    ...ag,
+    name: resolvedName,
+    role: ag.id === "autopilot" && existing?.role && !isInitialSnapshot ? existing.role : ag.role,
+  };
+  const st = String(normalizedAg.state || "IDLE").toUpperCase();
+  const prevTimer = officeState.idleResetTimers.get(normalizedAg.id);
   if (prevTimer) {
     clearTimeout(prevTimer);
-    officeState.idleResetTimers.delete(ag.id);
+    officeState.idleResetTimers.delete(normalizedAg.id);
   }
   // On initial page load, if a SUCCESS state is already > 12s old, show IDLE immediately
-  if (isInitialSnapshot && st === "SUCCESS" && ag.updated_at) {
-    const ageMs = Date.now() - Date.parse(ag.updated_at);
+  if (isInitialSnapshot && st === "SUCCESS" && normalizedAg.updated_at) {
+    const ageMs = Date.now() - Date.parse(normalizedAg.updated_at);
     if (Number.isFinite(ageMs) && ageMs > 12000) {
-      officeState.agents.set(ag.id, { ...ag, state: "IDLE", task: "Standby", symbol: "" });
+      officeState.agents.set(normalizedAg.id, { ...normalizedAg, state: "IDLE", task: "Standby", symbol: "" });
       return;
     }
   }
-  officeState.agents.set(ag.id, ag);
+  officeState.agents.set(normalizedAg.id, normalizedAg);
   if (st === "SUCCESS") {
-    scheduleAutoReturnToIdle(ag.id, 6000);
+    scheduleAutoReturnToIdle(normalizedAg.id, 6000);
   } else if (st === "WARNING") {
     const keepWarn =
-      (ag.id === "telegram_bot" && Number(ag.meta?.pending_approvals || 0) > 0) ||
-      (ag.id === "event_radar" && Number(ag.meta?.pending_count || 0) > 0);
+      (normalizedAg.id === "telegram_bot" && Number(normalizedAg.meta?.pending_approvals || 0) > 0) ||
+      (normalizedAg.id === "event_radar" && Number(normalizedAg.meta?.pending_count || 0) > 0);
     if (!keepWarn) {
-      scheduleAutoReturnToIdle(ag.id, 7500);
+      scheduleAutoReturnToIdle(normalizedAg.id, 7500);
     }
   }
 }
@@ -194,8 +215,8 @@ async function fetchLiveSnapshot() {
   }
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const data = await resp.json();
-  (data.agents || []).forEach((ag) => applyAgentUpdate(ag, { isInitialSnapshot: true }));
   officeState.system = data.system || {};
+  (data.agents || []).forEach((ag) => applyAgentUpdate(ag, { isInitialSnapshot: true }));
   if (Array.isArray(data.recent_events)) {
     officeState.events = data.recent_events.slice(0, 80);
   }
@@ -439,7 +460,7 @@ function renderLogs() {
     return `
       <div class="office-log-row">
         <span style="color:var(--office-muted);">${esc(fmtWibTime(ev.at))}</span>
-        <strong style="color:#e2e8f0;">${esc(ev.agent_name || ev.agent_id)}</strong>
+        <strong style="color:#e2e8f0;">${esc(getDynamicAgentName(ev.agent_id, ev.agent_name))}</strong>
         <span style="color:${color};font-weight:700;">${esc(st)}</span>
         <span>${esc(symTxt)}${esc(ev.task)}${detailTxt}</span>
       </div>

@@ -389,6 +389,8 @@ class ScanPipeline:
                         "error_message": scan_run.error_message if scan_run is not None else "Scan dihentikan oleh user.",
                     },
                 )
+                emit_agent_event("autopilot", "WARNING", "Scan dihentikan manual", symbol="", detail="Dihentikan oleh user")
+                emit_agent_event("analyzer", "IDLE", "Standby — scan dihentikan", symbol="", log_event=False)
                 if self._cancel_requested:
                     return summary
                 raise
@@ -450,11 +452,19 @@ class ScanPipeline:
                 )
                 return summary
             finally:
+                was_cancelled = self._cancel_requested
                 self.is_running = False
                 self.current_run_id = None
                 self._active_task = None
                 self._cancel_requested = False
                 self.current_progress = None
+                if not was_cancelled:
+                    from .agent_activity import agent_hub
+
+                    for aid in ("autopilot", "analyzer"):
+                        cur = next((a for a in agent_hub.snapshot()["agents"] if a["id"] == aid), None)
+                        if cur and cur.get("state") == "WORKING":
+                            emit_agent_event(aid, "IDLE", "Standby", symbol="", log_event=False)
                 db.close()
 
     async def _execute_cycle(
