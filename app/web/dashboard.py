@@ -380,9 +380,10 @@ async def _btc_radar_and_mover_loop() -> None:
                                 for r in opposing_rows
                             ]
 
+                            rev_cooldown_sec = float(rt_cfg.get("btc_reversal_cooldown_minutes", 30)) * 60.0
                             cooldown_ok = (
                                 _last_btc_reversal_dir != rev_dir
-                                or (now_mono - _last_btc_reversal_alert_mono) >= 1800.0
+                                or (now_mono - _last_btc_reversal_alert_mono) >= rev_cooldown_sec
                             )
                             if affected and cooldown_ok:
                                 alert_payload = {
@@ -1333,7 +1334,9 @@ def get_scanner_status(db: Session = Depends(get_db)):
         "invalidation_check_enabled": rt_cfg["invalidation_check_enabled"],
         "invalidation_check_interval_seconds": rt_cfg["invalidation_check_interval_seconds"],
         "bep_suggest_tp_pct": rt_cfg["bep_suggest_tp_pct"],
-        "last_btc_reversal_alert": get_active_btc_reversal_alert(),
+        "last_btc_reversal_alert": get_active_btc_reversal_alert(
+            max_age_seconds=float(rt_cfg.get("btc_reversal_alert_ttl_minutes", 45)) * 60.0
+        ),
         "mexc_base_url": rt_cfg["mexc_base_url"],
         "active_strategies": rt_cfg["active_strategies"],
         "active_provider": llm_cfg["provider"],
@@ -1706,6 +1709,10 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
         )
     if body.btc_reversal_pct_threshold is not None:
         _upsert_setting(db, "btc_reversal_pct_threshold", str(body.btc_reversal_pct_threshold))
+    if body.btc_reversal_alert_ttl_minutes is not None:
+        _upsert_setting(db, "btc_reversal_alert_ttl_minutes", str(body.btc_reversal_alert_ttl_minutes))
+    if body.btc_reversal_cooldown_minutes is not None:
+        _upsert_setting(db, "btc_reversal_cooldown_minutes", str(body.btc_reversal_cooldown_minutes))
     if body.btc_mover_auto_interval_minutes is not None:
         _upsert_setting(db, "btc_mover_auto_interval_minutes", str(body.btc_mover_auto_interval_minutes))
 
@@ -4903,7 +4910,9 @@ def get_agents_live_state(db: Session = Depends(get_db)):
         )
     )
     radar_status = event_radar.get_status(active=radar_active)
-    btc_alert = get_active_btc_reversal_alert()
+    btc_alert = get_active_btc_reversal_alert(
+        max_age_seconds=float(rt_cfg.get("btc_reversal_alert_ttl_minutes", 45)) * 60.0
+    )
 
     for ag in snap["agents"]:
         aid = ag["id"]

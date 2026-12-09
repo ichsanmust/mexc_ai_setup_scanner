@@ -1263,6 +1263,20 @@
                     </label>
                     <input id="cfg-btc-mover-auto-interval" type="number" min="0" max="240" value="15" />
                   </div>
+                  <div>
+                    <label for="cfg-btc-reversal-alert-ttl">
+                      Durasi Alert BTC Reversal (Menit)
+                      <button type="button" class="info-btn" data-info-title="Durasi Alert BTC Reversal (TTL)" data-info="Lama peringatan BTC Balik Arah (BTC_SHOCK) tetap aktif di banner Scanner, Live AI Office, Entry Agent, dan Position Manager sebelum otomatis hilang (5–240 menit, default 45 menit). Tetap bisa dihapus manual kapan saja lewat tombol tutup di banner.">i</button>
+                    </label>
+                    <input id="cfg-btc-reversal-alert-ttl" type="number" min="5" max="240" value="45" />
+                  </div>
+                  <div>
+                    <label for="cfg-btc-reversal-cooldown">
+                      Cooldown Alert BTC (Menit)
+                      <button type="button" class="info-btn" data-info-title="Cooldown Kirim Ulang BTC Reversal" data-info="Jeda minimal (5–240 menit, default 30 menit) sebelum bot boleh mengirim ulang peringatan BTC Balik Arah untuk arah yang sama (anti-spam Telegram). Jika BTC berbalik ke arah sebaliknya, alert tetap bisa langsung dikirim.">i</button>
+                    </label>
+                    <input id="cfg-btc-reversal-cooldown" type="number" min="5" max="240" value="30" />
+                  </div>
                 </div>
               </div>
             </div>

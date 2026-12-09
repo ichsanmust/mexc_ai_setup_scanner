@@ -292,7 +292,7 @@ async def notify_btc_reversal(
     if ok:
         emit_agent_event(
             "telegram_bot",
-            "ALERT",
+            "SUCCESS",
             f"Kirim Alert BTC Reversal {direction}",
             symbol="BTC_USDT",
             detail=f"Move {move_pct:+.2f}%",

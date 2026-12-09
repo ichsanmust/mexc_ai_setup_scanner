@@ -192,8 +192,9 @@ def _collect_macro_context(db: Session, features_snapshot: Optional[dict[str, An
     try:
         from ..web import dashboard as dash_mod
 
+        ttl_sec = float(resolve_runtime_settings(db).get("btc_reversal_alert_ttl_minutes", 45)) * 60.0
         getter = getattr(dash_mod, "get_active_btc_reversal_alert", None)
-        live_alert = getter() if callable(getter) else None
+        live_alert = getter(max_age_seconds=ttl_sec) if callable(getter) else None
         if isinstance(live_alert, dict) and live_alert.get("direction"):
             macro["live_btc_reversal_alert"] = live_alert
             if "btc_market_mover" in macro and not macro["btc_market_mover"].get("reversal_alert"):

@@ -4909,6 +4909,10 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   if (btcThrEl) btcThrEl.value = scannerCfg.btc_reversal_pct_threshold ?? 1.0;
   const btcMoverIntEl = document.getElementById("cfg-btc-mover-auto-interval");
   if (btcMoverIntEl) btcMoverIntEl.value = scannerCfg.btc_mover_auto_interval_minutes ?? 15;
+  const btcAlertTtlEl = document.getElementById("cfg-btc-reversal-alert-ttl");
+  if (btcAlertTtlEl) btcAlertTtlEl.value = scannerCfg.btc_reversal_alert_ttl_minutes ?? 45;
+  const btcRevCdEl = document.getElementById("cfg-btc-reversal-cooldown");
+  if (btcRevCdEl) btcRevCdEl.value = scannerCfg.btc_reversal_cooldown_minutes ?? 30;
   const riskSel = document.getElementById("cfg-risk-profile");
   if (riskSel) {
     riskSel.value = scannerCfg.risk_profile || "CONSERVATIVE";
@@ -5563,6 +5567,8 @@ async function saveScannerSettings() {
     ai_critic_enabled: document.getElementById("cfg-ai-critic-enabled")?.checked ?? false,
     btc_reversal_guard_enabled: document.getElementById("cfg-btc-reversal-guard-enabled")?.checked ?? true,
     btc_reversal_pct_threshold: parseNumField("cfg-btc-reversal-pct-threshold"),
+    btc_reversal_alert_ttl_minutes: parseNumField("cfg-btc-reversal-alert-ttl"),
+    btc_reversal_cooldown_minutes: parseNumField("cfg-btc-reversal-cooldown"),
     btc_mover_auto_interval_minutes: parseNumField("cfg-btc-mover-auto-interval"),
     min_atr_pct: parseNumField("cfg-min-atr"),
     max_atr_pct: parseNumField("cfg-max-atr"),

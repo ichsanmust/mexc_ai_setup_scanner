@@ -40,18 +40,21 @@ def clear_scheduler_trigger_cache() -> None:
 
 
 def _get_active_btc_reversal_direction(db: Session) -> Optional[str]:
-    # 1. Check live in-memory BTC Intraday Reversal Radar alert (strictly TTL-gated 45 min!)
+    from ..core.runtime_settings import resolve_runtime_settings
+
+    ttl_sec = float(resolve_runtime_settings(db).get("btc_reversal_alert_ttl_minutes", 45)) * 60.0
+    # 1. Check live in-memory BTC Intraday Reversal Radar alert (strictly TTL-gated by user setting!)
     try:
         from ..web import dashboard as dash_mod
 
         getter = getattr(dash_mod, "get_active_btc_reversal_alert", None)
-        live_alert = getter() if callable(getter) else None
+        live_alert = getter(max_age_seconds=ttl_sec) if callable(getter) else None
         if isinstance(live_alert, dict) and live_alert.get("direction"):
             return str(live_alert["direction"]).strip().upper()
     except Exception:
         pass
 
-    # 2. Fallback to persisted latest_btc_market_mover JSON in AppSetting ONLY if fresh (<= 45 min)
+    # 2. Fallback to persisted latest_btc_market_mover JSON in AppSetting ONLY if fresh (<= ttl_sec)
     row = db.query(AppSetting).filter(AppSetting.key == LATEST_BTC_MOVER_KEY).first()
     if not row or not row.value:
         return None
@@ -62,7 +65,7 @@ def _get_active_btc_reversal_direction(db: Session) -> Optional[str]:
         upd_str = data.get("updated_at")
         if upd_str:
             upd_dt = datetime.fromisoformat(str(upd_str).replace("Z", "+00:00")).replace(tzinfo=None)
-            if (utcnow() - upd_dt).total_seconds() > 2700.0:
+            if (utcnow() - upd_dt).total_seconds() > ttl_sec:
                 return None
         alert = data.get("reversal_alert")
         if isinstance(alert, dict) and alert.get("direction"):
