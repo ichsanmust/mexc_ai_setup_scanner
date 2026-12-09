@@ -3251,7 +3251,7 @@ function renderPositionOverlay() {
         if (yBep !== null) {
           extraHandlesHtml += `
             <div class="pos-handle pos-handle-slbep" style="top:${yBep - topY}px;">
-              <span class="pos-label pos-label-slbep">${esc(pos.slBepLabel || "SL-BEP")} ${formatPositionPrice(pos.slBep)}</span>
+              <span class="pos-label pos-label-slbep">${escapeHtml(pos.slBepLabel || "SL-BEP")} ${formatPositionPrice(pos.slBep)}</span>
             </div>`;
         }
       }
