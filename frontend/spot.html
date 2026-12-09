@@ -207,6 +207,10 @@
     .spot-chart-loading.hidden {
       display: none;
     }
+    #spot-chart-container.is-ring-clickable,
+    #spot-chart-container.is-ring-clickable * {
+      cursor: pointer !important;
+    }
     .spot-chart-tooltip {
       position: absolute;
       z-index: 25;
@@ -222,6 +226,47 @@
       line-height: 1.45;
       color: var(--text);
       font-variant-numeric: tabular-nums;
+    }
+    .spot-chart-tooltip.is-pinned {
+      pointer-events: auto;
+      border-color: var(--accent);
+      box-shadow: var(--shadow-lg, var(--shadow-md));
+    }
+    .spot-tt-pinbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin: -2px 0 6px;
+      padding-bottom: 5px;
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .spot-tt-close {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1;
+      padding: 0 3px;
+      cursor: pointer;
+      border-radius: 4px;
+    }
+    .spot-tt-close:hover {
+      color: var(--text);
+      background: var(--panel-hover);
+    }
+    .spot-tt-hint {
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 10.5px;
+      color: var(--muted);
+      text-align: center;
     }
     .spot-chart-tooltip.hidden {
       display: none;
@@ -243,7 +288,7 @@
       background: transparent;
       box-sizing: border-box;
       pointer-events: none;
-      transition: transform 0.12s ease;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
     }
     .spot-tx-ring.is-buy {
       border: 2px solid #2563eb;
@@ -254,7 +299,19 @@
       box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.25);
     }
     .spot-tx-ring.is-hovered {
-      transform: scale(1.22);
+      transform: scale(1.3);
+    }
+    .spot-tx-ring.is-buy.is-hovered,
+    .spot-tx-ring.is-buy.is-pinned {
+      box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.24);
+    }
+    .spot-tx-ring.is-sell.is-hovered,
+    .spot-tx-ring.is-sell.is-pinned {
+      box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.26);
+    }
+    .spot-tx-ring.is-pinned {
+      transform: scale(1.38);
+      border-width: 2.5px;
     }
     .spot-tt-item + .spot-tt-item {
       margin-top: 8px;
@@ -1000,6 +1057,6 @@
   </div>
 
   <div id="spot-toast" class="spot-toast"></div>
-  <script src="/static/spot.js?v=20261207j"></script>
+  <script src="/static/spot.js?v=20261210a"></script>
 </body>
 </html>

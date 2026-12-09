@@ -28,10 +28,14 @@ const spotState = {
   chartAbortController: null,
   markerTxByTime: new Map(),
   ringPoints: [],
+  renderedRings: [],
   hoveredCandleTime: null,
+  pinnedCandleTime: null,
   ringRafPending: false,
   resizeObserver: null,
 };
+
+const SPOT_RING_HIT_RADIUS_PX = 24;
 
 function getAuthToken() {
   return localStorage.getItem(AUTH_TOKEN_KEY) || "";
@@ -588,64 +592,92 @@ function initSpotChart() {
   spotState.chart = chart;
   spotState.candleSeries = candleSeries;
 
-  // Hover tooltip for hollow blue/orange ring markers on candles
-  const tooltipEl = document.getElementById("spot-chart-tooltip");
+  // Hover & click tooltip for hollow blue/orange ring markers on candles
   chart.subscribeCrosshairMove((param) => {
-    if (!tooltipEl) return;
-    if (!param || !param.time || !param.point || param.point.x < 0 || param.point.y < 0) {
-      tooltipEl.classList.add("hidden");
+    if (!param || !param.point || param.point.x < 0 || param.point.y < 0) {
+      setChartRingCursor(false);
       if (spotState.hoveredCandleTime !== null) {
         spotState.hoveredCandleTime = null;
         scheduleRenderRingOverlay();
       }
-      return;
-    }
-    const hoverTime = Number(param.time);
-    const txList = spotState.markerTxByTime.get(hoverTime);
-    if (!txList || !txList.length) {
-      tooltipEl.classList.add("hidden");
-      if (spotState.hoveredCandleTime !== null) {
-        spotState.hoveredCandleTime = null;
-        scheduleRenderRingOverlay();
+      if (spotState.pinnedCandleTime === null) {
+        hideSpotTooltip();
       }
       return;
     }
-    if (spotState.hoveredCandleTime !== hoverTime) {
-      spotState.hoveredCandleTime = hoverTime;
+
+    const nearestRing = findNearestRenderedRing(param.point.x, param.point.y);
+    const paramTime = param.time !== undefined && param.time !== null ? Number(param.time) : null;
+    const hasExactCandleTx = paramTime !== null && spotState.markerTxByTime.has(paramTime);
+    const activeTime = nearestRing ? nearestRing.time : hasExactCandleTx ? paramTime : null;
+
+    setChartRingCursor(Boolean(nearestRing));
+
+    if (spotState.hoveredCandleTime !== activeTime) {
+      spotState.hoveredCandleTime = activeTime;
       scheduleRenderRingOverlay();
     }
 
-    tooltipEl.innerHTML = txList
-      .map((tx) => {
-        const isBuy = String(tx.side).toUpperCase() === "BUY";
-        const badge = isBuy ? `<span class="badge-buy">BUY</span>` : `<span class="badge-sell">SELL</span>`;
-        const feeLine = Number(tx.fee_idr) > 0
-          ? `<div class="spot-tt-row"><span class="spot-tt-lbl">Fee</span><span>${fmtIdr(tx.fee_idr)}</span></div>`
-          : "";
-        const noteLine = tx.notes ? `<div class="spot-tt-note">"${escapeHtml(tx.notes)}"</div>` : "";
-        return `<div class="spot-tt-item">
-          <div class="spot-tt-head">${badge}<span class="spot-tt-time">${escapeHtml(fmtWibDateTime(tx.executed_at))}</span></div>
-          <div class="spot-tt-row"><span class="spot-tt-lbl">Harga</span><strong>${fmtIdr(tx.price_idr)}</strong></div>
-          <div class="spot-tt-row"><span class="spot-tt-lbl">Total</span><strong>${fmtIdr(tx.total_idr)}</strong></div>
-          <div class="spot-tt-row"><span class="spot-tt-lbl">Qty</span><span>${fmtQty(tx.quantity)} ${escapeHtml(tx.base_asset)}</span></div>
-          ${feeLine}
-          ${noteLine}
-        </div>`;
-      })
-      .join("");
+    if (spotState.pinnedCandleTime !== null) {
+      return;
+    }
 
-    tooltipEl.classList.remove("hidden");
-    const cWidth = container.clientWidth || 600;
-    const cHeight = container.clientHeight || 430;
-    const ttW = tooltipEl.offsetWidth || 240;
-    const ttH = tooltipEl.offsetHeight || 110;
-    let left = param.point.x + 16;
-    if (left + ttW > cWidth - 8) left = Math.max(8, param.point.x - ttW - 16);
-    let top = param.point.y - ttH / 2;
-    if (top < 8) top = 8;
-    if (top + ttH > cHeight - 8) top = Math.max(8, cHeight - ttH - 8);
-    tooltipEl.style.left = `${Math.round(left)}px`;
-    tooltipEl.style.top = `${Math.round(top)}px`;
+    if (activeTime === null) {
+      hideSpotTooltip();
+      return;
+    }
+
+    const anchorX = nearestRing ? nearestRing.x : param.point.x;
+    const anchorY = nearestRing ? nearestRing.y : param.point.y;
+    renderSpotTooltipForTime(activeTime, anchorX, anchorY, false);
+  });
+
+  // Click on/near a ring to pin/unpin its detail tooltip (ignoring chart pan drags)
+  let pointerDownPos = null;
+  container.addEventListener("pointerdown", (e) => {
+    if (e.target && e.target.closest("#spot-chart-tooltip")) return;
+    pointerDownPos = { x: e.clientX, y: e.clientY };
+  }, { passive: true });
+
+  container.addEventListener("click", (e) => {
+    if (e.target && e.target.closest("#spot-chart-tooltip")) return;
+    if (pointerDownPos) {
+      const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+      pointerDownPos = null;
+      if (moved > 6) return;
+    }
+    const rect = container.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const hit = findNearestRenderedRing(px, py);
+    if (hit) {
+      if (spotState.pinnedCandleTime === hit.time) {
+        unpinSpotTooltip();
+      } else {
+        spotState.pinnedCandleTime = hit.time;
+        renderSpotTooltipForTime(hit.time, hit.x, hit.y, true);
+        scheduleRenderRingOverlay();
+      }
+    } else if (spotState.pinnedCandleTime !== null) {
+      unpinSpotTooltip();
+    }
+  });
+
+  container.addEventListener("pointerleave", () => {
+    setChartRingCursor(false);
+    if (spotState.hoveredCandleTime !== null) {
+      spotState.hoveredCandleTime = null;
+      scheduleRenderRingOverlay();
+    }
+    if (spotState.pinnedCandleTime === null) {
+      hideSpotTooltip();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && spotState.pinnedCandleTime !== null) {
+      unpinSpotTooltip();
+    }
   });
 
   // Keep hollow rings synced on pan/zoom/resize
@@ -672,6 +704,106 @@ function initSpotChart() {
   spotState.resizeObserver = ro;
 }
 
+function findNearestRenderedRing(px, py, maxRadius = SPOT_RING_HIT_RADIUS_PX) {
+  let best = null;
+  let bestDist = maxRadius;
+  for (const r of spotState.renderedRings || []) {
+    const d = Math.hypot(px - r.x, py - r.y);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = r;
+    }
+  }
+  return best;
+}
+
+function setChartRingCursor(isClickable) {
+  const container = document.getElementById("spot-chart-container");
+  if (!container) return;
+  container.classList.toggle("is-ring-clickable", Boolean(isClickable));
+}
+
+function hideSpotTooltip() {
+  const tooltipEl = document.getElementById("spot-chart-tooltip");
+  if (!tooltipEl) return;
+  tooltipEl.classList.add("hidden");
+  tooltipEl.classList.remove("is-pinned");
+}
+
+function positionSpotTooltip(anchorX, anchorY) {
+  const tooltipEl = document.getElementById("spot-chart-tooltip");
+  const container = document.getElementById("spot-chart-container");
+  if (!tooltipEl || !container || tooltipEl.classList.contains("hidden")) return;
+  const cWidth = container.clientWidth || 600;
+  const cHeight = container.clientHeight || 430;
+  const ttW = tooltipEl.offsetWidth || 240;
+  const ttH = tooltipEl.offsetHeight || 110;
+  let left = anchorX + 18;
+  if (left + ttW > cWidth - 8) left = Math.max(8, anchorX - ttW - 18);
+  let top = anchorY - ttH / 2;
+  if (top < 8) top = 8;
+  if (top + ttH > cHeight - 8) top = Math.max(8, cHeight - ttH - 8);
+  tooltipEl.style.left = `${Math.round(left)}px`;
+  tooltipEl.style.top = `${Math.round(top)}px`;
+}
+
+function renderSpotTooltipForTime(candleTime, anchorX, anchorY, isPinned = false) {
+  const tooltipEl = document.getElementById("spot-chart-tooltip");
+  const container = document.getElementById("spot-chart-container");
+  if (!tooltipEl || !container) return;
+  const txList = spotState.markerTxByTime.get(Number(candleTime));
+  if (!txList || !txList.length) {
+    hideSpotTooltip();
+    return;
+  }
+
+  const pinBar = isPinned
+    ? `<div class="spot-tt-pinbar"><span>Detail terkunci</span><button type="button" class="spot-tt-close" data-spot-tt-close aria-label="Tutup detail">&times;</button></div>`
+    : "";
+  const hintBar = !isPinned
+    ? `<div class="spot-tt-hint">Klik titik untuk kunci detail</div>`
+    : "";
+
+  const itemsHtml = txList
+    .map((tx) => {
+      const isBuy = String(tx.side).toUpperCase() === "BUY";
+      const badge = isBuy ? `<span class="badge-buy">BUY</span>` : `<span class="badge-sell">SELL</span>`;
+      const feeLine = Number(tx.fee_idr) > 0
+        ? `<div class="spot-tt-row"><span class="spot-tt-lbl">Fee</span><span>${fmtIdr(tx.fee_idr)}</span></div>`
+        : "";
+      const noteLine = tx.notes ? `<div class="spot-tt-note">"${escapeHtml(tx.notes)}"</div>` : "";
+      return `<div class="spot-tt-item">
+        <div class="spot-tt-head">${badge}<span class="spot-tt-time">${escapeHtml(fmtWibDateTime(tx.executed_at))}</span></div>
+        <div class="spot-tt-row"><span class="spot-tt-lbl">Harga</span><strong>${fmtIdr(tx.price_idr)}</strong></div>
+        <div class="spot-tt-row"><span class="spot-tt-lbl">Total</span><strong>${fmtIdr(tx.total_idr)}</strong></div>
+        <div class="spot-tt-row"><span class="spot-tt-lbl">Qty</span><span>${fmtQty(tx.quantity)} ${escapeHtml(tx.base_asset)}</span></div>
+        ${feeLine}
+        ${noteLine}
+      </div>`;
+    })
+    .join("");
+
+  tooltipEl.innerHTML = `${pinBar}${itemsHtml}${hintBar}`;
+  tooltipEl.classList.toggle("is-pinned", Boolean(isPinned));
+  tooltipEl.classList.remove("hidden");
+
+  if (isPinned) {
+    tooltipEl.querySelector("[data-spot-tt-close]")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      unpinSpotTooltip();
+    });
+  }
+
+  positionSpotTooltip(anchorX, anchorY);
+}
+
+function unpinSpotTooltip() {
+  if (spotState.pinnedCandleTime === null) return;
+  spotState.pinnedCandleTime = null;
+  hideSpotTooltip();
+  scheduleRenderRingOverlay();
+}
+
 function scheduleRenderRingOverlay() {
   if (spotState.ringRafPending) return;
   spotState.ringRafPending = true;
@@ -687,6 +819,7 @@ function renderRingOverlay() {
   if (!layer || !container || !spotState.chart || !spotState.candleSeries) return;
   const points = spotState.ringPoints || [];
   if (!points.length) {
+    spotState.renderedRings = [];
     layer.innerHTML = "";
     return;
   }
@@ -695,17 +828,35 @@ function renderRingOverlay() {
   const plotW = Math.max(0, (container.clientWidth || 0) - 68);
   const plotH = Math.max(0, (container.clientHeight || 0) - 28);
   const html = [];
+  const rendered = [];
 
   for (const pt of points) {
     const x = timeScale.timeToCoordinate(pt.time);
     const y = spotState.candleSeries.priceToCoordinate(pt.price);
     if (x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) continue;
     if (x < 0 || x > plotW || y < 0 || y > plotH) continue;
+    rendered.push({ x, y, time: pt.time, price: pt.price, side: pt.side });
     const cls = pt.side === "BUY" ? "is-buy" : "is-sell";
     const hov = spotState.hoveredCandleTime === pt.time ? " is-hovered" : "";
-    html.push(`<div class="spot-tx-ring ${cls}${hov}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;"></div>`);
+    const pin = spotState.pinnedCandleTime === pt.time ? " is-pinned" : "";
+    html.push(`<div class="spot-tx-ring ${cls}${hov}${pin}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;"></div>`);
   }
+  spotState.renderedRings = rendered;
   layer.innerHTML = html.join("");
+
+  if (spotState.pinnedCandleTime !== null) {
+    const pinnedRing = rendered.find((r) => r.time === spotState.pinnedCandleTime);
+    const tooltipEl = document.getElementById("spot-chart-tooltip");
+    if (pinnedRing) {
+      if (tooltipEl && tooltipEl.classList.contains("hidden")) {
+        renderSpotTooltipForTime(pinnedRing.time, pinnedRing.x, pinnedRing.y, true);
+      } else {
+        positionSpotTooltip(pinnedRing.x, pinnedRing.y);
+      }
+    } else {
+      hideSpotTooltip();
+    }
+  }
 }
 
 function snapTimestampToCandle(txSec, candles) {
@@ -816,7 +967,11 @@ async function loadSpotChart() {
     }
     spotState.markerTxByTime = txByTime;
     spotState.ringPoints = ringPoints;
+    spotState.renderedRings = [];
     spotState.hoveredCandleTime = null;
+    spotState.pinnedCandleTime = null;
+    setChartRingCursor(false);
+    hideSpotTooltip();
     spotState.candleSeries.setMarkers([]);
     if (candles.length) {
       try {
