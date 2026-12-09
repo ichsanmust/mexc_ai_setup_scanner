@@ -683,8 +683,8 @@ function renderPaperPositions(items) {
     const realizedRoiHtml = (st === "PARTIAL" || isClosedPos)
       ? ` ${fmtRoiPct(p.realized_pnl_usdt, initialMargin, isClosedPos)}`
       : "";
-    const initMarginNote = (st === "PARTIAL" || isClosedPos) && initialMargin > 0
-      ? ` • Init: $${initialMargin.toFixed(4)}`
+    const initMarginHtml = initialMargin > 0
+      ? ` <small style="color:var(--muted);">(Awal: $${initialMargin.toFixed(4)})</small>`
       : "";
     const etype = esc(p.entry_type || "LIMIT");
     const symEsc = esc(p.symbol);
@@ -717,8 +717,8 @@ function renderPaperPositions(items) {
         <td><span class="badge-pill ${p.direction === "LONG" ? "badge-ok" : "badge-err"}">${esc(p.direction)}</span></td>
         <td>${esc(p.status)}${p.close_reason ? `<br/><small style="color:var(--muted);">${esc(p.close_reason)}</small>` : ""}</td>
         <td style="white-space:nowrap;">
-          Margin: <b>$${margin.toFixed(4)}</b><br/>
-          <small style="color:var(--muted);">Risk: $${risk.toFixed(4)} • Qty: ${qty >= 10 ? qty.toFixed(2) : qty.toFixed(4)}${initMarginNote}</small>
+          Margin: <b>$${margin.toFixed(4)}</b>${initMarginHtml}<br/>
+          <small style="color:var(--muted);">Risk: $${risk.toFixed(4)} • Qty: ${qty >= 10 ? qty.toFixed(2) : qty.toFixed(4)}</small>
         </td>
         <td style="white-space:nowrap;">
           <span style="color:#60a5fa;font-weight:600;">E: ${entryTxt}</span><br/>
