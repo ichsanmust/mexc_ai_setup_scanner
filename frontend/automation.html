@@ -376,8 +376,16 @@
       </div>
     </section>
 
+    <!-- Collapsible Toggle for Paper Performance Comparison & What-If -->
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+      <button id="btnToggleEvalSection" class="btn btn-secondary" type="button" aria-expanded="true" style="display:inline-flex;align-items:center;gap:6px;">
+        <span id="evalToggleCaret">▾</span>
+        <span id="evalToggleLabel">Sembunyikan Evaluasi Performa Paper (AI-Managed vs Static TP/SL)</span>
+      </button>
+    </div>
+
     <!-- Paper Performance Comparison & What-If Counterfactual (Full Width, Symmetrical Card) -->
-    <section class="auto-card">
+    <section id="autoEvalSection" class="auto-card">
       <h3>
         <span>📊 Evaluasi Performa Paper: AI-Managed vs Static TP/SL</span>
         <button id="btnRunCounterfactual" class="btn btn-secondary" type="button" title="Simulasikan perbandingan apel-ke-apel: hasil aktual AI vs andaikan trade yang sama dibiarkan ke SL/TP awal">🔬 Hitung Simulasi What-If</button>
@@ -666,6 +674,6 @@
   </div>
 
   <div id="autoToast" class="auto-toast"></div>
-  <script src="/static/automation.js?v=20261210a"></script>
+  <script src="/static/automation.js?v=20261210b"></script>
 </body>
 </html>

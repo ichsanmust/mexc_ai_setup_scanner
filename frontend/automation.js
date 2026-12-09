@@ -1645,6 +1645,31 @@ async function init() {
     applyConfigCollapse(sec ? !sec.classList.contains("hidden") : false);
   });
 
+  // Collapsible Evaluasi Performa Paper section (persisted in localStorage)
+  const EVAL_COLLAPSE_KEY = "mexc_auto_eval_collapsed";
+  const applyEvalCollapse = (collapsed) => {
+    const sec = document.getElementById("autoEvalSection");
+    const btn = document.getElementById("btnToggleEvalSection");
+    const caret = document.getElementById("evalToggleCaret");
+    const label = document.getElementById("evalToggleLabel");
+    if (sec) sec.classList.toggle("hidden", collapsed);
+    if (btn) btn.setAttribute("aria-expanded", String(!collapsed));
+    if (caret) caret.textContent = collapsed ? "▸" : "▾";
+    if (label) {
+      label.textContent = collapsed
+        ? "Tampilkan Evaluasi Performa Paper (AI-Managed vs Static TP/SL)"
+        : "Sembunyikan Evaluasi Performa Paper (AI-Managed vs Static TP/SL)";
+    }
+    try { localStorage.setItem(EVAL_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch (_) {}
+  };
+  let savedEvalCollapsed = false;
+  try { savedEvalCollapsed = localStorage.getItem(EVAL_COLLAPSE_KEY) === "1"; } catch (_) {}
+  applyEvalCollapse(savedEvalCollapsed);
+  document.getElementById("btnToggleEvalSection")?.addEventListener("click", () => {
+    const sec = document.getElementById("autoEvalSection");
+    applyEvalCollapse(sec ? !sec.classList.contains("hidden") : false);
+  });
+
   // Interactive (i) info buttons for Automation settings
   const infoBox = document.getElementById("autoFieldInfoBox");
   const infoTitle = document.getElementById("autoFieldInfoTitle");
