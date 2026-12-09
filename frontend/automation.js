@@ -1307,14 +1307,26 @@ async function _loadAuditChart() {
 }
 
 window.openPositionAuditChart = async function (positionId, symbol = "") {
+  const sym = String(symbol || "").trim().toUpperCase();
   auditChartState.positionId = positionId;
-  auditChartState.symbol = symbol;
+  auditChartState.symbol = sym;
+
+  // Also auto-filter AI Decision Audit Feed strictly to this position (same as clicking pair link)
+  activeDecisionPositionFilter = { positionId: `paper:${positionId}`, id: positionId, symbol: sym };
+  renderActivePosFilterChip();
+  const symInput = document.getElementById("filterDecisionSymbol");
+  if (symInput) symInput.value = "";
+  pagerState.decisions.page = 1;
+
   const card = document.getElementById("auditChartCard");
   if (card) {
     card.style.display = "flex";
     card.scrollIntoView({ behavior: "smooth", block: "start" });
   }
-  await _loadAuditChart();
+  await Promise.all([
+    _loadAuditChart(),
+    loadDecisionsOnly().catch(() => {}),
+  ]);
 };
 
 window.cancelPaperOrder = async function (positionId, symbol = "") {
