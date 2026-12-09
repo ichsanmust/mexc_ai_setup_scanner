@@ -24,6 +24,7 @@ const spotState = {
   avgBuyLine: null,
   simAvgLine: null,
   chartData: null,
+  chartLoadSeq: 0,
   markerTxByTime: new Map(),
   ringPoints: [],
   hoveredCandleTime: null,
@@ -483,18 +484,55 @@ function createSpotMainSeries(chart) {
   });
 }
 
-function setSpotSeriesCandles(candles) {
+function normalizeSpotCandles(rawCandles) {
+  if (!Array.isArray(rawCandles) || !rawCandles.length) return [];
+  const byTime = new Map();
+  for (const c of rawCandles) {
+    if (!c) continue;
+    const t = Number(c.time);
+    const o = Number(c.open);
+    const h = Number(c.high);
+    const l = Number(c.low);
+    const cl = Number(c.close);
+    if (!Number.isFinite(t) || !Number.isFinite(o) || !Number.isFinite(h) || !Number.isFinite(l) || !Number.isFinite(cl)) {
+      continue;
+    }
+    byTime.set(t, { time: t, open: o, high: h, low: l, close: cl });
+  }
+  return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+}
+
+function getSpotPriceFormat(candles, qMode) {
+  const samplePx = candles.length ? Math.abs(Number(candles[candles.length - 1].close || 0)) : 0;
+  if (qMode === "USDT") {
+    if (samplePx > 0 && samplePx < 0.01) return { type: "price", precision: 6, minMove: 0.000001 };
+    if (samplePx > 0 && samplePx < 1) return { type: "price", precision: 4, minMove: 0.0001 };
+    if (samplePx > 0 && samplePx < 100) return { type: "price", precision: 3, minMove: 0.001 };
+    return { type: "price", precision: 2, minMove: 0.01 };
+  }
+  if (samplePx >= 1000) return { type: "price", precision: 0, minMove: 1 };
+  return { type: "price", precision: 2, minMove: 0.01 };
+}
+
+function setSpotSeriesCandles(candles, qMode = spotState.quoteMode) {
   if (!spotState.candleSeries) return;
+  const clean = normalizeSpotCandles(candles);
+  try {
+    spotState.candleSeries.applyOptions({ priceFormat: getSpotPriceFormat(clean, qMode) });
+  } catch (_) {}
   if (spotState.chartStyle === "line") {
     spotState.candleSeries.setData(
-      candles.map((c) => ({
+      clean.map((c) => ({
         time: c.time,
         value: Number(c.close),
       }))
     );
   } else {
-    spotState.candleSeries.setData(candles);
+    spotState.candleSeries.setData(clean);
   }
+  try {
+    spotState.chart?.priceScale("right")?.applyOptions({ autoScale: true });
+  } catch (_) {}
 }
 
 function rebuildSpotSeriesForStyle() {
@@ -509,8 +547,8 @@ function rebuildSpotSeriesForStyle() {
   }
   spotState.candleSeries = createSpotMainSeries(spotState.chart);
   if (spotState.chartData) {
-    const candles = Array.isArray(spotState.chartData.candles) ? spotState.chartData.candles : [];
-    setSpotSeriesCandles(candles);
+    const candles = normalizeSpotCandles(spotState.chartData.candles);
+    setSpotSeriesCandles(candles, spotState.quoteMode);
     if (spotState.chartData.avg_buy_price && Number(spotState.chartData.avg_buy_price) > 0) {
       spotState.avgBuyLine = spotState.candleSeries.createPriceLine({
         price: Number(spotState.chartData.avg_buy_price),
@@ -521,7 +559,7 @@ function rebuildSpotSeriesForStyle() {
         title: "AVG BUY",
       });
     }
-    updateSimulation();
+    updateDcaSimulation();
     scheduleRenderRingOverlay();
   }
 }
@@ -694,6 +732,7 @@ function setChartLoading(isLoading, label = "Memuat chart...") {
 
 async function loadSpotChart() {
   initSpotChart();
+  const reqSeq = ++spotState.chartLoadSeq;
   const sym = spotState.selectedSymbol;
   const qMode = spotState.quoteMode;
   const res = spotState.resolution;
@@ -707,22 +746,25 @@ async function loadSpotChart() {
     const data = await spotApi(
       `/api/spot/chart?symbol=${encodeURIComponent(sym)}&resolution=${encodeURIComponent(res)}&quote_mode=${encodeURIComponent(qMode)}`
     );
+    // Discard stale response if user switched IDR/USDT, symbol, or timeframe mid-flight
+    if (reqSeq !== spotState.chartLoadSeq) return;
     spotState.chartData = data;
 
-    const candles = Array.isArray(data.candles) ? data.candles : [];
+    const candles = normalizeSpotCandles(data.candles);
     const isIntraday = !["1D", "3D", "1W"].includes(res);
     spotState.chart.timeScale().applyOptions({ timeVisible: isIntraday, secondsVisible: false });
-    setSpotSeriesCandles(candles);
 
-    // Clear old price lines
+    // Clear old price lines BEFORE setting new candles so IDR price lines never squash USDT Y-axis scale
     if (spotState.avgBuyLine) {
-      spotState.candleSeries.removePriceLine(spotState.avgBuyLine);
+      try { spotState.candleSeries.removePriceLine(spotState.avgBuyLine); } catch (_) {}
       spotState.avgBuyLine = null;
     }
     if (spotState.simAvgLine) {
-      spotState.candleSeries.removePriceLine(spotState.simAvgLine);
+      try { spotState.candleSeries.removePriceLine(spotState.simAvgLine); } catch (_) {}
       spotState.simAvgLine = null;
     }
+
+    setSpotSeriesCandles(candles, qMode);
 
     // Draw Avg Buy horizontal line
     if (data.avg_buy_price && Number(data.avg_buy_price) > 0) {
@@ -795,10 +837,13 @@ async function loadSpotChart() {
 
     updateDcaSimulation();
   } catch (err) {
+    if (reqSeq !== spotState.chartLoadSeq) return;
     document.getElementById("meta-live").textContent = "-";
     showSpotToast(`Gagal memuat chart: ${err.message}`, true);
   } finally {
-    setChartLoading(false);
+    if (reqSeq === spotState.chartLoadSeq) {
+      setChartLoading(false);
+    }
   }
 }
 
