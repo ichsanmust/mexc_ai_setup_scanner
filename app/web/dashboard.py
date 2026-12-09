@@ -4875,6 +4875,25 @@ def get_agents_live_state(db: Session = Depends(get_db)):
     pm_crit_llm = resolve_agent_llm_config(db, "position_manager", cfg=auto_cfg)
     pm_rout_llm = resolve_agent_llm_config(db, "position_manager_routine", cfg=auto_cfg)
 
+    def _fmt_pm(prov: Optional[str], mid: Optional[str]) -> str:
+        p = str(prov or "").strip()
+        m = str(mid or "").strip()
+        if p and m:
+            return f"{p} / {m}"
+        return m or p or "-"
+
+    active_model_label = _fmt_pm(llm_active.get("provider"), llm_active.get("model_id"))
+    triage_mid = str(rt_cfg.get("autopilot_triage_model_id") or "").strip()
+    if triage_mid:
+        triage_row = db.query(AIModel).filter(AIModel.model_id == triage_mid).first()
+        triage_prov = triage_row.provider if triage_row else llm_active.get("provider")
+        triage_model_label = _fmt_pm(triage_prov, triage_mid)
+    else:
+        triage_model_label = active_model_label
+    entry_model_label = _fmt_pm(entry_llm.get("provider"), entry_llm.get("model_id"))
+    pm_crit_model_label = _fmt_pm(pm_crit_llm.get("provider"), pm_crit_llm.get("model_id"))
+    pm_rout_model_label = _fmt_pm(pm_rout_llm.get("provider"), pm_rout_llm.get("model_id"))
+
     snap = agent_hub.snapshot()
     radar_active = (
         rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN"
@@ -4889,11 +4908,13 @@ def get_agents_live_state(db: Session = Depends(get_db)):
     for ag in snap["agents"]:
         aid = ag["id"]
         if aid == "btc_radar":
+            ag["model"] = "System"
             if btc_alert:
                 ag["state"] = "ALERT"
                 ag["task"] = f"BTC Reversal {btc_alert.get('direction', '')} ({btc_alert.get('move_pct', 0):+.2f}%)"
             ag["meta"] = {**(ag.get("meta") or {}), "guard_enabled": bool(rt_cfg.get("btc_reversal_guard_enabled", True))}
         elif aid == "event_radar":
+            ag["model"] = triage_model_label if radar_active else "System"
             if not radar_active:
                 ag["state"] = "OFF"
                 ag["task"] = "Nonaktif (Mode tidak pakai Event Radar)"
@@ -4904,25 +4925,30 @@ def get_agents_live_state(db: Session = Depends(get_db)):
             if pmode == "TOP_N":
                 ag["name"] = "Top N Volume"
                 ag["role"] = f"Top {int(rt_cfg.get('top_n_pairs') or 10)} Pair Volume 24h"
+                ag["model"] = "System"
             elif pmode == "AUTO":
                 ag["name"] = "Auto Opportunity"
                 ag["role"] = "Auto Pair Ranking & Opportunity"
+                ag["model"] = active_model_label if bool(rt_cfg.get("auto_use_ai_ranking", True)) else "System"
             elif pmode == "CUSTOM":
                 sel_n = len(rt_cfg.get("selected_pairs") or [])
                 ag["name"] = "Custom Pairs"
                 ag["role"] = f"{sel_n} Pair Pilihan Manual"
+                ag["model"] = "System"
             elif pmode == "AI_EVENT_DRIVEN":
                 ag["name"] = "Scheduled Scan"
                 ag["role"] = "Nonaktif (Mode Event Radar 24/7)"
                 ag["state"] = "OFF"
                 ag["task"] = "Pause — dikendalikan Event Radar"
+                ag["model"] = triage_model_label
             elif is_hybrid:
                 ag["name"] = "Autopilot Hybrid"
                 ag["role"] = "Stage 1/2 Triage + Hybrid Radar"
+                ag["model"] = triage_model_label
             else:
                 ag["name"] = "Autopilot Hunter"
                 ag["role"] = "Stage 1/2 Pair Triage & Auto Scan"
-            ag["model"] = ag.get("model") or rt_cfg.get("autopilot_triage_model_id") or llm_active.get("model_id", "")
+                ag["model"] = triage_model_label
             ag["meta"] = {
                 **(ag.get("meta") or {}),
                 "pair_mode": pmode,
@@ -4935,12 +4961,12 @@ def get_agents_live_state(db: Session = Depends(get_db)):
                 ag["state"] = "WORKING"
                 ag["task"] = (scan_pipeline.current_progress or {}).get("stage_label") or "Scanning..."
         elif aid == "analyzer":
-            ag["model"] = ag.get("model") or llm_active.get("model_id", "")
+            ag["model"] = active_model_label
             if scan_pipeline.is_running and ag["state"] == "IDLE":
                 ag["state"] = "WORKING"
                 ag["task"] = (scan_pipeline.current_progress or {}).get("stage_label") or "Menganalisa setup..."
         elif aid == "entry_agent":
-            ag["model"] = ag.get("model") or entry_llm.get("model_id", "")
+            ag["model"] = entry_model_label
             if not auto_cfg.enabled or auto_mode == "OFF":
                 ag["state"] = "OFF"
                 ag["task"] = "Automation OFF"
@@ -4948,6 +4974,7 @@ def get_agents_live_state(db: Session = Depends(get_db)):
                 ag["state"] = "ALERT"
                 ag["task"] = "Kill Switch Aktif (0 token AI)"
         elif aid == "risk_broker":
+            ag["model"] = "System"
             ag["meta"] = {
                 **(ag.get("meta") or {}),
                 "venue": execution_venue,
@@ -4967,7 +4994,7 @@ def get_agents_live_state(db: Session = Depends(get_db)):
                 ag["state"] = "OFF"
                 ag["task"] = "Automation OFF"
         elif aid == "position_manager_routine":
-            ag["model"] = ag.get("model") or pm_rout_llm.get("model_id", "")
+            ag["model"] = pm_rout_model_label
             ag["meta"] = {
                 **(ag.get("meta") or {}),
                 "open_positions": open_pos_count,
@@ -4978,7 +5005,7 @@ def get_agents_live_state(db: Session = Depends(get_db)):
                 ag["state"] = "OFF"
                 ag["task"] = "Automation OFF"
         elif aid == "position_manager_critical":
-            ag["model"] = ag.get("model") or pm_crit_llm.get("model_id", "")
+            ag["model"] = pm_crit_model_label
             ag["meta"] = {
                 **(ag.get("meta") or {}),
                 "open_positions": open_pos_count,
@@ -4988,6 +5015,7 @@ def get_agents_live_state(db: Session = Depends(get_db)):
                 ag["state"] = "OFF"
                 ag["task"] = "Automation OFF"
         elif aid == "telegram_bot":
+            ag["model"] = "System"
             tg_on = bool(rt_cfg.get("telegram_enabled"))
             tg_new = bool(rt_cfg.get("telegram_notify_new_setup", True))
             tg_entry = bool(rt_cfg.get("telegram_notify_entry_hit", True))

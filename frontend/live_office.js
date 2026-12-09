@@ -176,6 +176,7 @@ function applyAgentUpdate(ag, { isInitialSnapshot = false } = {}) {
     ...ag,
     name: resolvedName,
     role: ag.id === "autopilot" && existing?.role && !isInitialSnapshot ? existing.role : ag.role,
+    model: isInitialSnapshot ? ag.model : (existing?.model || ag.model || ""),
   };
   const st = String(normalizedAg.state || "IDLE").toUpperCase();
   const prevTimer = officeState.idleResetTimers.get(normalizedAg.id);
@@ -394,7 +395,7 @@ function renderAgentCards() {
       st === "ALERT" ? "is-alert" : "",
       officeState.selectedAgentId === ag.id ? "is-selected" : "",
     ].filter(Boolean).join(" ");
-    const modelShort = ag.model ? ag.model.split("/").pop() : (ag.meta?.venue || ag.zone || "-");
+    const modelLabel = ag.model || "System";
     return `
       <div class="${cls}" data-agent-card="${esc(ag.id)}">
         <div class="agent-card-top">
@@ -406,7 +407,7 @@ function renderAgentCards() {
         </div>
         <div class="agent-card-task">${ag.symbol ? `<strong>${esc(ag.symbol)}</strong> — ` : ""}${esc(ag.task || "Standby")}</div>
         <div class="agent-card-meta">
-          <span title="${esc(ag.model || "")}">${esc(modelShort)}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:74%;" title="${esc(modelLabel)}">${esc(modelLabel)}</span>
           ${cdHtml}
         </div>
       </div>
