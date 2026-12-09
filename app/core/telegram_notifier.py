@@ -7,6 +7,8 @@ from typing import Any, Coroutine, Optional
 
 import httpx
 
+from .agent_activity import emit_agent_event
+
 log = logging.getLogger(__name__)
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
@@ -136,6 +138,17 @@ async def notify_new_setup(
         lines.append(f"<i>{rationale}</i>")
 
     ok, _ = await send_telegram_message(token, chat_id, "\n".join(lines), client=client)
+    if ok:
+        raw_sym = str(setup_info.get("symbol") or "")
+        emit_agent_event(
+            "telegram_bot",
+            "SUCCESS",
+            f"Notif Setup Baru {raw_sym} ({decision})",
+            symbol=raw_sym,
+            detail=f"{setup_info.get('strategy_used') or '-'} • Conf {conf}%",
+            handoff_from="analyzer",
+            handoff_label=f"Notif {raw_sym}",
+        )
     return ok
 
 
@@ -276,6 +289,16 @@ async def notify_btc_reversal(
         )
 
     ok, _ = await send_telegram_message(token, chat_id, "\n".join(lines), client=client)
+    if ok:
+        emit_agent_event(
+            "telegram_bot",
+            "ALERT",
+            f"Kirim Alert BTC Reversal {direction}",
+            symbol="BTC_USDT",
+            detail=f"Move {move_pct:+.2f}%",
+            handoff_from="btc_radar",
+            handoff_label=f"BTC {direction}",
+        )
     return ok
 
 

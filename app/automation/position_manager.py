@@ -681,8 +681,13 @@ async def manage_paper_position(
         "held_minutes": held_minutes,
     }
 
+    pm_agent_id = (
+        "position_manager_critical"
+        if (eff_trigger.is_critical or eff_trigger.trigger_type in CRITICAL_TRIGGERS)
+        else "position_manager_routine"
+    )
     emit_agent_event(
-        "position_manager",
+        pm_agent_id,
         "ALERT" if eff_trigger.trigger_type == "BTC_SHOCK" else "WORKING",
         f"Evaluasi {pos.symbol} ({eff_trigger.trigger_type})",
         symbol=pos.symbol,
@@ -707,7 +712,7 @@ async def manage_paper_position(
         ai_dec.action = effective_action
 
     emit_agent_event(
-        "position_manager",
+        pm_agent_id,
         "IDLE" if effective_action == "HOLD" else "SUCCESS",
         f"{effective_action} {pos.symbol} ({ai_dec.confidence:.0f}%)",
         symbol=pos.symbol,

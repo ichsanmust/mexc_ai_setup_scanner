@@ -4850,7 +4850,8 @@ def get_agents_live_state(db: Session = Depends(get_db)):
     )
     llm_active = resolve_llm_config(db)
     entry_llm = resolve_agent_llm_config(db, "entry_agent", cfg=auto_cfg)
-    pm_llm = resolve_agent_llm_config(db, "position_manager", cfg=auto_cfg)
+    pm_crit_llm = resolve_agent_llm_config(db, "position_manager", cfg=auto_cfg)
+    pm_rout_llm = resolve_agent_llm_config(db, "position_manager_routine", cfg=auto_cfg)
 
     snap = agent_hub.snapshot()
     radar_active = (
@@ -4919,13 +4920,23 @@ def get_agents_live_state(db: Session = Depends(get_db)):
             elif not auto_cfg.enabled or auto_mode == "OFF":
                 ag["state"] = "OFF"
                 ag["task"] = "Automation OFF"
-        elif aid == "position_manager":
-            ag["model"] = ag.get("model") or pm_llm.get("model_id", "")
+        elif aid == "position_manager_routine":
+            ag["model"] = ag.get("model") or pm_rout_llm.get("model_id", "")
             ag["meta"] = {
                 **(ag.get("meta") or {}),
                 "open_positions": open_pos_count,
                 "pending_orders": pending_pos_count,
                 "poll_seconds": int(auto_cfg.position_manager_poll_seconds or 60),
+            }
+            if not auto_cfg.enabled or auto_mode == "OFF":
+                ag["state"] = "OFF"
+                ag["task"] = "Automation OFF"
+        elif aid == "position_manager_critical":
+            ag["model"] = ag.get("model") or pm_crit_llm.get("model_id", "")
+            ag["meta"] = {
+                **(ag.get("meta") or {}),
+                "open_positions": open_pos_count,
+                "pending_orders": pending_pos_count,
             }
             if not auto_cfg.enabled or auto_mode == "OFF":
                 ag["state"] = "OFF"

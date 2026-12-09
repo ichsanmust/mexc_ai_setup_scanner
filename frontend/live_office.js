@@ -4,16 +4,17 @@ const AUTH_TOKEN_KEY = "mexc_auth_token";
 const THEME_STORAGE_KEY = "mexc_dash_theme";
 
 const DESK_LAYOUT = [
-  // Top Row: SCANNER FLOOR
-  { id: "btc_radar",        x: 120, y: 125, shirt: "#f59e0b", hair: "#fde68a", accent: "#f59e0b", icon: "BTC" },
-  { id: "event_radar",      x: 360, y: 125, shirt: "#06b6d4", hair: "#a5f3fc", accent: "#06b6d4", icon: "RDR" },
-  { id: "autopilot",        x: 600, y: 125, shirt: "#8b5cf6", hair: "#ddd6fe", accent: "#8b5cf6", icon: "HNT" },
-  { id: "analyzer",         x: 840, y: 125, shirt: "#3b82f6", hair: "#bfdbfe", accent: "#3b82f6", icon: "AI"  },
-  // Bottom Row: AUTOMATION & EXECUTION FLOOR
-  { id: "entry_agent",      x: 120, y: 345, shirt: "#10b981", hair: "#a7f3d0", accent: "#10b981", icon: "GTE" },
-  { id: "risk_broker",      x: 360, y: 345, shirt: "#ec4899", hair: "#fbcfe8", accent: "#ec4899", icon: "BRK" },
-  { id: "position_manager", x: 600, y: 345, shirt: "#14b8a6", hair: "#99f6e4", accent: "#14b8a6", icon: "PM"  },
-  { id: "telegram_bot",     x: 840, y: 345, shirt: "#0ea5e9", hair: "#bae6fd", accent: "#0ea5e9", icon: "TG"  },
+  // Top Row: SCANNER FLOOR (4 desks)
+  { id: "btc_radar",                x: 145, y: 125, shirt: "#f59e0b", hair: "#fde68a", accent: "#f59e0b", icon: "BTC" },
+  { id: "event_radar",              x: 395, y: 125, shirt: "#06b6d4", hair: "#a5f3fc", accent: "#06b6d4", icon: "RDR" },
+  { id: "autopilot",                x: 665, y: 125, shirt: "#8b5cf6", hair: "#ddd6fe", accent: "#8b5cf6", icon: "HNT" },
+  { id: "analyzer",                 x: 915, y: 125, shirt: "#3b82f6", hair: "#bfdbfe", accent: "#3b82f6", icon: "AI"  },
+  // Bottom Row: AUTOMATION & EXECUTION FLOOR (5 desks: Entry, Broker, PM Routine, PM Critical, Telegram)
+  { id: "entry_agent",              x: 115, y: 348, shirt: "#10b981", hair: "#a7f3d0", accent: "#10b981", icon: "GTE" },
+  { id: "risk_broker",              x: 320, y: 348, shirt: "#ec4899", hair: "#fbcfe8", accent: "#ec4899", icon: "BRK" },
+  { id: "position_manager_routine", x: 530, y: 348, shirt: "#14b8a6", hair: "#99f6e4", accent: "#14b8a6", icon: "PMR" },
+  { id: "position_manager_critical",x: 740, y: 348, shirt: "#f97316", hair: "#fed7aa", accent: "#f97316", icon: "PMC" },
+  { id: "telegram_bot",             x: 945, y: 348, shirt: "#0ea5e9", hair: "#bae6fd", accent: "#0ea5e9", icon: "TG"  },
 ];
 
 const CABLE_LINKS = [
@@ -21,10 +22,12 @@ const CABLE_LINKS = [
   ["event_radar", "autopilot"],
   ["autopilot", "analyzer"],
   ["analyzer", "entry_agent"],
+  ["analyzer", "telegram_bot"],
   ["entry_agent", "risk_broker"],
   ["risk_broker", "telegram_bot"],
-  ["position_manager", "risk_broker"],
-  ["btc_radar", "position_manager"],
+  ["position_manager_routine", "risk_broker"],
+  ["position_manager_critical", "risk_broker"],
+  ["btc_radar", "position_manager_critical"],
 ];
 
 const STATE_COLORS = {
@@ -42,6 +45,7 @@ const officeState = {
   system: {},
   events: [],
   packets: [],
+  idleResetTimers: new Map(),
   selectedAgentId: "ALL",
   ws: null,
   wsReconnectTimer: null,
@@ -127,6 +131,58 @@ function setWsStatus(kind, text) {
   el.innerHTML = `<span class="office-dot"></span>${esc(text)}`;
 }
 
+function scheduleAutoReturnToIdle(agentId, delayMs = 6000) {
+  const prev = officeState.idleResetTimers.get(agentId);
+  if (prev) clearTimeout(prev);
+  const timer = setTimeout(() => {
+    officeState.idleResetTimers.delete(agentId);
+    const cur = officeState.agents.get(agentId);
+    if (!cur) return;
+    const st = String(cur.state || "IDLE").toUpperCase();
+    // Only auto-decay completed transient states (SUCCESS / transient WARNING)
+    if (st !== "SUCCESS" && st !== "WARNING") return;
+    if (agentId === "telegram_bot" && Number(cur.meta?.pending_approvals || 0) > 0) return;
+    if (agentId === "event_radar" && Number(cur.meta?.pending_count || 0) > 0) return;
+    officeState.agents.set(agentId, {
+      ...cur,
+      state: "IDLE",
+      task: "Standby",
+      symbol: "",
+    });
+    renderAgentCards();
+  }, delayMs);
+  officeState.idleResetTimers.set(agentId, timer);
+}
+
+function applyAgentUpdate(ag, { isInitialSnapshot = false } = {}) {
+  if (!ag || !ag.id) return;
+  const st = String(ag.state || "IDLE").toUpperCase();
+  const prevTimer = officeState.idleResetTimers.get(ag.id);
+  if (prevTimer) {
+    clearTimeout(prevTimer);
+    officeState.idleResetTimers.delete(ag.id);
+  }
+  // On initial page load, if a SUCCESS state is already > 12s old, show IDLE immediately
+  if (isInitialSnapshot && st === "SUCCESS" && ag.updated_at) {
+    const ageMs = Date.now() - Date.parse(ag.updated_at);
+    if (Number.isFinite(ageMs) && ageMs > 12000) {
+      officeState.agents.set(ag.id, { ...ag, state: "IDLE", task: "Standby", symbol: "" });
+      return;
+    }
+  }
+  officeState.agents.set(ag.id, ag);
+  if (st === "SUCCESS") {
+    scheduleAutoReturnToIdle(ag.id, 6000);
+  } else if (st === "WARNING") {
+    const keepWarn =
+      (ag.id === "telegram_bot" && Number(ag.meta?.pending_approvals || 0) > 0) ||
+      (ag.id === "event_radar" && Number(ag.meta?.pending_count || 0) > 0);
+    if (!keepWarn) {
+      scheduleAutoReturnToIdle(ag.id, 7500);
+    }
+  }
+}
+
 async function fetchLiveSnapshot() {
   const token = getToken();
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
@@ -138,7 +194,7 @@ async function fetchLiveSnapshot() {
   }
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const data = await resp.json();
-  (data.agents || []).forEach((ag) => officeState.agents.set(ag.id, ag));
+  (data.agents || []).forEach((ag) => applyAgentUpdate(ag, { isInitialSnapshot: true }));
   officeState.system = data.system || {};
   if (Array.isArray(data.recent_events)) {
     officeState.events = data.recent_events.slice(0, 80);
@@ -174,7 +230,7 @@ function connectWebSocket() {
       const payload = msg.data || msg.payload || {};
       if (evtType === "agent_activity") {
         if (payload.agent && payload.agent.id) {
-          officeState.agents.set(payload.agent.id, payload.agent);
+          applyAgentUpdate(payload.agent);
         }
         if (payload.handoff && payload.handoff.from && payload.handoff.to) {
           spawnPacket(payload.handoff.from, payload.handoff.to, payload.handoff.label || payload.handoff.symbol, payload.handoff.state);
@@ -407,9 +463,14 @@ function drawOfficeCanvas(ts) {
     if (!a || !b) return;
     ctx.save();
     ctx.beginPath();
-    if (fromId === "btc_radar" && toId === "position_manager") {
+    if (
+      (fromId === "btc_radar" && toId === "position_manager_critical") ||
+      (fromId === "analyzer" && toId === "telegram_bot")
+    ) {
       ctx.setLineDash([5, 5]);
-      ctx.strokeStyle = isDark ? "rgba(245,158,11,0.22)" : "rgba(217,119,6,0.28)";
+      ctx.strokeStyle = fromId === "btc_radar"
+        ? (isDark ? "rgba(245,158,11,0.25)" : "rgba(217,119,6,0.28)")
+        : (isDark ? "rgba(14,165,233,0.24)" : "rgba(2,132,199,0.25)");
     } else {
       ctx.strokeStyle = isDark ? "rgba(148,163,184,0.2)" : "rgba(71,85,105,0.22)";
     }
@@ -638,21 +699,29 @@ async function runDemoSimulation() {
     simEmit("analyzer", "WORKING", "Analisa Chart & RR 2.4x", "SOL_USDT");
     await wait(1400);
     simEmit("analyzer", "SUCCESS", "Setup A-Grade VALID!", "SOL_USDT", "entry_agent", "Setup LONG");
+    spawnPacket("analyzer", "telegram_bot", "Notif Setup", "SUCCESS");
+    simEmit("telegram_bot", "SUCCESS", "Notif Setup Baru SOL_USDT", "SOL_USDT");
     await wait(1100);
     simEmit("analyzer", "IDLE", "Standby — menunggu kandidat");
     simEmit("entry_agent", "WORKING", "Cek Portfolio, Makro & Size", "SOL_USDT");
-    await wait(1300);
+    await wait(1200);
     simEmit("entry_agent", "SUCCESS", "APPROVE LIMIT (85%)", "SOL_USDT", "risk_broker", "OPEN LONG");
-    await wait(1200);
+    await wait(1100);
     simEmit("risk_broker", "WARNING", "Risk PASS → Antre Semi-Auto", "SOL_USDT", "telegram_bot", "Approval");
-    await wait(1200);
+    await wait(1100);
     simEmit("telegram_bot", "SUCCESS", "User klik Approve Market!", "SOL_USDT", "risk_broker", "Market Fill");
-    await wait(1200);
+    await wait(1100);
     simEmit("risk_broker", "SUCCESS", "Order OPEN terisi!", "SOL_USDT");
     await wait(1000);
-    simEmit("position_manager", "WORKING", "Profit +52% → Geser SL BEP", "SOL_USDT", "risk_broker", "MOVE_SL");
-    await wait(1300);
-    simEmit("position_manager", "SUCCESS", "Trailing SL aktif di area profit!", "SOL_USDT");
+    simEmit("position_manager_routine", "WORKING", "15m Candle +52% → BEP", "SOL_USDT", "risk_broker", "MOVE_SL");
+    await wait(1200);
+    simEmit("position_manager_routine", "SUCCESS", "Trailing SL aktif!", "SOL_USDT");
+    await wait(1000);
+    simEmit("btc_radar", "ALERT", "BTC Reversal DOWN (-1.8%)", "BTC_USDT", "position_manager_critical", "BTC_SHOCK");
+    await wait(1100);
+    simEmit("position_manager_critical", "WORKING", "Pantau intens (anti-panik)", "SOL_USDT");
+    await wait(1200);
+    simEmit("position_manager_critical", "SUCCESS", "Ketatkan SL profit-lock!", "SOL_USDT", "risk_broker", "MOVE_SL");
     await wait(1200);
   } finally {
     officeState.demoRunning = false;

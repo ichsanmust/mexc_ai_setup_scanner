@@ -54,15 +54,21 @@ AGENT_DEFINITIONS: list[dict[str, str]] = [
         "zone": "automation",
     },
     {
-        "id": "position_manager",
-        "name": "Position Manager",
-        "role": "Trailing SL / Partial / Anti-Panic AI",
+        "id": "position_manager_routine",
+        "name": "PM Routine",
+        "role": "15m Candle & PnL Milestone AI",
+        "zone": "automation",
+    },
+    {
+        "id": "position_manager_critical",
+        "name": "PM Critical",
+        "role": "BTC Shock / Invalidation / Manual AI",
         "zone": "automation",
     },
     {
         "id": "telegram_bot",
         "name": "Telegram Courier",
-        "role": "2-Way Approval & Live Alerts",
+        "role": "Scanner Alerts & 2-Way Approvals",
         "zone": "automation",
     },
 ]
@@ -114,6 +120,7 @@ class AgentActivityHub:
         next_run_at: Optional[str] = None,
         clear_next_run: bool = False,
         handoff_to: Optional[str] = None,
+        handoff_from: Optional[str] = None,
         handoff_label: str = "",
         meta: Optional[dict[str, Any]] = None,
         log_event: bool = True,
@@ -180,13 +187,13 @@ class AgentActivityHub:
             "agent": agent_copy,
             "handoff": (
                 {
-                    "from": agent_id,
-                    "to": handoff_to,
+                    "from": handoff_from or agent_id,
+                    "to": handoff_to or agent_id,
                     "label": str(handoff_label or "")[:60],
                     "symbol": agent_copy["symbol"],
                     "state": st,
                 }
-                if handoff_to
+                if (handoff_to or handoff_from)
                 else None
             ),
             "event": event_obj,

@@ -43,6 +43,7 @@ from .market_mover import (
     load_btc_context_for_ranking,
 )
 from .runtime_settings import resolve_runtime_settings
+from .agent_activity import emit_agent_event
 from .telegram_notifier import notify_new_setup, schedule_telegram_notification
 from .validator import validate_and_guard_setup
 
@@ -216,6 +217,38 @@ class ScanPipeline:
                 "progress": dict(self.current_progress),
             },
         )
+        # Mirror scan progress to Live AI Office (works for BOTH Manual Scan and Auto Scan)
+        st_u = str(stage or "").upper()
+        sym_txt = str(current_symbol or "").strip().upper()
+        if st_u in ("AI_ANALYSIS", "ANALYZING", "ANALYZING_AI") or "AI" in st_u:
+            emit_agent_event(
+                "analyzer",
+                "WORKING",
+                stage_label or f"Analisa {sym_txt or 'pair'}",
+                symbol=sym_txt,
+                detail=detail or (f"{done}/{total}" if total else ""),
+                log_event=bool(sym_txt or done in (0, total)),
+            )
+        elif st_u == "SAVING":
+            emit_agent_event("autopilot", "IDLE", "Standby — menunggu jadwal scan", log_event=False)
+            emit_agent_event(
+                "analyzer",
+                "SUCCESS",
+                stage_label or "Scan selesai",
+                detail=detail,
+            )
+        else:
+            handoff = "analyzer" if ("TRIAGE" in st_u or "ROUTE" in st_u) else None
+            emit_agent_event(
+                "autopilot",
+                "WORKING",
+                stage_label or "Screening pair...",
+                symbol=sym_txt,
+                detail=detail,
+                handoff_to=handoff,
+                handoff_label="Kandidat AI" if handoff else "",
+                log_event=True,
+            )
 
     async def run_once(
         self,
@@ -1204,6 +1237,16 @@ class ScanPipeline:
                                 "strategy": strat,
                                 "decision": normalized.decision,
                             },
+                        )
+                        created_sym = str(normalized.symbol or snap.get("symbol") or "")
+                        emit_agent_event(
+                            "analyzer",
+                            "SUCCESS",
+                            f"Setup {normalized.decision} {created_sym} ({normalized.confidence}%)",
+                            symbol=created_sym,
+                            detail=f"{normalized.strategy_used or strat} • R:R {float(normalized.risk_reward_ratio):.2f}",
+                            handoff_to="entry_agent",
+                            handoff_label=f"Setup {normalized.decision}",
                         )
                         schedule_telegram_notification(
                             notify_new_setup(
