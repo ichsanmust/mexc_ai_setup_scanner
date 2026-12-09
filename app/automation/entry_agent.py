@@ -477,9 +477,50 @@ async def approve_and_route_setup(
         return None
 
     ref_now = now or utcnow()
-    portfolio = build_portfolio_state(db, now=ref_now, mode=mode)
     idem_key = f"scanner_setup:{setup.id}" if setup.id else build_idempotency_key("OPEN_ORDER", setup.symbol, now=ref_now)
     sym_upper = str(setup.symbol or "").strip().upper()
+
+    # Pre-LLM Emergency Kill Switch guard (0 LLM tokens when Kill Switch is active)
+    if cfg.kill_switch_active:
+        ks_reason = f"Emergency Kill Switch aktif ({cfg.kill_switch_reason or 'dihentikan manual'}) — 0 token AI."
+        if mode in ("PAPER", "SEMI_AUTO") and setup.id:
+            sync_setup_skipped_by_ai(
+                db,
+                setup.id,
+                reason=ks_reason,
+                event="AI_RISK_REJECTED",
+                now=ref_now,
+            )
+        log_row = record_ai_decision_log(
+            db,
+            decision_type="ENTRY",
+            symbol=sym_upper,
+            setup_id=setup.id,
+            mode=mode,
+            provider_used="system",
+            model_used="kill_switch_guard",
+            input_snapshot_json={"kill_switch_active": True, "kill_switch_reason": cfg.kill_switch_reason},
+            ai_action="SKIP",
+            confidence=0.0,
+            position_size_multiplier=0.0,
+            reasoning=ks_reason,
+            key_risks_json=["KILL_SWITCH_ACTIVE"],
+            risk_check_passed=False,
+            risk_reject_reason=ks_reason,
+            execution_status="REJECTED",
+            idempotency_key=idem_key,
+        )
+        return ExecutionOutcome(
+            execution_status="REJECTED",
+            mode=mode,
+            risk_check_passed=False,
+            reason=ks_reason,
+            reject_code="KILL_SWITCH_ACTIVE",
+            idempotency_key=idem_key,
+            decision_log_id=log_row.id,
+        )
+
+    portfolio = build_portfolio_state(db, now=ref_now, mode=mode)
 
     # Pre-LLM deterministic duplicate symbol guard (OPEN / PARTIAL / PENDING / PENDING_APPROVAL)
     has_pending_approval = (
