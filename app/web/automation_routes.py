@@ -222,11 +222,14 @@ def list_paper_positions(
     status_filter: Optional[str] = Query(default=None, alias="status"),
     symbol: Optional[str] = Query(default=None),
     direction: Optional[str] = Query(default=None),
+    date_from: Optional[str] = Query(default=None, description="YYYY-MM-DD (inklusif)"),
+    date_to: Optional[str] = Query(default=None, description="YYYY-MM-DD (inklusif)"),
+    tz_offset_minutes: int = Query(default=-420, alias="tz_offset", ge=-840, le=840),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
-    """List virtual paper positions."""
+    """List virtual paper positions with optional symbol, direction, status, and date range filters."""
     q = db.query(PaperPosition)
     if status_filter:
         q = q.filter(PaperPosition.status == status_filter.strip().upper())
@@ -235,6 +238,22 @@ def list_paper_positions(
         q = q.filter(PaperPosition.symbol.ilike(f"%{sym_q}%"))
     if direction:
         q = q.filter(PaperPosition.direction == direction.strip().upper())
+    if date_from:
+        try:
+            dt_from_utc = datetime.strptime(date_from.strip()[:10], "%Y-%m-%d") + timedelta(minutes=tz_offset_minutes)
+            q = q.filter(PaperPosition.created_at >= dt_from_utc)
+        except ValueError:
+            pass
+    if date_to:
+        try:
+            dt_to_utc = (
+                datetime.strptime(date_to.strip()[:10], "%Y-%m-%d")
+                + timedelta(days=1)
+                + timedelta(minutes=tz_offset_minutes)
+            )
+            q = q.filter(PaperPosition.created_at < dt_to_utc)
+        except ValueError:
+            pass
     total = q.count()
     rows = (
         q.order_by(desc(PaperPosition.created_at), desc(PaperPosition.id))

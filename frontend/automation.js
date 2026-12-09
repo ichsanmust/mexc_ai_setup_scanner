@@ -633,7 +633,7 @@ function fmtSignedPnl(val, bold = false, decimals = 4) {
 function renderPaperPositions(items) {
   const tb = document.getElementById("paperPositionsBody");
   if (!items || !items.length) {
-    tb.innerHTML = '<tr><td colspan="9" style="color:var(--muted);">Belum ada posisi paper.</td></tr>';
+    tb.innerHTML = '<tr><td colspan="10" style="color:var(--muted);">Belum ada posisi paper pada filter/tanggal ini.</td></tr>';
     return;
   }
   tb.innerHTML = items.map((p) => {
@@ -650,9 +650,19 @@ function renderPaperPositions(items) {
     const actionBtn = `<div style="display:flex;gap:5px;flex-wrap:wrap;">${chartBtn}${cancelBtn}</div>`;
     const entryTxt = fmtPrice(p.avg_entry_price || p.requested_entry_price);
     const markTxt = p.last_mark_price ? fmtPrice(p.last_mark_price) : "-";
+    const createdTxt = fmtUtcToWib(p.created_at);
+    const subTimeTxt = p.closed_at
+      ? `Close: ${fmtUtcToWib(p.closed_at)}`
+      : p.opened_at
+        ? `Fill: ${fmtUtcToWib(p.opened_at)}`
+        : "Menunggu fill";
     return `
       <tr>
         <td>#${p.id}</td>
+        <td style="white-space:nowrap;">
+          <span>${esc(createdTxt)}</span><br/>
+          <small style="color:var(--muted);">${esc(subTimeTxt)}</small>
+        </td>
         <td>
           <button type="button" class="paper-pair-link" onclick="jumpToAuditForPosition(${p.id}, '${symEsc}')" title="Klik untuk filter AI Decision Audit Feed khusus Posisi #${p.id} (${symEsc})">
             <span>${symEsc}</span><span style="font-size:10.5px;opacity:0.75;">↗</span>
@@ -1417,6 +1427,12 @@ function buildDecisionsUrl() {
   return `/api/automation/decisions?${params.toString()}`;
 }
 
+function getTodayWibDateStr() {
+  const now = new Date();
+  const wib = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+  return wib.toISOString().slice(0, 10);
+}
+
 function buildPaperPositionsUrl() {
   const st = pagerState.paper;
   const params = new URLSearchParams({
@@ -1426,9 +1442,14 @@ function buildPaperPositionsUrl() {
   const sym = String(document.getElementById("filterPaperSymbol")?.value || "").trim().toUpperCase();
   const dir = String(document.getElementById("filterPaperDirection")?.value || "").trim().toUpperCase();
   const status = String(document.getElementById("filterPaperStatus")?.value || "").trim().toUpperCase();
+  const dFrom = String(document.getElementById("filterPaperDateFrom")?.value || "").trim();
+  const dTo = String(document.getElementById("filterPaperDateTo")?.value || "").trim();
   if (sym) params.set("symbol", sym);
   if (dir) params.set("direction", dir);
   if (status) params.set("status", status);
+  if (dFrom) params.set("date_from", dFrom);
+  if (dTo) params.set("date_to", dTo);
+  if (dFrom || dTo) params.set("tz_offset", "-420");
   return `/api/automation/paper/positions?${params.toString()}`;
 }
 
@@ -1609,6 +1630,12 @@ async function init() {
   const topbar = document.getElementById("autoTopbar");
   if (topbar) topbar.style.display = "flex";
   document.getElementById("autoApp").style.display = "flex";
+  // Set default Paper Positions date range to Today (WIB) BEFORE initial loadAll()
+  const initTodayWib = getTodayWibDateStr();
+  const initPfFrom = document.getElementById("filterPaperDateFrom");
+  const initPfTo = document.getElementById("filterPaperDateTo");
+  if (initPfFrom && !initPfFrom.value) initPfFrom.value = initTodayWib;
+  if (initPfTo && !initPfTo.value) initPfTo.value = initTodayWib;
   try {
     await loadAll();
   } catch (err) {
@@ -1785,6 +1812,13 @@ async function init() {
     });
   });
 
+  // Default Paper Positions date range to Today (WIB)
+  const todayWib = getTodayWibDateStr();
+  const pfFrom = document.getElementById("filterPaperDateFrom");
+  const pfTo = document.getElementById("filterPaperDateTo");
+  if (pfFrom && !pfFrom.value) pfFrom.value = todayWib;
+  if (pfTo && !pfTo.value) pfTo.value = todayWib;
+
   let paperSymDebounce = null;
   document.getElementById("filterPaperSymbol")?.addEventListener("input", () => {
     clearTimeout(paperSymDebounce);
@@ -1793,19 +1827,28 @@ async function init() {
       loadPaperPositionsOnly().catch(() => {});
     }, 260);
   });
-  ["filterPaperDirection", "filterPaperStatus"].forEach((id) => {
+  ["filterPaperDirection", "filterPaperStatus", "filterPaperDateFrom", "filterPaperDateTo"].forEach((id) => {
     document.getElementById(id)?.addEventListener("change", () => {
       pagerState.paper.page = 1;
       loadPaperPositionsOnly().catch(() => {});
     });
   });
+  document.getElementById("btnPaperDateAll")?.addEventListener("click", () => {
+    if (pfFrom) pfFrom.value = "";
+    if (pfTo) pfTo.value = "";
+    pagerState.paper.page = 1;
+    loadPaperPositionsOnly().catch(() => {});
+  });
   document.getElementById("btnResetPaperFilter")?.addEventListener("click", () => {
     const sEl = document.getElementById("filterPaperSymbol");
     const dEl = document.getElementById("filterPaperDirection");
     const stEl = document.getElementById("filterPaperStatus");
+    const curToday = getTodayWibDateStr();
     if (sEl) sEl.value = "";
     if (dEl) dEl.value = "";
     if (stEl) stEl.value = "";
+    if (pfFrom) pfFrom.value = curToday;
+    if (pfTo) pfTo.value = curToday;
     pagerState.paper.page = 1;
     loadPaperPositionsOnly().catch(() => {});
   });
