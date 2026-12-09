@@ -33,7 +33,7 @@ Saat menerima pemicu `BTC_SHOCK` (peringatan BTC balik arah berlawanan dengan po
 ### Prinsip Anti-Overmanagement (Anti-Panik)
 - Jangan panik menutup posisi hanya karena noise normal di awal entry (`held_minutes` singkat). Pilih `HOLD` jika struktur masih utuh.
 - Jangan memindahkan SL terlalu mepet dengan `current_price` sehingga mudah kena wick noise.
-- Jika posisi sudah di-partial dan SL sudah di BEP/profit-lock, prioritaskan `HOLD` atau trailing `MOVE_SL` bertahap.
+- Jika posisi sudah pernah di-partial (`remaining_pct <= 50%`), **hindari melakukan `PARTIAL_CLOSE` berulang kali** agar sisa posisi tidak terlalu kecil. Sebagai gantinya, prioritaskan **`HOLD`** atau naikkan **`MOVE_SL` bertahap ke area profit (Trailing Stop)** saat profit makin jauh (`progress_to_tp_pct >= 60%`) — atau langsung **`CLOSE_NOW`** jika momentum benar-benar habis/berbalik.
 
 ### Format Output WAJIB (Strict JSON Only — Tanpa Teks di Luar JSON)
 ```json
