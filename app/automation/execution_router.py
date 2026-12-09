@@ -161,9 +161,24 @@ class ExecutionRouter:
             position_size_multiplier=position_size_multiplier,
             setup_id=setup_id,
         )
+        emit_agent_event(
+            "risk_broker",
+            "WORKING",
+            f"Cek Risk & Margin {sym} ({entry_type})",
+            symbol=sym,
+            detail=f"{dir_u} @ {entry_price:g} • Conf {confidence:.0f}%",
+            log_event=False,
+        )
         risk_res = HardRiskEngine.evaluate_entry(cfg, portfolio, req, now=ref_now)
 
         if not risk_res.allowed:
+            emit_agent_event(
+                "risk_broker",
+                "WARNING",
+                f"Risk BLOCK: {risk_res.reject_code or 'REJECTED'}",
+                symbol=sym,
+                detail=risk_res.reason[:180],
+            )
             persist_circuit_event_if_needed(db, risk_res)
             if mode in ("PAPER", "SEMI_AUTO") and setup_id:
                 sync_setup_skipped_by_ai(
@@ -228,6 +243,8 @@ class ExecutionRouter:
                 f"Paper #{pos.id} {pos.status} ({entry_type})",
                 symbol=sym,
                 detail=f"{dir_u} @ {entry_price:g} • Risk ${scaled_risk_usdt:.2f}",
+                handoff_to="position_manager_routine" if created else None,
+                handoff_label=f"Pantau #{pos.id}" if created else "",
                 meta={"venue": "PAPER"},
             )
             log_row = record_ai_decision_log(
@@ -392,9 +409,25 @@ class ExecutionRouter:
             remove_take_profit=bool(remove_take_profit),
             move_sl_to_bep=bool(move_sl_to_bep),
         )
+        if act != "HOLD":
+            emit_agent_event(
+                "risk_broker",
+                "WORKING",
+                f"Validasi {act} {pos.symbol} (#{pos.id})",
+                symbol=pos.symbol,
+                detail=f"Mark {mark_price:g}",
+                log_event=False,
+            )
         risk_res = HardRiskEngine.evaluate_position_action(cfg, req, now=ref_now)
 
         if not risk_res.allowed:
+            emit_agent_event(
+                "risk_broker",
+                "WARNING",
+                f"Risk BLOCK {act}: {risk_res.reject_code or 'REJECTED'}",
+                symbol=pos.symbol,
+                detail=risk_res.reason[:180],
+            )
             log_row = record_ai_decision_log(
                 db,
                 decision_type="POSITION_MGMT",
@@ -454,6 +487,7 @@ class ExecutionRouter:
 
         if mode in ("LIVE", "SEMI_AUTO_LIVE"):
             reason = f"Eksekusi {mode} MEXC Live belum diaktifkan (terkunci sampai Phase 6)"
+            emit_agent_event("risk_broker", "LOCKED", f"{mode} (Phase 6 Terkunci)", symbol=pos.symbol, detail=reason)
             log_row = record_ai_decision_log(
                 db,
                 decision_type="POSITION_MGMT",
@@ -536,6 +570,15 @@ class ExecutionRouter:
                             )
 
             snap_with_params = dict(input_snapshot or {})
+            emit_agent_event(
+                "risk_broker",
+                "WARNING",
+                f"Antre approval {act} {pos.symbol}",
+                symbol=pos.symbol,
+                detail="Mode SEMI_AUTO: diteruskan ke Telegram & Web",
+                handoff_to="telegram_bot",
+                handoff_label=act,
+            )
             snap_with_params["pending_action_params"] = {
                 "paper_position_id": pos.id,
                 "action": act,
@@ -640,6 +683,16 @@ class ExecutionRouter:
                 now=ref_now,
             )
 
+        emit_agent_event(
+            "risk_broker",
+            "SUCCESS",
+            f"Paper #{pos.id}: {act} dieksekusi",
+            symbol=pos.symbol,
+            detail=f"Mark {mark_price:g}",
+            handoff_to="position_manager_routine" if act in ("MOVE_SL", "PARTIAL_CLOSE") else None,
+            handoff_label=f"Update #{pos.id}" if act in ("MOVE_SL", "PARTIAL_CLOSE") else "",
+            meta={"venue": "PAPER"},
+        )
         log_row = record_ai_decision_log(
             db,
             decision_type="POSITION_MGMT",

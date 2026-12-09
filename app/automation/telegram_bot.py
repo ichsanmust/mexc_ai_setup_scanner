@@ -438,6 +438,12 @@ def handle_telegram_update(
             try:
                 dec_id = int(data.split(":", 1)[1])
                 res = reject_pending_decision(db, dec_id, rejector="telegram")
+                emit_agent_event(
+                    "telegram_bot",
+                    "WARNING",
+                    f"User REJECT #{dec_id}",
+                    detail=str(res.get("message") or "")[:180],
+                )
                 st_header = "❌ <b>REJECTED</b>" if res.get("execution_status") == "REJECTED" else f"ℹ️ <b>{html_escape(str(res.get('execution_status') or 'INFO'))}</b>"
                 return {
                     "handled": True,

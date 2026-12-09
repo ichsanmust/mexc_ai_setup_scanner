@@ -406,6 +406,15 @@ async def _btc_radar_and_mover_loop() -> None:
                                 _last_btc_reversal_alert = alert_payload
                                 _last_btc_reversal_alert_mono = now_mono
                                 _last_btc_reversal_dir = rev_dir
+                                emit_agent_event(
+                                    "btc_radar",
+                                    "ALERT",
+                                    f"BTC Reversal {rev_dir} ({rev['move_pct']:+.2f}%)",
+                                    symbol="BTC_USDT",
+                                    detail=f"{len(affected)} setup {opposing_dec} terdampak",
+                                    handoff_to="position_manager_critical",
+                                    handoff_label="BTC_SHOCK",
+                                )
 
                                 log.warning(
                                     "BTC Intraday Reversal %s detected (%.2f%%, %s) — %s opposing %s setup(s): %s",
@@ -451,6 +460,7 @@ async def _btc_radar_and_mover_loop() -> None:
             raise
         except Exception as exc:
             log.warning("BTC radar & mover loop error: %s", exc)
+        agent_hub.set_next_run("btc_radar", iso_in_seconds(60))
         await asyncio.sleep(60)
 
 
@@ -606,6 +616,15 @@ async def _event_radar_loop() -> None:
                     if ready_pairs:
                         cd_min = int(rt_cfg.get("event_cooldown_minutes", 30))
                         event_radar.record_triggered(ready_pairs, cooldown_minutes=cd_min)
+                        emit_agent_event(
+                            "event_radar",
+                            "WORKING",
+                            f"Close {meta.get('candle_interval', iv_label)} → kirim {len(ready_pairs)} pair",
+                            symbol=str(ready_pairs[0].get("symbol") or ""),
+                            detail=", ".join(str(t.get("symbol") or "") for t in ready_pairs[:5]),
+                            handoff_to="analyzer",
+                            handoff_label=f"{len(ready_pairs)} Anomali",
+                        )
                         log.info(
                             "Event Radar (%s close confirmed) triggering AI scan for %s pair(s): %s",
                             meta.get("candle_interval", iv_label),
@@ -621,6 +640,8 @@ async def _event_radar_loop() -> None:
         except Exception as exc:
             event_radar.set_error(str(exc))
             log.warning("Event radar loop error: %s", exc)
+        if is_radar_active:
+            agent_hub.set_next_run("event_radar", iso_in_seconds(poll_sec))
         await asyncio.sleep(poll_sec)
 
 
