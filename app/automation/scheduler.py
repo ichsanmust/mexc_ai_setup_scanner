@@ -356,6 +356,7 @@ async def position_manager_background_loop(poll_interval_seconds: float = 60.0) 
                     "position_manager_routine",
                     iso_in_seconds(sleep_seconds),
                     meta={"open_positions": res.get("positions_checked", 0), "poll_seconds": int(sleep_seconds)},
+                    reset_to_idle=(int(res.get("triggers_fired", 0) or 0) == 0),
                 )
                 if res["triggers_fired"] > 0:
                     log.info(

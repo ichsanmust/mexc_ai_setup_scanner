@@ -204,13 +204,37 @@ class AgentActivityHub:
             pass
         return agent_copy
 
-    def set_next_run(self, agent_id: str, next_run_at: Optional[str], *, meta: Optional[dict[str, Any]] = None) -> None:
+    def set_next_run(
+        self,
+        agent_id: str,
+        next_run_at: Optional[str],
+        *,
+        meta: Optional[dict[str, Any]] = None,
+        reset_to_idle: bool = False,
+    ) -> None:
         """Quietly update an agent's next scheduled timestamp without spamming the event log."""
+        now_dt = datetime.now(timezone.utc)
         with self._lock:
             agent = self._agents.get(agent_id)
             if agent is None:
                 return
             agent["next_run_at"] = next_run_at
+            should_reset = bool(reset_to_idle)
+            if not should_reset and str(agent.get("state") or "").upper() == "SUCCESS":
+                upd_str = str(agent.get("updated_at") or "")
+                if upd_str:
+                    try:
+                        upd_dt = datetime.fromisoformat(upd_str.replace("Z", "+00:00"))
+                        if (now_dt - upd_dt).total_seconds() >= 8.0:
+                            should_reset = True
+                    except Exception:
+                        pass
+            if should_reset:
+                agent["state"] = "IDLE"
+                agent["task"] = "Standby"
+                agent["detail"] = ""
+                agent["symbol"] = ""
+                agent["updated_at"] = _iso_now()
             if meta:
                 merged = dict(agent.get("meta") or {})
                 merged.update(meta)

@@ -147,6 +147,7 @@ function scheduleAutoReturnToIdle(agentId, delayMs = 6000) {
       ...cur,
       state: "IDLE",
       task: "Standby",
+      detail: "",
       symbol: "",
     });
     renderAgentCards();
@@ -168,7 +169,7 @@ function getDynamicAgentName(agentId, fallbackName) {
   return fallbackName || getDeskById(agentId)?.name || agentId;
 }
 
-function applyAgentUpdate(ag, { isInitialSnapshot = false } = {}) {
+function applyAgentUpdate(ag, { isInitialSnapshot = false, isStatusTickOnly = false } = {}) {
   if (!ag || !ag.id) return;
   const resolvedName = getDynamicAgentName(ag.id, ag.name);
   const existing = officeState.agents.get(ag.id);
@@ -184,11 +185,12 @@ function applyAgentUpdate(ag, { isInitialSnapshot = false } = {}) {
     clearTimeout(prevTimer);
     officeState.idleResetTimers.delete(normalizedAg.id);
   }
-  // On initial page load, if a SUCCESS state is already > 12s old, show IDLE immediately
-  if (isInitialSnapshot && st === "SUCCESS" && normalizedAg.updated_at) {
-    const ageMs = Date.now() - Date.parse(normalizedAg.updated_at);
-    if (Number.isFinite(ageMs) && ageMs > 12000) {
-      officeState.agents.set(normalizedAg.id, { ...normalizedAg, state: "IDLE", task: "Standby", symbol: "" });
+  // Suppress re-animating stale completed SUCCESS states on initial load or countdown-only ticks
+  if ((isInitialSnapshot || isStatusTickOnly) && st === "SUCCESS") {
+    const ageMs = normalizedAg.updated_at ? (Date.now() - Date.parse(normalizedAg.updated_at)) : Infinity;
+    const alreadyReturnedIdle = existing && String(existing.state || "").toUpperCase() === "IDLE";
+    if ((Number.isFinite(ageMs) && ageMs > 8000) || (isStatusTickOnly && alreadyReturnedIdle)) {
+      officeState.agents.set(normalizedAg.id, { ...normalizedAg, state: "IDLE", task: "Standby", detail: "", symbol: "" });
       return;
     }
   }
@@ -252,7 +254,7 @@ function connectWebSocket() {
       const payload = msg.data || msg.payload || {};
       if (evtType === "agent_activity") {
         if (payload.agent && payload.agent.id) {
-          applyAgentUpdate(payload.agent);
+          applyAgentUpdate(payload.agent, { isStatusTickOnly: !payload.event });
         }
         if (payload.handoff && payload.handoff.from && payload.handoff.to) {
           spawnPacket(payload.handoff.from, payload.handoff.to, payload.handoff.label || payload.handoff.symbol, payload.handoff.state);
