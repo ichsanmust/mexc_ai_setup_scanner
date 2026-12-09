@@ -2475,6 +2475,7 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
       const changedCls = fresh ? "just-changed" : "";
       const dirBadge = s.decision === "LONG" ? "badge-long" : "badge-short";
       const meLine = s.manual_entry_price ? `<div class="text-accent">ME: ${fmtPrice(s.manual_entry_price)}</div>` : "";
+      const rowAiMeta = getAiSetupActionMeta(s);
       const bepLineLabel = rowAiMeta.isAiManaged ? classifyAiSlBadge(s).label : "SL-BEP";
       const bepLine = s.sl_bep_price ? `<div class="text-bep">${escapeHtml(bepLineLabel)}: ${fmtPrice(s.sl_bep_price)}</div>` : "";
       const tpRunner = getSetupTpRunnerState(s);
@@ -2501,7 +2502,6 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
           <div data-live-pnl-setup="${s.id}" class="subtitle-sm">-</div>`;
       }
       let tp50Html = "";
-      const rowAiMeta = getAiSetupActionMeta(s);
       if (rowAiMeta.isAiManaged && rowAiMeta.partialCount > 0) {
         const pctNum = rowAiMeta.latestClosedPct != null
           ? Math.round(rowAiMeta.latestClosedPct)

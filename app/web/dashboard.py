@@ -461,6 +461,15 @@ async def _btc_radar_and_mover_loop() -> None:
             raise
         except Exception as exc:
             log.warning("BTC radar & mover loop error: %s", exc)
+        # Auto-reset btc_radar visual state to IDLE once TTL expires
+        try:
+            ttl_s = float((rt_cfg or {}).get("btc_reversal_alert_ttl_minutes", 45)) * 60.0
+            if get_active_btc_reversal_alert(max_age_seconds=ttl_s) is None:
+                cur_btc = next((a for a in agent_hub.snapshot()["agents"] if a["id"] == "btc_radar"), None)
+                if cur_btc and cur_btc.get("state") == "ALERT":
+                    emit_agent_event("btc_radar", "IDLE", "Standby", symbol="", log_event=False)
+        except Exception:
+            pass
         agent_hub.set_next_run("btc_radar", iso_in_seconds(60))
         await asyncio.sleep(60)
 
@@ -3062,6 +3071,7 @@ async def clear_btc_reversal_alert(db: Session = Depends(get_db)):
         await ws_manager.broadcast("setups_updated", {"source": "btc_reversal_cleared", "cleared": cleared_warnings})
 
     await ws_manager.broadcast("btc_reversal_alert_cleared", {"cleared_warnings": cleared_warnings})
+    emit_agent_event("btc_radar", "IDLE", "Standby — alert dibersihkan", symbol="", log_event=False)
     return {"cleared": True, "cleared_warnings": cleared_warnings}
 
 
@@ -4921,6 +4931,10 @@ def get_agents_live_state(db: Session = Depends(get_db)):
             if btc_alert:
                 ag["state"] = "ALERT"
                 ag["task"] = f"BTC Reversal {btc_alert.get('direction', '')} ({btc_alert.get('move_pct', 0):+.2f}%)"
+            elif ag.get("state") == "ALERT":
+                ag["state"] = "IDLE"
+                ag["task"] = "Standby"
+                ag["symbol"] = ""
             ag["meta"] = {**(ag.get("meta") or {}), "guard_enabled": bool(rt_cfg.get("btc_reversal_guard_enabled", True))}
         elif aid == "event_radar":
             ag["model"] = triage_model_label if radar_active else "System"
