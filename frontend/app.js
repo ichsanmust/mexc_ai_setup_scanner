@@ -3042,6 +3042,19 @@ function buildSetupPositionBox(setup) {
     isSetupBox: true,
     setupId: setup.id,
     isManualEntry: hasManual,
+    entryType: String(setup.entry_type || "LIMIT").toUpperCase(),
+    aiEntry:
+      hasManual && Math.abs(Number(setup.manual_entry_price) - Number(setup.entry_price)) > 1e-12
+        ? roundPositionPrice(Number(setup.entry_price))
+        : null,
+    slBep:
+      setup.sl_bep_price !== null && setup.sl_bep_price !== undefined && Number(setup.sl_bep_price) > 0
+        ? roundPositionPrice(Number(setup.sl_bep_price))
+        : null,
+    slBepLabel:
+      setup.sl_bep_price !== null && setup.sl_bep_price !== undefined && Number(setup.sl_bep_price) > 0
+        ? (getAiSetupActionMeta(setup).isAiManaged ? classifyAiSlBadge(setup).label : "SL-BEP")
+        : null,
     side,
     entry: roundPositionPrice(entry),
     sl: roundPositionPrice(sl),
@@ -3055,9 +3068,7 @@ function buildSetupPositionBox(setup) {
 
 function ensureSetupPositionBox() {
   if (state.drawMode !== "setup" || !state.selectedSetup) return null;
-  if (!state.setupBox || state.setupBox.setupId !== state.selectedSetup.id) {
-    state.setupBox = buildSetupPositionBox(state.selectedSetup);
-  }
+  state.setupBox = buildSetupPositionBox(state.selectedSetup);
   return state.setupBox;
 }
 
@@ -3212,18 +3223,51 @@ function renderPositionOverlay() {
     const tpPct = pos.entry > 0 ? ((reward / pos.entry) * 100).toFixed(2) : "0.00";
     const isActive = active && active.id === pos.id;
     const isReadonly = state.drawMode !== "draw";
-    const entryTag = pos.isSetupBox ? (pos.isManualEntry ? `${pos.side} (M)` : `${pos.side} (AI)`) : pos.side;
+    const entryTag = pos.isSetupBox
+      ? (pos.isManualEntry ? "ENTRY (MANUAL)" : `ENTRY (${pos.entryType || "LIMIT"})`)
+      : pos.side;
     const isTpRemoved = pos.tpRunnerMode === "REMOVED";
     const isTpExtended = pos.tpRunnerMode === "EXTENDED";
     const tpLabelText = isTpRemoved
       ? `TP OPEN (TRAILING) • Plan ${formatPositionPrice(pos.originalTp || pos.tp)}`
       : isTpExtended
       ? `TP (EXT) ${formatPositionPrice(pos.tp)} (+${tpPct}% | ${rr}R)`
-      : `TP ${formatPositionPrice(pos.tp)} (+${tpPct}% | ${rr}R)`;
+      : `TAKE PROFIT ${formatPositionPrice(pos.tp)} (+${tpPct}% | ${rr}R)`;
     const rrBadgeText = isTpRemoved ? "TRAILING RUNNER" : `R:R 1 : ${rr}`;
 
+    let extraHandlesHtml = "";
+    if (pos.isSetupBox) {
+      if (Number(pos.aiEntry) > 0) {
+        const yAi = cs.priceToCoordinate(pos.aiEntry);
+        if (yAi !== null) {
+          extraHandlesHtml += `
+            <div class="pos-handle pos-handle-ai-entry" style="top:${yAi - topY}px;">
+              <span class="pos-label pos-label-ai-entry">AI ENTRY ${formatPositionPrice(pos.aiEntry)}</span>
+            </div>`;
+        }
+      }
+      if (Number(pos.slBep) > 0) {
+        const yBep = cs.priceToCoordinate(pos.slBep);
+        if (yBep !== null) {
+          extraHandlesHtml += `
+            <div class="pos-handle pos-handle-slbep" style="top:${yBep - topY}px;">
+              <span class="pos-label pos-label-slbep">${esc(pos.slBepLabel || "SL-BEP")} ${formatPositionPrice(pos.slBep)}</span>
+            </div>`;
+        }
+      }
+      if (isTpExtended && Number(pos.originalTp) > 0) {
+        const yOrigTp = cs.priceToCoordinate(pos.originalTp);
+        if (yOrigTp !== null) {
+          extraHandlesHtml += `
+            <div class="pos-handle pos-handle-orig-tp" style="top:${yOrigTp - topY}px;">
+              <span class="pos-label pos-label-orig-tp">TP AWAL ${formatPositionPrice(pos.originalTp)}</span>
+            </div>`;
+        }
+      }
+    }
+
     html.push(`
-      <div class="pos-box${isActive && !isReadonly ? " active" : ""}${isReadonly ? " readonly" : ""}${isTpRemoved ? " is-tp-open" : ""}" data-pos-id="${pos.id}" data-pos-handle="move" style="left:${left}px;top:${topY}px;width:${width}px;height:${boxH}px;">
+      <div class="pos-box${pos.isSetupBox ? " is-setup-box" : ""}${isActive && !isReadonly ? " active" : ""}${isReadonly ? " readonly" : ""}${isTpRemoved ? " is-tp-open" : ""}" data-pos-id="${pos.id}" data-pos-handle="move" style="left:${left}px;top:${topY}px;width:${width}px;height:${boxH}px;">
         <div class="pos-zone-profit${isTpRemoved ? " is-open-runner" : ""}" style="top:${profitTop}px;height:${profitH}px;"></div>
         <div class="pos-zone-loss" style="top:${lossTop}px;height:${lossH}px;"></div>
         <div class="pos-rr-hover-badge">${rrBadgeText}</div>
@@ -3237,8 +3281,9 @@ function renderPositionOverlay() {
         </div>
         <div class="pos-handle pos-handle-sl" data-pos-id="${pos.id}" data-pos-handle="sl" style="top:${relSl}px;">
           <span class="pos-dot"></span>
-          <span class="pos-label pos-label-sl">SL ${formatPositionPrice(pos.sl)} (-${slPct}%)</span>
+          <span class="pos-label pos-label-sl">STOP LOSS ${formatPositionPrice(pos.sl)} (-${slPct}%)</span>
         </div>
+        ${extraHandlesHtml}
         <div class="pos-handle-edge-r" data-pos-id="${pos.id}" data-pos-handle="resize-r" title="Geser lebar kotak"></div>
       </div>
     `);
@@ -3318,8 +3363,10 @@ function syncSetupPriceLines() {
     state.candleSeries.removePriceLine(pl);
   }
   state.priceLines = [];
-  if (state.drawMode === "setup" || !state.selectedSetup) return;
+  if (!state.selectedSetup) return;
 
+  const isSetupBoxMode = state.drawMode === "setup";
+  const mainLineWidth = isSetupBoxMode ? 1 : 2;
   const setup = state.selectedSetup;
   const nextLines = [];
   const hasManualEntry =
@@ -3331,7 +3378,7 @@ function syncSetupPriceLines() {
       state.candleSeries.createPriceLine({
         price: Number(setup.entry_price),
         color: "#6b7280",
-        lineWidth: 2,
+        lineWidth: mainLineWidth,
         lineStyle: LightweightCharts.LineStyle.Dashed,
         axisLabelVisible: true,
         title: "AI ENTRY",
@@ -3339,7 +3386,7 @@ function syncSetupPriceLines() {
       state.candleSeries.createPriceLine({
         price: Number(setup.manual_entry_price),
         color: "#6b21a8",
-        lineWidth: 2,
+        lineWidth: mainLineWidth,
         lineStyle: LightweightCharts.LineStyle.Dashed,
         axisLabelVisible: true,
         title: "ENTRY (MANUAL)",
@@ -3350,7 +3397,7 @@ function syncSetupPriceLines() {
       state.candleSeries.createPriceLine({
         price: hasManualEntry ? setup.manual_entry_price : setup.entry_price,
         color: "#1877f2",
-        lineWidth: 2,
+        lineWidth: mainLineWidth,
         lineStyle: LightweightCharts.LineStyle.Dashed,
         axisLabelVisible: true,
         title: hasManualEntry ? "ENTRY (MANUAL)" : `ENTRY (${setup.entry_type})`,
@@ -3361,7 +3408,7 @@ function syncSetupPriceLines() {
     state.candleSeries.createPriceLine({
       price: setup.stop_loss,
       color: "#e41e3f",
-      lineWidth: 2,
+      lineWidth: mainLineWidth,
       lineStyle: LightweightCharts.LineStyle.Solid,
       axisLabelVisible: true,
       title: "STOP LOSS",
@@ -3392,7 +3439,7 @@ function syncSetupPriceLines() {
       state.candleSeries.createPriceLine({
         price: tpRunner.effectiveTp,
         color: "#16a34a",
-        lineWidth: 2,
+        lineWidth: mainLineWidth,
         lineStyle: LightweightCharts.LineStyle.Solid,
         axisLabelVisible: true,
         title: "TAKE PROFIT (EXT)",
@@ -3403,7 +3450,7 @@ function syncSetupPriceLines() {
       state.candleSeries.createPriceLine({
         price: setup.take_profit,
         color: "#16a34a",
-        lineWidth: 2,
+        lineWidth: mainLineWidth,
         lineStyle: LightweightCharts.LineStyle.Solid,
         axisLabelVisible: true,
         title: "TAKE PROFIT",
