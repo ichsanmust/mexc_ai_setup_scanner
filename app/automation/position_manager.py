@@ -340,6 +340,27 @@ def _build_pm_response_format() -> dict[str, Any]:
     }
 
 
+def _salvage_truncated_pm_json(text: str) -> Optional[dict[str, Any]]:
+    """Best-effort recovery of leading fields from a truncated JSON object; None if `action` missing."""
+    import re
+
+    m_action = re.search(r'"action"\s*:\s*"([A-Za-z_]+)"', text)
+    if not m_action:
+        return None
+    out: dict[str, Any] = {"action": m_action.group(1)}
+    for key in ("confidence", "new_stop_loss", "new_take_profit", "partial_close_pct"):
+        m = re.search(rf'"{key}"\s*:\s*(-?\d+(?:\.\d+)?)', text)
+        if m:
+            out[key] = float(m.group(1))
+    for key in ("remove_take_profit", "move_sl_to_bep", "severe_invalidation"):
+        m = re.search(rf'"{key}"\s*:\s*(true|false)', text)
+        if m:
+            out[key] = m.group(1) == "true"
+    m_reason = re.search(r'"reasoning"\s*:\s*"((?:[^"\\]|\\.)*)', text)
+    out["reasoning"] = (m_reason.group(1) if m_reason else "") + " [output AI terpotong]"
+    return out
+
+
 def _parse_pm_json(
     raw_content: str,
     *,
@@ -349,7 +370,13 @@ def _parse_pm_json(
     input_snapshot: dict[str, Any],
 ) -> PositionManagerDecision:
     extracted = _extract_json_content(raw_content)
-    parsed = json.loads(extracted)
+    try:
+        parsed = json.loads(extracted)
+    except json.JSONDecodeError:
+        # Salvage truncated JSON (output cut by max_tokens): recover leading scalar fields via regex
+        parsed = _salvage_truncated_pm_json(extracted)
+        if parsed is None:
+            raise
     if not isinstance(parsed, dict):
         raise ValueError("Respons Position Manager bukan objek JSON")
 
@@ -479,7 +506,7 @@ async def evaluate_position_with_ai(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        max_tokens=800,
+        max_tokens=2000,
         temperature=0.1,
         api_format=llm_cfg.get("api_format"),
         response_format=_build_pm_response_format(),

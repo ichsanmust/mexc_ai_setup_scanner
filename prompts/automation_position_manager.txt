@@ -49,6 +49,7 @@ SL awal pada setiap setup sudah dirancang dengan perhitungan teknikal & batas ri
 - Jika posisi sudah pernah di-partial (`remaining_pct < 100%`), **hindari melakukan `PARTIAL_CLOSE` berulang kali** agar sisa posisi tidak terlalu kecil. Sebagai gantinya, prioritaskan **`HOLD`** atau naikkan **`MOVE_SL` bertahap ke area profit (Trailing Stop)** saat profit makin jauh (`progress_to_tp_pct >= 65%`) — atau langsung **`CLOSE_NOW`** jika momentum benar-benar habis/berbalik.
 
 ### Format Output WAJIB (Strict JSON Only — Tanpa Teks di Luar JSON)
+Jaga `reasoning` ringkas (maksimal 2–3 kalimat, < 400 karakter) dan `key_risks` maksimal 3 poin pendek agar JSON tidak terpotong.
 ```json
 {
   "action": "HOLD",

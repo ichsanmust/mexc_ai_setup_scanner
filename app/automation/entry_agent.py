@@ -405,7 +405,7 @@ async def evaluate_entry_with_ai(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        max_tokens=800,
+        max_tokens=2000,
         temperature=0.1,
         api_format=llm_cfg.get("api_format"),
         response_format=_build_entry_agent_response_format(),
