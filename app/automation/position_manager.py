@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime
 import json
@@ -491,6 +492,10 @@ async def evaluate_position_with_ai(
 
     try:
         resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload)
+        # Transient empty HTTP 200 body retry (can happen occasionally on proxy/Anthropic endpoints)
+        if not resp.is_error and not (resp.text or "").strip():
+            await asyncio.sleep(0.8)
+            resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload)
         if resp.is_error:
             err = f"HTTP {resp.status_code}: {resp.text[:250]}"
             log.warning("Position Manager LLM error (%s/%s): %s", provider, model_id, err)
@@ -506,7 +511,24 @@ async def evaluate_position_with_ai(
                 raw_error=err,
             )
 
-        raw_json = resp.json()
+        try:
+            raw_json = resp.json()
+        except ValueError as json_exc:
+            ctype = getattr(resp, "headers", {}).get("content-type", "-") if hasattr(resp, "headers") else "-"
+            snippet = (resp.text or "").strip()[:180] or "(response body kosong)"
+            err = f"HTTP {resp.status_code} non-JSON ({ctype}): {snippet}"
+            log.warning("Position Manager non-JSON response (%s/%s): %s | %s", provider, model_id, err, json_exc)
+            return PositionManagerDecision(
+                action="HOLD",
+                confidence=0.0,
+                reasoning=f"Fail-safe HOLD: respons server LLM bukan JSON valid ({snippet[:120]}).",
+                key_risks=["Non-JSON LLM response"],
+                provider_used=provider,
+                model_used=model_id,
+                role_used=role,
+                input_snapshot=input_snapshot,
+                raw_error=err,
+            )
         body_err = _is_llm_body_error(raw_json)
         if body_err:
             return PositionManagerDecision(

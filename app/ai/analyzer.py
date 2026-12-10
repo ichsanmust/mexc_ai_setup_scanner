@@ -334,11 +334,27 @@ def _build_response_format_schema() -> dict[str, Any]:
 
 
 def _extract_json_content(raw_content: str) -> str:
-    """Strip markdown code fences if a provider wrapped JSON in ```json ... ```."""
+    """Extract JSON payload from LLM output (handles markdown fences and leading/trailing prose)."""
     cleaned = raw_content.strip()
     fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, re.IGNORECASE)
     if fence_match:
-        return fence_match.group(1).strip()
+        cleaned = fence_match.group(1).strip()
+    if not cleaned:
+        return cleaned
+    decoder = json.JSONDecoder()
+    if cleaned[0] in "{[":
+        try:
+            _, end_idx = decoder.raw_decode(cleaned)
+            return cleaned[:end_idx].strip()
+        except ValueError:
+            return cleaned
+    for idx, ch in enumerate(cleaned):
+        if ch in "{[":
+            try:
+                _, end_idx = decoder.raw_decode(cleaned, idx)
+                return cleaned[idx:end_idx].strip()
+            except ValueError:
+                continue
     return cleaned
 
 
