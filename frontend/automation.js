@@ -1838,7 +1838,12 @@ async function init() {
   );
 
   const btnSaveCfg = document.getElementById("btnSaveConfig");
-  document.getElementById("cfgMode")?.addEventListener("change", syncSemiAutoModeFields);
+  document.getElementById("cfgMode")?.addEventListener("change", (e) => {
+    const modeVal = String(e.target?.value || "OFF").toUpperCase();
+    const enEl = document.getElementById("cfgEnabled");
+    if (enEl) enEl.checked = modeVal !== "OFF";
+    syncSemiAutoModeFields();
+  });
   btnSaveCfg.addEventListener("click", () =>
     withButtonLoading(btnSaveCfg, "Menyimpan...", async () => {
       try {

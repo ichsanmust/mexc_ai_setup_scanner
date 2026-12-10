@@ -4993,6 +4993,9 @@ def get_agents_live_state(db: Session = Depends(get_db)):
             if not auto_cfg.enabled or auto_mode == "OFF":
                 ag["state"] = "OFF"
                 ag["task"] = "Automation OFF"
+            elif ag["state"] == "OFF":
+                ag["state"] = "IDLE"
+                ag["task"] = "Standby"
             elif auto_cfg.kill_switch_active:
                 ag["state"] = "ALERT"
                 ag["task"] = "Kill Switch Aktif (0 token AI)"
@@ -5027,6 +5030,9 @@ def get_agents_live_state(db: Session = Depends(get_db)):
             if not auto_cfg.enabled or auto_mode == "OFF":
                 ag["state"] = "OFF"
                 ag["task"] = "Automation OFF"
+            elif ag["state"] == "OFF":
+                ag["state"] = "IDLE"
+                ag["task"] = "Standby"
         elif aid == "position_manager_critical":
             ag["model"] = pm_crit_model_label
             ag["meta"] = {
@@ -5037,6 +5043,9 @@ def get_agents_live_state(db: Session = Depends(get_db)):
             if not auto_cfg.enabled or auto_mode == "OFF":
                 ag["state"] = "OFF"
                 ag["task"] = "Automation OFF"
+            elif ag["state"] == "OFF":
+                ag["state"] = "IDLE"
+                ag["task"] = "Standby"
         elif aid == "telegram_bot":
             ag["model"] = "System"
             tg_on = bool(rt_cfg.get("telegram_enabled"))

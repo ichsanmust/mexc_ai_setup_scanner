@@ -353,12 +353,21 @@ async def position_manager_background_loop(poll_interval_seconds: float = 60.0) 
                 cfg = get_or_create_automation_config(db)
                 sleep_seconds = max(15.0, min(600.0, float(cfg.position_manager_poll_seconds or default_interval)))
                 res = await run_position_manager_cycle(db)
-                agent_hub.set_next_run(
-                    "position_manager_routine",
-                    iso_in_seconds(sleep_seconds),
-                    meta={"open_positions": res.get("positions_checked", 0), "poll_seconds": int(sleep_seconds)},
-                    reset_to_idle=(int(res.get("triggers_fired", 0) or 0) == 0),
-                )
+                if cfg.enabled and str(cfg.mode or "OFF").upper() in ("PAPER", "SEMI_AUTO"):
+                    agent_hub.set_next_run(
+                        "position_manager_routine",
+                        iso_in_seconds(sleep_seconds),
+                        meta={"open_positions": res.get("positions_checked", 0), "poll_seconds": int(sleep_seconds)},
+                        reset_to_idle=(int(res.get("triggers_fired", 0) or 0) == 0),
+                    )
+                else:
+                    emit_agent_event(
+                        "position_manager_routine",
+                        "OFF",
+                        "Automation OFF",
+                        clear_next_run=True,
+                        log_event=False,
+                    )
                 if res["triggers_fired"] > 0:
                     log.info(
                         "Auto Position Manager cycle: checked=%s triggers=%s actions=%s",

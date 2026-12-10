@@ -311,12 +311,20 @@ function renderSystemSummary() {
   const sys = officeState.system || {};
   const venueEl = document.getElementById("officeVenuePill");
   const mode = String(sys.automation_mode || "OFF").toUpperCase();
-  const isLive = sys.execution_venue === "MEXC_LIVE";
-  const modeLabel = getAutomationModeLabel(mode, { locked: Boolean(sys.phase6_live_locked) });
-  const isSemiAuto = mode === "SEMI_AUTO" || mode === "SEMI_AUTO_LIVE";
+  const autoEnabled = Boolean(sys.automation_enabled) && mode !== "OFF";
+  const isLive = autoEnabled && sys.execution_venue === "MEXC_LIVE";
+  const modeLabel = autoEnabled
+    ? getAutomationModeLabel(mode, { locked: Boolean(sys.phase6_live_locked) })
+    : mode !== "OFF"
+      ? `OFF (${getAutomationModeLabel(mode, { locked: Boolean(sys.phase6_live_locked) })} • Belum Enabled)`
+      : "OFF";
+  const isSemiAuto = autoEnabled && (mode === "SEMI_AUTO" || mode === "SEMI_AUTO_LIVE");
 
   if (venueEl) {
-    if (isLive && sys.phase6_live_locked) {
+    if (!autoEnabled) {
+      venueEl.className = "office-pill";
+      venueEl.textContent = mode !== "OFF" ? "AUTOMATION OFF (Unchecked)" : "AUTOMATION OFF";
+    } else if (isLive && sys.phase6_live_locked) {
       venueEl.className = "office-pill warn";
       venueEl.textContent = `🔒 ${modeLabel}`;
     } else if (isLive) {
@@ -528,10 +536,13 @@ function drawOfficeCanvas(ts) {
   ctx.fillStyle = isDark ? "#38bdf8" : "#0284c7";
   ctx.fillText(`SCANNER & RADAR FLOOR — ${getScanModeLabel(officeState.system).toUpperCase()}`, 34, 36);
 
-  const floorModeLabel = getAutomationModeLabel(officeState.system?.automation_mode, {
-    locked: Boolean(officeState.system?.phase6_live_locked),
-  }).toUpperCase();
-  ctx.fillStyle = isDark ? "#34d399" : "#059669";
+  const floorAutoEnabled = Boolean(officeState.system?.automation_enabled) && String(officeState.system?.automation_mode || "OFF").toUpperCase() !== "OFF";
+  const floorModeLabel = floorAutoEnabled
+    ? getAutomationModeLabel(officeState.system?.automation_mode, {
+        locked: Boolean(officeState.system?.phase6_live_locked),
+      }).toUpperCase()
+    : "OFF";
+  ctx.fillStyle = floorAutoEnabled ? (isDark ? "#34d399" : "#059669") : (isDark ? "#64748b" : "#94a3b8");
   ctx.fillText(`AI AUTOMATION & EXECUTION FLOOR — ${floorModeLabel}`, 34, 260);
 
   // 2. Floor cables connecting desks
