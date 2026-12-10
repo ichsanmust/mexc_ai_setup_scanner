@@ -246,6 +246,7 @@ class AgentActivityHub:
             pass
 
     def snapshot(self) -> dict[str, Any]:
+        self._decay_stale_states()
         with self._lock:
             ordered = [dict(self._agents[m["id"]]) for m in AGENT_DEFINITIONS if m["id"] in self._agents]
             events = list(self._events)
@@ -254,6 +255,38 @@ class AgentActivityHub:
             "agents": ordered,
             "recent_events": events,
         }
+
+    # Transient states must not linger: otherwise every snapshot refresh re-plays a stale event as "new activity".
+    _TRANSIENT_TTL_SECONDS = 10.0
+    # Agents whose WORKING state can only last a short LLM call; a long-lived WORKING means the task ended/crashed.
+    _SHORT_WORKING_AGENTS = {"entry_agent", "position_manager_routine", "position_manager_critical"}
+    _SHORT_WORKING_TTL_SECONDS = 150.0
+
+    def _decay_stale_states(self) -> None:
+        now_dt = datetime.now(timezone.utc)
+        with self._lock:
+            for agent_id, agent in self._agents.items():
+                st = str(agent.get("state") or "").upper()
+                if st not in ("SUCCESS", "WARNING", "WORKING"):
+                    continue
+                meta = agent.get("meta") or {}
+                if st == "WARNING" and (int(meta.get("pending_count") or 0) > 0 or int(meta.get("pending_approvals") or 0) > 0):
+                    continue  # persistent warning (queued radar items / pending approvals)
+                try:
+                    upd_dt = datetime.fromisoformat(str(agent.get("updated_at") or "").replace("Z", "+00:00"))
+                except Exception:
+                    continue
+                age = (now_dt - upd_dt).total_seconds()
+                stale = False
+                if st in ("SUCCESS", "WARNING") and age >= self._TRANSIENT_TTL_SECONDS:
+                    stale = True
+                elif st == "WORKING" and agent_id in self._SHORT_WORKING_AGENTS and age >= self._SHORT_WORKING_TTL_SECONDS:
+                    stale = True
+                if stale:
+                    agent["state"] = "IDLE"
+                    agent["task"] = "Standby"
+                    agent["detail"] = ""
+                    agent["symbol"] = ""
 
 
 agent_hub = AgentActivityHub()

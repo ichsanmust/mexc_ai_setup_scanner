@@ -185,13 +185,19 @@ function applyAgentUpdate(ag, { isInitialSnapshot = false, isStatusTickOnly = fa
     clearTimeout(prevTimer);
     officeState.idleResetTimers.delete(normalizedAg.id);
   }
-  // Suppress re-animating stale completed SUCCESS states on initial load or countdown-only ticks
-  if ((isInitialSnapshot || isStatusTickOnly) && st === "SUCCESS") {
-    const ageMs = normalizedAg.updated_at ? (Date.now() - Date.parse(normalizedAg.updated_at)) : Infinity;
-    const alreadyReturnedIdle = existing && String(existing.state || "").toUpperCase() === "IDLE";
-    if ((Number.isFinite(ageMs) && ageMs > 8000) || (isStatusTickOnly && alreadyReturnedIdle)) {
-      officeState.agents.set(normalizedAg.id, { ...normalizedAg, state: "IDLE", task: "Standby", detail: "", symbol: "" });
-      return;
+  // Suppress re-animating stale completed SUCCESS/WARNING states on initial load or countdown-only ticks
+  if ((isInitialSnapshot || isStatusTickOnly) && (st === "SUCCESS" || st === "WARNING")) {
+    const persistentWarn =
+      st === "WARNING" &&
+      ((normalizedAg.id === "telegram_bot" && Number(normalizedAg.meta?.pending_approvals || 0) > 0) ||
+        (normalizedAg.id === "event_radar" && Number(normalizedAg.meta?.pending_count || 0) > 0));
+    if (!persistentWarn) {
+      const ageMs = normalizedAg.updated_at ? (Date.now() - Date.parse(normalizedAg.updated_at)) : Infinity;
+      const alreadyReturnedIdle = existing && String(existing.state || "").toUpperCase() === "IDLE";
+      if ((Number.isFinite(ageMs) && ageMs > 8000) || (isStatusTickOnly && alreadyReturnedIdle)) {
+        officeState.agents.set(normalizedAg.id, { ...normalizedAg, state: "IDLE", task: "Standby", detail: "", symbol: "" });
+        return;
+      }
     }
   }
   officeState.agents.set(normalizedAg.id, normalizedAg);
