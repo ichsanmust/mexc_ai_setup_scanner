@@ -30,7 +30,7 @@
     }
     .spot-kpi-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 12px;
     }
     .spot-kpi-card {
@@ -573,6 +573,11 @@
     }
 
     /* Lenovo Legion Tab Gen 3 (8.8" landscape ~1024-1280px & portrait ~768-960px) */
+    @media (max-width: 1280px) {
+      .spot-kpi-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
     @media (max-width: 1100px) {
       .spot-topbar {
         padding: 10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
@@ -835,6 +840,11 @@
           <div class="spot-kpi-label">Realized PNL &amp; Total Fee</div>
           <div class="spot-kpi-value" id="kpi-rpnl">Rp 0</div>
           <div class="spot-kpi-sub" id="kpi-fee">Total Fee: Rp 0</div>
+        </div>
+        <div class="spot-kpi-card">
+          <div class="spot-kpi-label">Total PNL (Unrealized + Realized - Fee)</div>
+          <div class="spot-kpi-value" id="kpi-combined-pnl">Rp 0</div>
+          <div class="spot-kpi-sub" id="kpi-combined-pct">0.00% dari modal aktif</div>
         </div>
       </section>
 

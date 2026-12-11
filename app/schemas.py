@@ -895,6 +895,8 @@ class SpotSummaryResponse(BaseModel):
     total_unrealized_pnl_pct: Optional[float] = None
     total_realized_pnl_idr: float = 0.0
     total_fee_idr: float = 0.0
+    combined_pnl_idr: float = 0.0
+    combined_pnl_pct: Optional[float] = None
     assets: list[SpotAssetSummary] = []
 
 

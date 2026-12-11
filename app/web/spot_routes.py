@@ -286,6 +286,11 @@ def compute_spot_asset_summaries(
 
     total_upnl = grand_val - grand_cost
     total_upnl_pct = ((total_upnl / grand_cost) * 100.0) if grand_cost > 0 else None
+    
+    # Combined PNL = Unrealized PNL + Realized PNL - Total Fee
+    combined_pnl = total_upnl + grand_realized - grand_fee
+    combined_pnl_pct = ((combined_pnl / grand_cost) * 100.0) if grand_cost > 0 else None
+
     return SpotSummaryResponse(
         usdt_idr_rate=round(usdt_idr_rate, 2) if usdt_idr_rate else None,
         total_cost_basis_idr=round(grand_cost, 2),
@@ -294,6 +299,8 @@ def compute_spot_asset_summaries(
         total_unrealized_pnl_pct=round(total_upnl_pct, 2) if total_upnl_pct is not None else None,
         total_realized_pnl_idr=round(grand_realized, 2),
         total_fee_idr=round(grand_fee, 2),
+        combined_pnl_idr=round(combined_pnl, 2),
+        combined_pnl_pct=round(combined_pnl_pct, 2) if combined_pnl_pct is not None else None,
         assets=assets,
     )
 

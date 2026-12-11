@@ -309,6 +309,15 @@ function renderKpis() {
   rpnlEl.textContent = fmtIdr(rpnl, true);
   rpnlEl.className = `spot-kpi-value ${rpnl > 0 ? "text-green" : rpnl < 0 ? "text-red" : ""}`;
   document.getElementById("kpi-fee").textContent = `Total Fee: ${fmtIdr(s.total_fee_idr)}`;
+
+  const combinedEl = document.getElementById("kpi-combined-pnl");
+  const combinedPctEl = document.getElementById("kpi-combined-pct");
+  const combinedVal = Number(s.combined_pnl_idr !== undefined ? s.combined_pnl_idr : (Number(s.total_unrealized_pnl_idr || 0) + Number(s.total_realized_pnl_idr || 0) - Number(s.total_fee_idr || 0)));
+  const combinedPct = s.combined_pnl_pct !== undefined ? s.combined_pnl_pct : (Number(s.total_cost_basis_idr || 0) > 0 ? (combinedVal / Number(s.total_cost_basis_idr)) * 100 : 0);
+  combinedEl.textContent = fmtIdr(combinedVal, true);
+  combinedEl.className = `spot-kpi-value ${combinedVal > 0 ? "text-green" : combinedVal < 0 ? "text-red" : ""}`;
+  combinedPctEl.textContent = `${combinedPct >= 0 ? "+" : ""}${Number(combinedPct).toFixed(2)}% dari modal aktif`;
+  combinedPctEl.className = `spot-kpi-sub ${combinedPct > 0 ? "text-green" : combinedPct < 0 ? "text-red" : ""}`;
 }
 
 function renderAssetChips() {
