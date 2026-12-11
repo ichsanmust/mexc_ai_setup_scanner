@@ -1,0 +1,179 @@
+# HANDOVER — MEXC AI Setup Scanner & AI Automation
+
+> Dokumen onboarding untuk AI agent / developer baru. Baca file ini **pertama**, lalu rujuk dokumen lain sesuai kebutuhan.
+> Terakhir diperbarui: 2026-12-11 • Commit terakhir saat penulisan: `47f01e9`
+
+---
+
+## 1. Apa Aplikasi Ini?
+
+Aplikasi lokal Python (FastAPI + MySQL + frontend vanilla JS) yang:
+
+1. **Scanner**: memindai pair **MEXC Futures USDT-M**, menghitung indikator deterministik, meminta LLM menilai setup (LONG/SHORT/NO_TRADE + Entry/SL/TP), memvalidasi dengan Risk Guard, menyimpan ke `trade_setups`, dan melacak outcome (`tracker.py`).
+2. **AI Automation** (`app/automation/`): Entry Approval Agent + Position Manager Agent di atas **Hard Risk Engine** deterministik. Saat ini berjalan penuh di **Paper (shadow)**; **Live belum diaktifkan (terkunci)**.
+3. Fitur pendamping: Spot/DCA tracker Indodax (`/spot`), notifikasi & kontrol Telegram, Live AI Office 2D (`/live`), eksekusi order manual MEXC (opsional).
+
+**Prinsip inti:** *Hybrid Deterministic + AI*. LLM memutuskan; kode deterministik (`risk_engine.py`, `order_sizing.py`, executor) membatasi. **AI tidak boleh bisa melewati Risk Engine.** Jangan pernah melanggar ini.
+
+Dokumen lengkap lain:
+| File | Isi |
+|---|---|
+| [README.md](../README.md) | Fitur, instalasi, setting, API — sangat detail |
+| [docs/ai_automation_implementation_plan.md](ai_automation_implementation_plan.md) | Arsitektur & roadmap Phase 1–6 (**sumber kebenaran milestone**) |
+| [docs/mexc_order_implementation.md](mexc_order_implementation.md) | Integrasi MEXC private API/order |
+| [docs/vps_deployment_guide.md](vps_deployment_guide.md) | Deploy VPS 24/7 |
+| [docs/deploy-updates-routine-prompt.md](deploy-updates-routine-prompt.md) | Rutinitas deploy update |
+
+---
+
+## 2. Status Milestone Saat Ini
+
+| Phase | Status |
+|---|---|
+| 1 Foundation, Risk Engine, Audit Log | ✅ Selesai |
+| 2 Paper Broker + Execution Router | ✅ Selesai |
+| 3 Entry Approval Agent | ✅ Selesai |
+| 4 Position Manager Agent + Scheduler event-driven | ✅ Selesai |
+| 5 WebSocket, Reconciler, Telegram 2 arah, UI `/automation`, `setup_sync`, notifier lifecycle | ✅ Selesai |
+| **6 Live Execution (MEXC real)** | ⏳ **BELUM — ini pekerjaan berikutnya** |
+
+Fase 6 sengaja **terkunci**: `execution_router.py` mengembalikan `reject_code="LIVE_EXECUTION_LOCKED"` untuk mode `LIVE` & `SEMI_AUTO_LIVE` (sekitar baris ~319–345 untuk entry, ~488–514 untuk aksi posisi). Mode yang sudah berfungsi: `OFF`, `PAPER`, `SEMI_AUTO` (paper shadow).
+
+### Checklist Phase 6 (salinan dari plan; centang di plan saat selesai)
+- [ ] Buka `LIVE_EXECUTION_LOCKED` → sambungkan `OPEN_ORDER` ke `MexcPrivateClient.submit_order()` + `order_sizing.py` (Entry + hard SL + hard TP, `auto_tp50_mode="NONE"`; proteksi ganda: mode LIVE/SEMI_AUTO_LIVE **dan** `mexc_trading_enabled == True`; risiko = `min(equity*max_risk_per_trade_pct, mexc_max_risk_usdt)`).
+- [ ] Dynamic leverage auto-clamp + cek `liq_before_sl` (`eff_leverage = min(configured, contract_max, mexc_max_leverage)`, turunkan bertahap sampai likuidasi di belakang SL & margin ≤ available).
+- [ ] Anti-bentrok "1 posisi = 1 pengelola": Position Manager skip order manual ber-rule statis (`auto_tp50_mode` ≠ `NONE`).
+- [ ] `setup_sync.sync_setup_from_live_execution()` + notifier Telegram `venue_tag="LIVE"` (tanpa duplikasi dari `tracker.py`).
+- [ ] Sambungkan aksi Position Manager ke MEXC: `HOLD` (no-op), `MOVE_SL` (`change_stop_order_price()`), `PARTIAL_CLOSE`/`CLOSE_NOW` (`close_position()`), `CANCEL_ORDER` (`cancel_order()`) + sinkron `order_executions`/`trade_setups`/`status_history`.
+- [ ] `scheduler.py` memantau posisi live (`OrderExecution` `LIMIT_PENDING`/`FILLED`/`PARTIAL`, `auto_tp50_mode=="NONE"`) + toggle **Auto Entry Live** vs **Auto Position Manager Live saja**.
+- [ ] Panel `/automation`: Live Wallet MEXC (Equity, Available, Position Margin, Frozen, uPnL) + tabel posisi live.
+- [ ] Loop periodik `reconcile_mexc_positions()` (2–5 menit) + approval Telegram/Web untuk `SEMI_AUTO_LIVE`.
+- [ ] Live AI Office (`/live`): `phase6_live_locked=False` di `GET /api/agents/live-state`, emit event `risk_broker` dengan `meta={"venue":"MEXC_LIVE"}`.
+- [ ] Unit test lengkap dengan mock `MexcPrivateClient` **sebelum** dinyalakan.
+
+Go/No-Go rollout (jangan dilompati): Paper 2–4 minggu/50+ trade (PF > 1.2) → Semi-Auto Live (20–30 trade, approval > 80%) → Micro-Live (\$1–5 risk/trade) → Scale-up bertahap.
+
+> ⚠️ Catatan: `MexcPrivateClient` di `app/scanner/mexc_private.py` — verifikasi dulu method yang benar-benar ada (`submit_order`, `change_stop_order_price`, `close_position`, `cancel_order`, dll.) sebelum mengandalkannya; sebagian di checklist adalah nama rencana. Lihat juga `tests/test_mexc_close_position.py` & `tests/test_mexc_private.py`.
+
+---
+
+## 3. Peta Kode
+
+```
+main.py                         # entry: server (uvicorn) / --scan-once CLI
+app/
+  config.py, database.py, models.py, schemas.py, seed.py
+  ai/analyzer.py                # semua panggilan LLM scanner, resolve_llm_config_for_model (multi-provider)
+  core/
+    pipeline.py                 # orkestrasi scan
+    validator.py                # hard filter & R:R, cooldown, exposure
+    tracker.py                  # outcome tracker (WS+REST); SKIP setup yg dikelola PaperPosition/OrderExecution AI
+    order_sizing.py             # sizing, leverage, liq_before_sl
+    market_mover.py, event_radar.py, invalidation_checker.py
+    telegram_notifier.py        # notifikasi 1-arah + notify_ai_position_*
+    runtime_settings.py, secrets_crypto.py (Fernet), auth.py, agent_activity.py
+  scanner/
+    mexc_public.py, features.py
+    mexc_private.py             # MexcPrivateClient (signed REST)
+    mexc_ws_public.py / mexc_ws_private.py
+  automation/
+    config.py                   # AUTOMATION_MODES, loader automation_config
+    portfolio_state.py          # snapshot equity/posisi/PnL
+    risk_engine.py              # HARD guardrails + circuit breaker
+    entry_agent.py              # AI: OPEN_ORDER / SKIP
+    position_manager.py         # AI: HOLD / PARTIAL_CLOSE / MOVE_SL / CLOSE_NOW / CANCEL_ORDER
+    execution_router.py         # routing mode + idempotency  ← TITIK UTAMA PHASE 6
+    paper_broker.py             # simulasi fill/fee/slippage/PnL
+    setup_sync.py               # single source of truth → trade_setups
+    reconciler.py               # DB vs MEXC, orphan, hard-SL check
+    scheduler.py                # loop event-driven (lifespan FastAPI)
+    telegram_bot.py             # long-polling, Approve/Reject, /status /pause /resume /close_all CONFIRM
+  web/dashboard.py, automation_routes.py, spot_routes.py, ws_manager.py
+prompts/                        # prompt strategi + automation_entry_approval.txt, automation_position_manager.txt
+frontend/                       # index/app.js, automation.*, live_office.*, spot.*, flow.html
+update_database/                # migrasi SQL manual (tanggal_nama.sql); init_database.sql = skema awal
+tests/                          # pytest (banyak: test_automation_phase1..5, scheduler, setup_sync, tracker, mexc_*)
+scripts/                        # reset_password.py, backup_and_reset_db.py, analyze_setups.py
+```
+
+### Alur data ringkas
+Scanner → `trade_setups` → (jika automation aktif) `entry_agent` → `risk_engine` → `execution_router` → `paper_broker` (kini) / MEXC (Phase 6) → `setup_sync` memperbarui `trade_setups` + `status_history` + Telegram. `scheduler` memicu `position_manager` (candle close, milestone PnL, invalidasi, BTC shock) → `risk_engine` → router. `reconciler` menyamakan DB dengan MEXC.
+
+### Tabel DB penting
+`trade_setups`, `status_history`, `scan_runs`, `scan_evaluations`, `strategies`, `ai_models`, `app_settings` (kredensial terenkripsi Fernet), `users`, `order_executions`, `automation_config`, `ai_decision_logs`, `risk_circuit_events`, `paper_positions`, `paper_orders`, `spot_transactions`.
+
+---
+
+## 4. Setup Lokal Cepat
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate   # Python 3.11+
+pip install -r requirements.txt
+cp .env.example .env     # isi DATABASE_URL (MySQL), DB `mexc_scanner`
+.venv/bin/python scripts/reset_password.py --create   # buat user login
+.venv/bin/python main.py                              # http://127.0.0.1:8001
+.venv/bin/python -m pytest                            # jalankan test
+```
+- Tabel & migrasi kolom dibuat otomatis saat start; file di `update_database/` dipakai untuk DB yang sudah ada (VPS).
+- API key MEXC, LLM, Telegram **hanya di DB** via menu Settings (bukan `.env`).
+- Halaman: `/` (scanner), `/automation`, `/automation/guide`, `/live`, `/spot`, `/flow`, `/docs`.
+
+---
+
+## 5. Aturan & Konvensi Wajib
+
+1. **Keselamatan uang nyata**: jangan mengaktifkan live otomatis. Setiap jalur order real harus dilindungi: mode LIVE/SEMI_AUTO_LIVE + `mexc_trading_enabled` + kill switch + risk caps + idempotency key. Default harus tetap aman/terkunci.
+2. **Risk Engine tidak boleh dilemahkan**; AI tidak boleh memperlebar SL (SL tighten-only), `position_size_multiplier` ≤ 1.0.
+3. **Satu posisi = satu pengelola** (tracker statis vs PaperPosition vs AI live) — jangan sampai double-tracking/double-notify.
+4. **Single source of truth** perubahan status setup lewat `setup_sync.py`.
+5. Setiap perubahan skema: update `app/models.py` + `init_database.sql` + file baru di `update_database/` (`YYYYMMDD_deskripsi.sql`).
+6. Setiap fitur baru: tulis test di `tests/` (mock MEXC/LLM; tidak boleh memanggil jaringan/uang nyata), jalankan seluruh `pytest` sebelum selesai.
+7. Setelah menyelesaikan item: centang di `docs/ai_automation_implementation_plan.md` dan perbarui README bagian terkait + dokumen ini.
+8. Bahasa dokumentasi & UI: **Bahasa Indonesia**; identifier kode: Inggris. Zona waktu UI: WIB (`Asia/Jakarta`); reset harian risk: 00:00 UTC.
+9. Jalankan backend dengan **`--workers 1`** (scheduler/WS in-process).
+10. Jangan commit `.env`, API key, atau dump DB.
+
+---
+
+## 6. Prompt untuk AI Agent Baru
+
+Salin salah satu prompt ini ke sesi AI baru.
+
+### Prompt A — Onboarding & lanjut Phase 6
+```
+Kamu melanjutkan project "mexc-ai-setup-scanner" (FastAPI + MySQL + vanilla JS) di folder kerja saat ini.
+
+LANGKAH 0 — pelajari dulu, JANGAN menulis kode sebelum selesai:
+1. Baca docs/HANDOVER.md (utama), lalu docs/ai_automation_implementation_plan.md (terutama bagian 10 "Phase 6"), dan README.md seperlunya.
+2. Baca app/automation/execution_router.py, risk_engine.py, position_manager.py, setup_sync.py, scheduler.py, reconciler.py, app/scanner/mexc_private.py, app/core/order_sizing.py, app/core/tracker.py, serta tests/test_automation_phase*.py dan tests/test_mexc_*.py.
+3. Jalankan `git log --oneline -15`, `git status`, dan `.venv/bin/python -m pytest -q` untuk mengetahui baseline.
+4. Ringkas pemahamanmu (arsitektur, titik lock LIVE_EXECUTION_LOCKED, method MexcPrivateClient yang benar-benar ada) dan usulkan urutan kerja kecil Phase 6. Tunggu persetujuan saya.
+
+TUGAS: implementasikan Phase 6 (Live Execution) secara bertahap, satu sub-item checklist per iterasi, sesuai urutan di HANDOVER.md §2.
+
+ATURAN KERAS:
+- Ini menyangkut uang nyata. Default harus tetap terkunci/aman. Jangan pernah memanggil API MEXC sungguhan dalam test (mock MexcPrivateClient). Jangan menyalakan mode LIVE atau mexc_trading_enabled sendiri.
+- AI tidak boleh melewati risk_engine; SL hanya boleh diperketat; patuhi aturan di HANDOVER.md §5.
+- Setiap sub-item: tulis unit test, jalankan seluruh pytest sampai hijau, update checklist di plan + README + HANDOVER.md.
+- Perubahan skema DB wajib disertai update_database/*.sql + models.py + init_database.sql.
+- Jangan commit/push kecuali saya minta. Berikan ringkasan perubahan & risiko di akhir tiap iterasi.
+```
+
+### Prompt B — Sesi kerja umum (bugfix / fitur kecil)
+```
+Kamu membantu mengembangkan project "mexc-ai-setup-scanner". Sebelum mengubah apa pun, baca docs/HANDOVER.md (peta kode, aturan, status milestone) dan file kode yang relevan. Tugas saya: <TULIS TUGAS DI SINI>.
+Patuhi aturan di HANDOVER.md §5 (keselamatan live, Risk Engine tak boleh dilemahkan, single source of truth via setup_sync, test wajib, update dokumentasi). Jelaskan rencana singkat dulu, lalu kerjakan, jalankan pytest, dan laporkan hasilnya.
+```
+
+### Prompt C — Review/audit keamanan sebelum Live
+```
+Lakukan code review read-only terhadap seluruh jalur eksekusi live di project mexc-ai-setup-scanner (baca docs/HANDOVER.md dulu). Periksa: bypass risk_engine, race condition/double order (idempotency), SL yang bisa melebar, posisi tanpa hard SL di exchange, konflik tracker vs AI manager, kebocoran secret di log, dan gap test. Keluarkan laporan temuan berprioritas (Critical/High/Medium) beserta file:baris dan usulan perbaikan — jangan ubah kode.
+```
+
+---
+
+## 7. Hal yang Perlu Diverifikasi oleh Agent Baru
+- Nama method aktual `MexcPrivateClient` vs rencana di checklist.
+- Apakah `docs/ai_automation_implementation_plan.md` §3 masih menyebut `mexc_ws.py` (lama) — file aktual: `mexc_ws_public.py` & `mexc_ws_private.py`.
+- Jumlah test/baseline hijau sebelum mulai (`pytest -q`).
+- Commit-commit terakhir berfokus pada: guardrail anti-panik Position Manager, losing-streak size reduction, ketahanan parsing JSON LLM (truncated/empty), dan UI Live Office — jangan sampai regress.
