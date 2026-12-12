@@ -546,7 +546,7 @@ function renderConfig(cfg) {
   }
 }
 
-function renderPortfolioAndSummary(pf, summary, comp) {
+function renderPortfolioAndSummary(pf, summary) {
   const maxLoss = Number(currentConfig?.max_daily_loss_pct || 3);
   const dailyPct = Number(pf.daily_pnl_pct || 0);
   document.getElementById("kpiDailyPnl").textContent = `${dailyPct >= 0 ? "+" : ""}${dailyPct.toFixed(2)}%`;
@@ -571,72 +571,6 @@ function renderPortfolioAndSummary(pf, summary, comp) {
     `Avail: <b>$${avail}</b> | Used: $${usedM} | Frozen: $${frozenM}<br/>` +
     `Return: ${summary.return_pct}% | WR: ${summary.winrate_pct}% | PF: ${summary.profit_factor} | MaxDD: ${summary.max_drawdown_pct}%`;
 
-  const ai = comp.ai_managed || {};
-  const st = comp.static_rules || {};
-  document.getElementById("comparisonBox").innerHTML = `
-    • <b>AI-Managed:</b> ${ai.trades || 0} trade | WR ${ai.winrate_pct || 0}% | Total ${fmtSignedPnl(ai.total_pnl_usdt, true, 4)} | ${fmtR(ai.sum_r)} (avg ${fmtR(ai.avg_r)}) | PF R ${fmtPfR(ai.profit_factor_r, ai.trades)}<br/>
-    • <b>Static Rules (Tanpa Intervensi AI):</b> ${st.trades || 0} trade | WR ${st.winrate_pct || 0}% | Total ${fmtSignedPnl(st.total_pnl_usdt, true, 4)} | ${fmtR(st.sum_r)} (avg ${fmtR(st.avg_r)}) | PF R ${fmtPfR(st.profit_factor_r, st.trades)}
-    ${comp.cancelled_before_fill ? `<br/><small style="color:var(--muted);">${comp.cancelled_before_fill} order dibatalkan sebelum terisi (tidak dihitung).</small>` : ""}
-  `;
-}
-
-function fmtR(val) {
-  if (val == null || Number.isNaN(Number(val))) return "-";
-  const n = Number(val);
-  const cls = n > 0 ? "#22c55e" : n < 0 ? "#ef4444" : "var(--muted)";
-  return `<b style="color:${cls};">${n > 0 ? "+" : ""}${n.toFixed(2)}R</b>`;
-}
-
-function fmtPfR(pf, trades) {
-  if (pf == null) return Number(trades || 0) > 0 ? "∞ (belum ada rugi)" : "-";
-  return Number(pf).toFixed(2);
-}
-
-function fmtTokens(n) {
-  if (n == null) return "-";
-  const v = Number(n);
-  if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
-  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
-  return String(Math.round(v));
-}
-
-let lastReadinessLoadAt = 0;
-
-async function loadReadiness(force = false) {
-  if (!force && Date.now() - lastReadinessLoadAt < 60000) return;
-  lastReadinessLoadAt = Date.now();
-  const rd = await apiFetch("/api/automation/paper/readiness");
-  renderReadiness(rd);
-}
-
-function renderReadiness(rd) {
-  const periodEl = document.getElementById("readinessPeriod");
-  if (!periodEl || !rd) return;
-  const ep = rd.epoch || {};
-  periodEl.innerHTML = rd.since
-    ? `Periode paper sejak <b>${esc(fmtUtcToWib(rd.since))} WIB</b>${ep.note ? ` — ${esc(ep.note)}` : ""}. Histori sebelumnya tetap tersimpan.`
-    : `Menghitung <b>seluruh histori paper</b>. Klik <b>Mulai Periode Baru</b> setelah aturan/setting berubah agar Go/No-Go tidak tercampur data lama.`;
-
-  const p = rd.paper || {};
-  const g = rd.go_no_go || {};
-  const goBadge = document.getElementById("readinessGoBadge");
-  goBadge.className = `badge-pill ${g.go ? "badge-ok" : "badge-err"}`;
-  goBadge.textContent = g.status || "NO-GO";
-  const pct = Math.min(100, Math.round((Number(p.trades || 0) / Number(g.min_trades || 50)) * 100));
-  document.getElementById("readinessPaperBox").innerHTML = `
-    • Trade closed: <b>${p.trades || 0}</b> / ${g.min_trades || 50} ${g.enough_trades ? "✅" : `(kurang ${g.trades_remaining})`}
-      <div style="height:6px;border-radius:4px;background:var(--border);margin:4px 0 2px;"><div style="height:6px;border-radius:4px;width:${pct}%;background:${g.enough_trades ? "#22c55e" : "#60a5fa"};"></div></div>
-    • PF dalam R: <b>${fmtPfR(p.profit_factor_r, p.trades)}</b> ${g.pf_ok ? "✅" : `(syarat &gt; ${g.min_pf_r})`} | Total ${fmtR(p.sum_r)} | Rata-rata ${fmtR(p.avg_r)}<br/>
-    • WR ${p.winrate_pct || 0}% (${p.wins || 0}W / ${p.losses || 0}L / ${p.breakeven || 0} BEP) | MaxDD ${Number(p.max_drawdown_r || 0).toFixed(2)}R | Losing streak terpanjang ${p.max_losing_streak || 0}<br/>
-    <small style="color:var(--muted);">Belum terisi lalu dibatalkan: ${p.cancelled_before_fill || 0} | Masih open/pending: ${p.open_or_pending || 0}</small>
-  `;
-
-  const sa = rd.semi_auto || {};
-  const u = rd.llm_usage || {};
-  const apBadge = document.getElementById("readinessApprovalBadge");
-  apBadge.className = `badge-pill ${sa.gate_ok ? "badge-ok" : sa.decided ? "badge-warn" : "badge-muted"}`;
-  apBadge.textContent = sa.approval_rate_pct == null ? "Approval: -" : `Approval: ${Number(sa.approval_rate_pct).toFixed(0)}%`;
-  const byT = sa.by_type || {};
   const fmtT = (k, label) => (byT[k] ? `${label} ${byT[k].approved}✓/${byT[k].rejected}✗` : "");
   const typeTxt = [fmtT("ENTRY", "Entry"), fmtT("POSITION_MGMT", "Posisi")].filter(Boolean).join(" | ");
   document.getElementById("readinessSemiBox").innerHTML = `
@@ -644,64 +578,6 @@ function renderReadiness(rd) {
     • Panggilan LLM: <b>${u.llm_calls || 0}</b>${u.calls_per_closed_trade != null ? ` (${u.calls_per_closed_trade} per trade closed)` : ""}<br/>
     • Token tercatat: <b>${fmtTokens(u.total_tokens)}</b> dari ${u.calls_with_tokens || 0} panggilan${u.tokens_per_closed_trade != null ? ` (${fmtTokens(u.tokens_per_closed_trade)} per trade closed)` : ""}
   `;
-}
-
-function renderCounterfactualResult(cf) {
-  const sumBox = document.getElementById("counterfactualSummaryBox");
-  const badgeEl = document.getElementById("counterfactualAlphaBadge");
-  const detailsWrap = document.getElementById("counterfactualDetailsWrap");
-  if (!sumBox) return;
-  if (!cf || !cf.evaluated_trades) {
-    if (badgeEl) {
-      badgeEl.className = "badge-pill badge-muted";
-      badgeEl.textContent = "0 trade";
-    }
-    sumBox.style.color = "var(--muted)";
-    sumBox.innerHTML = `Belum ada trade Paper berstatus <b>CLOSED</b> untuk disimulasikan What-If.`;
-    if (detailsWrap) detailsWrap.style.display = "none";
-    return;
-  }
-  const act = cf.actual_ai || {};
-  const st = cf.what_if_static || {};
-  const alpha = Number(cf.alpha_usdt || 0);
-  if (badgeEl) {
-    badgeEl.className = `badge-pill ${alpha >= 0 ? "badge-ok" : "badge-err"}`;
-    badgeEl.textContent = `Alpha AI: ${alpha >= 0 ? "+" : "-"}$${Math.abs(alpha).toFixed(4)}`;
-  }
-  sumBox.style.color = "var(--text)";
-  sumBox.innerHTML = `
-    • <b>Aktual AI-Managed (${cf.evaluated_trades} trade):</b> WR ${act.winrate_pct || 0}% | Total ${fmtSignedPnl(act.total_pnl_usdt, true, 4)} | ${fmtR(act.sum_r)} | PF ${act.profit_factor || 0}<br/>
-    • <b>What-If Static (SL awal, TP awal maks ${cf.tp_cap_r || 2}R):</b> WR ${st.winrate_pct || 0}% | Total ${fmtSignedPnl(st.total_pnl_usdt, true, 4)} | ${fmtR(st.sum_r)} | PF ${st.profit_factor || 0}<br/>
-    • <b>Selisih dalam R (Alpha AI):</b> ${fmtR(cf.alpha_r)}<br/>
-    <small style="color:var(--muted);">Terselamatkan / hemat rugi dari SL penuh: <b>${cf.saved_from_sl_count || 0}</b> dari ${cf.evaluated_trades} trade.</small>
-  `;
-
-  if (detailsWrap) {
-    const rowsHtml = (cf.items || []).map((it) => `
-      <tr>
-        <td><b>${esc(it.symbol)}</b> <small style="color:var(--muted);">${esc(it.direction)}</small></td>
-        <td>${esc(it.actual_reason)} (${fmtSignedPnl(it.actual_pnl_usdt, true, 4)})</td>
-        <td>${esc(it.what_if_outcome)} (${fmtSignedPnl(it.what_if_pnl_usdt, false, 4)})</td>
-        <td>${fmtSignedPnl(it.alpha_usdt, true, 4)} <small>${it.alpha_r != null ? fmtR(it.alpha_r) : ""}</small></td>
-      </tr>
-    `).join("");
-    if (rowsHtml) {
-      detailsWrap.style.display = "block";
-      detailsWrap.innerHTML = `
-        <details>
-          <summary style="cursor:pointer;color:#60a5fa;font-weight:600;font-size:12.5px;">Lihat Rincian What-If per Trade (${cf.items.length} trade terbaru)</summary>
-          <div class="auto-table-wrap" style="margin-top:8px;">
-            <table class="auto-table" style="font-size:12px;">
-              <thead><tr><th>Pair</th><th>Aktual (AI-Managed)</th><th>What-If (SL/TP Awal)</th><th>Selisih (Alpha AI)</th></tr></thead>
-              <tbody>${rowsHtml}</tbody>
-            </table>
-          </div>
-        </details>
-      `;
-    } else {
-      detailsWrap.style.display = "none";
-    }
-  }
 }
 
 function fmtPrice(val) {
@@ -1619,10 +1495,9 @@ async function loadLiveData() {
   const pSt = pagerState.paper;
   const cSt = pagerState.circuit;
   const dSt = pagerState.decisions;
-  const [pf, summary, comp, positions, events, decisions] = await Promise.all([
+  const [pf, summary, positions, events, decisions] = await Promise.all([
     apiFetch("/api/automation/portfolio-state"),
     apiFetch("/api/automation/paper/summary"),
-    apiFetch("/api/automation/paper/comparison"),
     apiFetch(buildPaperPositionsUrl()),
     apiFetch(`/api/automation/circuit-events?limit=${cSt.pageSize}&offset=${(cSt.page - 1) * cSt.pageSize}`),
     apiFetch(buildDecisionsUrl()),
@@ -1634,7 +1509,7 @@ async function loadLiveData() {
   dSt.total = Number(decisions.total || 0);
   updateSymbolDatalist(positions.items);
   updateSymbolDatalist(decisions.items);
-  renderPortfolioAndSummary(pf, summary, comp);
+  renderPortfolioAndSummary(pf, summary);
   loadReadiness().catch(() => {});
   renderPaperPositions(positions.items);
   renderCircuitEvents(events.items);
@@ -1712,31 +1587,6 @@ async function init() {
   document.getElementById("btnToggleConfigSection")?.addEventListener("click", () => {
     const sec = document.getElementById("autoConfigSection");
     applyConfigCollapse(sec ? !sec.classList.contains("hidden") : false);
-  });
-
-  // Collapsible Evaluasi Performa Paper section (persisted in localStorage)
-  const EVAL_COLLAPSE_KEY = "mexc_auto_eval_collapsed";
-  const applyEvalCollapse = (collapsed) => {
-    const sec = document.getElementById("autoEvalSection");
-    const btn = document.getElementById("btnToggleEvalSection");
-    const caret = document.getElementById("evalToggleCaret");
-    const label = document.getElementById("evalToggleLabel");
-    if (sec) sec.classList.toggle("hidden", collapsed);
-    if (btn) btn.setAttribute("aria-expanded", String(!collapsed));
-    if (caret) caret.textContent = collapsed ? "▸" : "▾";
-    if (label) {
-      label.textContent = collapsed
-        ? "Tampilkan Evaluasi Performa Paper (AI-Managed vs Static TP/SL)"
-        : "Sembunyikan Evaluasi Performa Paper (AI-Managed vs Static TP/SL)";
-    }
-    try { localStorage.setItem(EVAL_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch (_) {}
-  };
-  let savedEvalCollapsed = false;
-  try { savedEvalCollapsed = localStorage.getItem(EVAL_COLLAPSE_KEY) === "1"; } catch (_) {}
-  applyEvalCollapse(savedEvalCollapsed);
-  document.getElementById("btnToggleEvalSection")?.addEventListener("click", () => {
-    const sec = document.getElementById("autoEvalSection");
-    applyEvalCollapse(sec ? !sec.classList.contains("hidden") : false);
   });
 
   // Interactive (i) info buttons for Automation settings
@@ -2177,19 +2027,6 @@ async function init() {
         showToast("Go/No-Go kini dihitung dari seluruh histori paper.");
       } catch (e) {
         showToast(`Gagal menyimpan periode: ${e.message}`);
-      }
-    })
-  );
-
-  const btnCf = document.getElementById("btnRunCounterfactual");
-  btnCf?.addEventListener("click", () =>
-    withButtonLoading(btnCf, "Menghitung...", async () => {
-      try {
-        const cf = await apiFetch("/api/automation/paper/counterfactual?limit=50", { method: "POST" });
-        renderCounterfactualResult(cf);
-        showToast(`Simulasi What-If selesai (${cf.evaluated_trades} trade dievaluasi).`);
-      } catch (e) {
-        showToast(`Gagal hitung What-If: ${e.message}`);
       }
     })
   );

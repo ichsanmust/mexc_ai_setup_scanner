@@ -376,14 +376,6 @@
       </div>
     </section>
 
-    <!-- Collapsible Toggle for Paper Performance Comparison & What-If -->
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-      <button id="btnToggleEvalSection" class="btn btn-secondary" type="button" aria-expanded="true" style="display:inline-flex;align-items:center;gap:6px;">
-        <span id="evalToggleCaret">▾</span>
-        <span id="evalToggleLabel">Sembunyikan Evaluasi Performa Paper (AI-Managed vs Static TP/SL)</span>
-      </button>
-    </div>
-
     <!-- Paper Shadow Readiness: Go/No-Go dalam R, approval SEMI_AUTO, panggilan LLM, periode paper -->
     <section id="autoReadinessSection" class="auto-card">
       <h3>
@@ -412,36 +404,6 @@
           <small style="color:var(--muted);line-height:1.4;">Gate Semi-Auto Live: approval &gt; 80% dari minimal 20 usulan yang lolos Risk Engine. Token tercatat sejak migrasi <code>20261212_paper_shadow_metrics.sql</code>.</small>
         </div>
       </div>
-    </section>
-
-    <!-- Paper Performance Comparison & What-If Counterfactual (Full Width, Symmetrical Card) -->
-    <section id="autoEvalSection" class="auto-card">
-      <h3>
-        <span>📊 Evaluasi Performa Paper: AI-Managed vs Static TP/SL</span>
-        <button id="btnRunCounterfactual" class="btn btn-secondary" type="button" title="Simulasikan perbandingan apel-ke-apel: hasil aktual AI vs andaikan trade yang sama dibiarkan ke SL/TP awal">🔬 Hitung Simulasi What-If</button>
-      </h3>
-      <div class="auto-grid-2">
-        <div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:6px;font-size:12.5px;">
-          <div style="font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:6px;">
-            <span>Ringkasan Posisi Paper CLOSED</span>
-            <span class="badge-pill badge-muted">Auto 10s</span>
-          </div>
-          <div id="comparisonBox" style="line-height:1.6;">Memuat perbandingan AI-Managed vs Static Rules...</div>
-          <small style="color:var(--muted);line-height:1.4;">
-            <strong>AI-Managed:</strong> posisi terisi yang exit-nya diubah AI (<code>MOVE_SL</code> / <code>PARTIAL_CLOSE</code> / <code>CLOSE_NOW</code>). <strong>Tanpa Intervensi:</strong> posisi terisi yang langsung menyentuh TP/SL awal. Order yang dibatalkan sebelum terisi tidak dihitung. Dua kelompok ini trade yang berbeda; perbandingan trade yang sama ada di Simulasi What-If (TP awal dibatasi 2R).
-          </small>
-        </div>
-        <div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:6px;font-size:12.5px;">
-          <div style="font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
-            <span>Simulasi What-If (Apel-ke-Apel Trade yang Sama)</span>
-            <span id="counterfactualAlphaBadge" class="badge-pill badge-muted">Belum dihitung</span>
-          </div>
-          <div id="counterfactualSummaryBox" style="line-height:1.6;color:var(--muted);">
-            Klik <strong>🔬 Hitung Simulasi What-If</strong> untuk mengecek ulang candle historis MEXC: membandingkan hasil aktual <strong>AI-Managed</strong> vs andaikan seluruh trade <code>CLOSED</code> tersebut dibiarkan pasif ke <strong>SL/TP awal</strong>.
-          </div>
-        </div>
-      </div>
-      <div id="counterfactualDetailsWrap" style="display:none;"></div>
     </section>
 
     <!-- Paper Positions (Full Width) -->
@@ -704,6 +666,6 @@
   </div>
 
   <div id="autoToast" class="auto-toast"></div>
-  <script src="/static/automation.js?v=20261210c"></script>
+  <script src="/static/automation.js?v=20261212a"></script>
 </body>
 </html>

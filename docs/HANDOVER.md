@@ -62,6 +62,7 @@ Celah paper vs live yang sudah ditutup (2026-12-12, `tests/test_paper_shadow_rea
 4. **Approval rate SEMI_AUTO** (`semi_auto_approval_stats`): usulan lolos Risk Engine yang disetujui (EXECUTED/FAILED) vs ditolak manual (`risk_reject_reason` "Ditolak manual…"), per jenis keputusan.
 5. **Token LLM dicatat**: kolom `ai_decision_logs.prompt_tokens` / `completion_tokens` (format OpenAI dan Anthropic, `risk_engine.extract_llm_usage`); panel menampilkan panggilan LLM dan token per trade closed. Data sebelum migrasi tidak punya token (26.4 panggilan LLM per trade closed pada 7–11 Des).
 6. **Panel AI vs Statis & What-If**: hanya posisi yang benar-benar terisi, mengikuti epoch, ada kolom R; baseline What-If memakai TP awal maksimal 2R (`COUNTERFACTUAL_TP_CAP_R`).
+   - **Dihapus (2026-12-12):** bagian UI *Evaluasi Performa Paper: AI-Managed vs Static TP/SL* beserta tombol sembunyikan/tampilkan dan tombol *Hitung Simulasi What-If* di `automation.html`/`automation.js`. Endpoint `/api/automation/paper/comparison` dan `/paper/counterfactual` masih ada di backend (tidak dipanggil UI).
 
 Sudah dicek dan **bukan** masalah: ukuran kontrak minimum MEXC (0/61 ditolak pada risk $0.6–$5), fee paper (maker 0%, taker 0.02%) sama dengan `contract/detail`.
 
