@@ -935,6 +935,64 @@ def score_hunter_candidate(
     return final_score, tags, compact_profile
 
 
+def btc_alignment_for(decision: str, btc_htf_ema_bias: Optional[str]) -> str:
+    """Classify a LONG/SHORT direction against BTC HTF ema_bias: ALIGNED | AGAINST | NEUTRAL | UNKNOWN."""
+    bias = str(btc_htf_ema_bias or "").strip().upper()
+    dec = str(decision or "").strip().upper()
+    if not bias or dec not in {"LONG", "SHORT"}:
+        return "UNKNOWN"
+    if (dec == "LONG" and bias == "BULLISH_ALIGNED") or (dec == "SHORT" and bias == "BEARISH_ALIGNED"):
+        return "ALIGNED"
+    if (dec == "LONG" and bias == "BEARISH_ALIGNED") or (dec == "SHORT" and bias == "BULLISH_ALIGNED"):
+        return "AGAINST"
+    return "NEUTRAL"
+
+
+HUNTER_BTC_ALIGNED_BONUS = 10.0
+HUNTER_BTC_AGAINST_PENALTY = 15.0
+
+
+def hunter_candidate_direction(profile: dict[str, Any]) -> Optional[str]:
+    """Best-guess trade direction of a Stage-1 candidate (LONG/SHORT) from its compact profile."""
+    ema_bias = str(profile.get("ema_bias") or "")
+    if ema_bias == "BULLISH_ALIGNED":
+        return "LONG"
+    if ema_bias == "BEARISH_ALIGNED":
+        return "SHORT"
+    structure = str(profile.get("structure") or "")
+    if structure == "HH_HL":
+        return "LONG"
+    if structure == "LH_LL":
+        return "SHORT"
+    if profile.get("swept_low") and not profile.get("swept_high"):
+        return "LONG"
+    if profile.get("swept_high") and not profile.get("swept_low"):
+        return "SHORT"
+    return None
+
+
+def apply_btc_alignment_to_hunter(
+    profile: dict[str, Any],
+    btc_htf_ema_bias: Optional[str],
+    mode: str = "SOFT",
+) -> dict[str, Any]:
+    """Re-rank a Stage-1 candidate by BTC HTF regime: bonus when aligned, penalty when against (0 LLM tokens)."""
+    if str(mode or "").strip().upper() not in {"SOFT", "STRICT"} or not btc_htf_ema_bias:
+        return profile
+    direction = hunter_candidate_direction(profile)
+    alignment = btc_alignment_for(direction or "", btc_htf_ema_bias) if direction else "NEUTRAL"
+    score = float(profile.get("hunter_score") or 0.0)
+    if alignment == "ALIGNED":
+        score += HUNTER_BTC_ALIGNED_BONUS
+    elif alignment == "AGAINST":
+        score -= HUNTER_BTC_AGAINST_PENALTY
+    profile["hunter_score"] = round(max(0.0, min(100.0, score)), 2)
+    profile["btc_alignment"] = alignment
+    if direction:
+        profile["dir_guess"] = direction
+    return profile
+
+
 def fallback_route_hunter_candidates(
     candidates: list[dict[str, Any]],
     strategies: list[str],

@@ -1739,6 +1739,14 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
         _upsert_setting(db, "btc_reversal_cooldown_minutes", str(body.btc_reversal_cooldown_minutes))
     if body.btc_mover_auto_interval_minutes is not None:
         _upsert_setting(db, "btc_mover_auto_interval_minutes", str(body.btc_mover_auto_interval_minutes))
+    if body.btc_alignment_mode is not None:
+        _upsert_setting(db, "btc_alignment_mode", body.btc_alignment_mode)
+    if body.btc_alignment_neutral_min_confidence is not None:
+        _upsert_setting(
+            db, "btc_alignment_neutral_min_confidence", str(body.btc_alignment_neutral_min_confidence)
+        )
+    if body.tp_max_rr is not None:
+        _upsert_setting(db, "tp_max_rr", str(body.tp_max_rr))
 
     db.commit()
     await _reconcile_realtime_trackers()

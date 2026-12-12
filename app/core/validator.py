@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..config import STRATEGY_MIN_RR, settings
 from ..models import Strategy, TradeSetup, utcnow
 from ..schemas import AISetupDecision
+from ..scanner.features import btc_alignment_for
 from .market_mover import detect_btc_intraday_reversal
 from .runtime_settings import resolve_runtime_settings
 
@@ -319,6 +320,47 @@ def validate_and_guard_setup(
                     f"BTC Intraday Gate: {strat_key} menahan {ai_decision.decision} saat BTC berbalik {rev_dir} ({btc_rev.get('reason')})",
                 )
 
+        # F6 / BTC Regime Alignment Gate (replay 4-12 Des 2026: searah BTC HTF PF 1.66 vs tidak searah PF 0.32)
+        align_mode = str(
+            (rt_cfg.get("btc_alignment_mode") if rt_cfg is not None else None) or settings.btc_alignment_mode
+        ).strip().upper()
+        btc_htf_bias_now = (snap_btc.get("htf") or {}).get("ema_bias") if isinstance(snap_btc, dict) else None
+        if (
+            align_mode in {"SOFT", "STRICT"}
+            and btc_htf_bias_now
+            and (ai_decision.symbol or "").strip().upper() != "BTC_USDT"
+        ):
+            alignment = btc_alignment_for(ai_decision.decision, btc_htf_bias_now)
+            if alignment == "AGAINST":
+                return (
+                    False,
+                    _clear_execution_levels(ai_decision),
+                    f"BTC Alignment Gate ({align_mode}): {ai_decision.decision} melawan BTC HTF {btc_htf_bias_now}",
+                )
+            if alignment == "NEUTRAL":
+                if align_mode == "STRICT":
+                    return (
+                        False,
+                        _clear_execution_levels(ai_decision),
+                        f"BTC Alignment Gate (STRICT): BTC HTF {btc_htf_bias_now} belum searah {ai_decision.decision}",
+                    )
+                neutral_min_conf = int(
+                    rt_cfg.get(
+                        "btc_alignment_neutral_min_confidence", settings.btc_alignment_neutral_min_confidence
+                    )
+                    if rt_cfg is not None
+                    else settings.btc_alignment_neutral_min_confidence
+                )
+                if ai_decision.confidence < neutral_min_conf:
+                    return (
+                        False,
+                        _clear_execution_levels(ai_decision),
+                        (
+                            f"BTC Alignment Gate (SOFT): BTC HTF {btc_htf_bias_now} netral, "
+                            f"confidence {ai_decision.confidence} < {neutral_min_conf}"
+                        ),
+                    )
+
     # Cross-check AI checklist consistency when provided
     if ai_decision.checklist is not None:
         if not ai_decision.checklist.rr_ok:
@@ -493,13 +535,52 @@ def validate_and_guard_setup(
             f"Calculated R:R {actual_rr:.2f} < minimum {eff_min_rr:.2f} for {ai_decision.strategy_used}",
         )
 
+    # TP cap: pull far targets in to max(strategy min_rr, tp_max_rr) R. SL is never touched.
+    tp_cap_setting = float(
+        rt_cfg.get("tp_max_rr", settings.tp_max_rr) if rt_cfg is not None else settings.tp_max_rr
+    )
+    tp_capped = False
+    orig_tp = tp
+    if tp_cap_setting > 0:
+        cap_rr = max(tp_cap_setting, float(min_rr))
+        if actual_rr > cap_rr + 1e-6:
+            fee_cap = entry * 0.0004 if snapshot is not None else 0.0
+            new_reward = cap_rr * (risk + fee_cap) + fee_cap
+            new_tp = entry + new_reward if ai_decision.decision == "LONG" else entry - new_reward
+            if new_tp > 0:
+                tp, reward, actual_rr, tp_capped = new_tp, new_reward, round(cap_rr, 4), True
+                # Re-run stale-LIMIT guard against the nearer target
+                if ai_decision.entry_type in ("LIMIT", "NONE") and live_price > 0:
+                    prog = (
+                        (live_price - entry) / reward
+                        if ai_decision.decision == "LONG"
+                        else (entry - live_price) / reward
+                    ) * 100.0
+                    if prog >= 65.0:
+                        return (
+                            False,
+                            _clear_execution_levels(ai_decision),
+                            (
+                                f"LIMIT {ai_decision.decision} too close to capped TP: live price ({live_price}) "
+                                f"already {prog:.1f}% toward TP ({tp:.8g}) (>= 65%)"
+                            ),
+                        )
+
     updates: dict = {"entry_price": entry, "stop_loss": sl, "risk_reward_ratio": actual_rr}
+    notes: list[str] = []
+    if tp_capped:
+        updates["take_profit"] = tp
+        orig_tp_str = f"{orig_tp:.8f}".rstrip("0").rstrip(".")
+        new_tp_str = f"{tp:.8f}".rstrip("0").rstrip(".")
+        notes.append(f" [TP cap {actual_rr:g}R: {orig_tp_str} -> {new_tp_str}]")
     if sl_padded:
         orig_str = f"{orig_sl:.8f}".rstrip("0").rstrip(".")
         new_str = f"{sl:.8f}".rstrip("0").rstrip(".")
         anchor_str = f"{sl_pad_anchor:.8f}".rstrip("0").rstrip(".")
         pad_note = f" [SL auto-pad +{eff_sl_sr_buf:g}x ATR: {orig_str} -> {new_str} di luar S/R {anchor_str}]"
-        updates["rationale"] = f"{(ai_decision.rationale or '').rstrip()}{pad_note}".strip()
+        notes.insert(0, pad_note)
+    if notes:
+        updates["rationale"] = f"{(ai_decision.rationale or '').rstrip()}{''.join(notes)}".strip()
     if ai_decision.entry_type == "NONE":
         updates["entry_type"] = "LIMIT"
     raw_invalidation = (ai_decision.invalidation_reason or "").strip()

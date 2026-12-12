@@ -138,6 +138,11 @@ class Settings(BaseSettings):
     btc_reversal_alert_ttl_minutes: int = 45
     btc_reversal_cooldown_minutes: int = 30
     btc_mover_auto_interval_minutes: int = 15
+    # BTC regime alignment gate (validator): OFF | SOFT (block counter-BTC-HTF, neutral BTC needs high conf) | STRICT
+    btc_alignment_mode: str = "SOFT"
+    btc_alignment_neutral_min_confidence: int = 85
+    # Cap take-profit distance at max(strategy min_rr, tp_max_rr) R (0 = off). Far TPs rarely fill in replays.
+    tp_max_rr: float = 2.0
 
     # Web Server & Auth
     app_host: str = "0.0.0.0"

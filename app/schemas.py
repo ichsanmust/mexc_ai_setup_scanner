@@ -490,6 +490,9 @@ class ScannerSettingsOut(BaseModel):
     btc_reversal_alert_ttl_minutes: int = 45
     btc_reversal_cooldown_minutes: int = 30
     btc_mover_auto_interval_minutes: int = 15
+    btc_alignment_mode: Literal["OFF", "SOFT", "STRICT"] = "SOFT"
+    btc_alignment_neutral_min_confidence: int = 85
+    tp_max_rr: float = 2.0
 
 
 class ScannerSettingsUpdate(BaseModel):
@@ -557,6 +560,9 @@ class ScannerSettingsUpdate(BaseModel):
     btc_reversal_alert_ttl_minutes: Optional[int] = Field(default=None, ge=5, le=240)
     btc_reversal_cooldown_minutes: Optional[int] = Field(default=None, ge=5, le=240)
     btc_mover_auto_interval_minutes: Optional[int] = Field(default=None, ge=0, le=240)
+    btc_alignment_mode: Optional[Literal["OFF", "SOFT", "STRICT"]] = None
+    btc_alignment_neutral_min_confidence: Optional[int] = Field(default=None, ge=0, le=100)
+    tp_max_rr: Optional[float] = Field(default=None, ge=0.0, le=10.0)
 
 
 class TelegramTestRequest(BaseModel):

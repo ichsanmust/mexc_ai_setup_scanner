@@ -5007,6 +5007,12 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   if (slSrBufEl) slSrBufEl.value = scannerCfg.sl_sr_buffer_atr ?? 0.4;
   const maxSameDirEl = document.getElementById("cfg-max-active-same-dir");
   if (maxSameDirEl) maxSameDirEl.value = scannerCfg.max_active_same_direction ?? 5;
+  const btcAlignEl = document.getElementById("cfg-btc-alignment-mode");
+  if (btcAlignEl) btcAlignEl.value = scannerCfg.btc_alignment_mode || "SOFT";
+  const btcAlignConfEl = document.getElementById("cfg-btc-alignment-neutral-conf");
+  if (btcAlignConfEl) btcAlignConfEl.value = scannerCfg.btc_alignment_neutral_min_confidence ?? 85;
+  const tpMaxRrEl = document.getElementById("cfg-tp-max-rr");
+  if (tpMaxRrEl) tpMaxRrEl.value = scannerCfg.tp_max_rr ?? 2.0;
   const aiCriticEl = document.getElementById("cfg-ai-critic-enabled");
   if (aiCriticEl) aiCriticEl.checked = Boolean(scannerCfg.ai_critic_enabled);
   const btcGuardEl = document.getElementById("cfg-btc-reversal-guard-enabled");
@@ -5670,6 +5676,9 @@ async function saveScannerSettings() {
     sl_cooldown_minutes: parseNumField("cfg-sl-cooldown-minutes"),
     sl_sr_buffer_atr: parseNumField("cfg-sl-sr-buffer-atr"),
     max_active_same_direction: parseNumField("cfg-max-active-same-dir"),
+    btc_alignment_mode: document.getElementById("cfg-btc-alignment-mode")?.value || "SOFT",
+    btc_alignment_neutral_min_confidence: parseNumField("cfg-btc-alignment-neutral-conf"),
+    tp_max_rr: parseNumField("cfg-tp-max-rr"),
     ai_critic_enabled: document.getElementById("cfg-ai-critic-enabled")?.checked ?? false,
     btc_reversal_guard_enabled: document.getElementById("cfg-btc-reversal-guard-enabled")?.checked ?? true,
     btc_reversal_pct_threshold: parseNumField("cfg-btc-reversal-pct-threshold"),

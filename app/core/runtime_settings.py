@@ -48,6 +48,9 @@ RUNTIME_SETTING_KEYS = [
     "btc_reversal_alert_ttl_minutes",
     "btc_reversal_cooldown_minutes",
     "btc_mover_auto_interval_minutes",
+    "btc_alignment_mode",
+    "btc_alignment_neutral_min_confidence",
+    "tp_max_rr",
     "auto_pair_min_volume",
     "auto_use_ai_ranking",
     "autopilot_pool_size",
@@ -70,6 +73,7 @@ RUNTIME_SETTING_KEYS = [
     "telegram_notify_tp_sl",
 ]
 
+BTC_ALIGNMENT_MODES = {"OFF", "SOFT", "STRICT"}
 PAIR_SELECTION_MODES = {"TOP_N", "CUSTOM", "AUTO", "AI_AUTOPILOT", "AI_EVENT_DRIVEN"}
 TRACKER_MODES = {"LIVE", "INTERVAL"}
 
@@ -118,6 +122,11 @@ def _parse_pair_selection_mode(raw: Optional[str], default: str = "TOP_N") -> st
         return val
     d = str(default or "TOP_N").strip().upper()
     return d if d in PAIR_SELECTION_MODES else "TOP_N"
+
+
+def _parse_btc_alignment_mode(raw: Optional[str], default: str = "SOFT") -> str:
+    val = (raw if raw is not None else default or "SOFT").strip().upper()
+    return val if val in BTC_ALIGNMENT_MODES else "SOFT"
 
 
 def _parse_tracker_mode(raw: Optional[str], default: str = "LIVE") -> str:
@@ -309,4 +318,12 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         "btc_mover_auto_interval_minutes": _parse_int(
             rows.get("btc_mover_auto_interval_minutes"), settings.btc_mover_auto_interval_minutes, 0, 240
         ),
+        "btc_alignment_mode": _parse_btc_alignment_mode(rows.get("btc_alignment_mode"), settings.btc_alignment_mode),
+        "btc_alignment_neutral_min_confidence": _parse_int(
+            rows.get("btc_alignment_neutral_min_confidence"),
+            settings.btc_alignment_neutral_min_confidence,
+            0,
+            100,
+        ),
+        "tp_max_rr": _parse_float(rows.get("tp_max_rr"), settings.tp_max_rr, 0.0, 10.0),
     }

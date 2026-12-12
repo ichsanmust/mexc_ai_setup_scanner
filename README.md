@@ -58,6 +58,11 @@ Aplikasi lokal berbasis Python untuk memindai peluang trading **Crypto Futures d
   - **Mode Scan AI Otomatis Hemat Token (`AI_AUTOPILOT` & `AI_EVENT_DRIVEN`):**
   - **`AI Hunter + Autopilot` (`AI_AUTOPILOT`):** Menggunakan *3-Stage Funnel* — **Stage-1** menyapu cepat pool luas (default `40` pair likuid di `Min15`, **0 token AI**) untuk mendeteksi *sweep*, *squeeze/compression*, tren selaras dekat EMA21/S&R, *volume spike*, *RS vs BTC*, dan *OI delta*; **Stage-2** mengirim Top 25 ringkasan teknikal + konteks `BTC_USDT` live dalam **1× batch call** untuk memilih maks `8` pair terbaik dan memetakan **tepat 1 strategi paling cocok per pair** (opsional memakai model lebih ringan lewat `autopilot_triage_model_id`); **Stage-3** menjalankan analisa mendalam + orderbook hanya untuk pair & strategi hasil routing tersebut.
   - **`AI Event Radar` (`AI_EVENT_DRIVEN`):** Radar real-time di background ([app/core/event_radar.py](app/core/event_radar.py)) yang memantau ticker & OI seluruh pair kripto likuid tiap `20` detik (**0 token AI saat market sepi**) untuk mendeteksi **Price Burst**, **OI Spike**, **Break 24h High/Low**, atau **BTC Shock** dengan cooldown per pair. Dilengkapi **Candle-Close Confirmation Queue** (pair anomali ditampung & digabung di antrean panas lalu otomatis dieksekusi serentak +5 detik setelah candle LTF `Min5`/`Min15` resmi **CLOSE**, dibatasi maks `event_max_pairs_per_trigger` hingga `15` pair berskor tertinggi), pelunakan konteks BTC saat sideways, dan badge live antrean di topbar & Riwayat Scan. Saat aktif, Auto Scan berbasis interval otomatis dinonaktifkan (tombol **Scan Now** manual tetap tersedia).
+  - **Filter Searah BTC (`btc_alignment_mode`, default `SOFT`) & Batas TP (`tp_max_rr`, default `2.0`)** — keduanya di validator (Risk Guard, hanya memperketat):
+    - **F6 BTC Alignment Gate:** `SOFT` menolak `LONG` saat BTC HTF `BEARISH_ALIGNED` / `SHORT` saat `BULLISH_ALIGNED`, dan saat BTC HTF netral (`MIXED`/`FLAT_RANGING`) hanya meloloskan confidence `>= btc_alignment_neutral_min_confidence` (default `85`); `STRICT` hanya meloloskan setup searah BTC HTF; `OFF` nonaktif. BTC_USDT sendiri dan snapshot tanpa konteks BTC tidak terkena.
+    - **TP Cap:** jika R:R AI `> max(min R:R strategi efektif, tp_max_rr)`, TP ditarik ke batas tersebut (SL tidak diubah, catatan `[TP cap …]` ditambahkan ke rationale). Guard LIMIT basi (`>= 65%` menuju TP) dicek ulang terhadap TP baru. `0` = nonaktif.
+    - **Stage-1 AI Hunter / Event Radar** ikut memakai mode ini: kandidat searah BTC HTF (Min60) mendapat bonus `+10` skor, yang melawan `-15`, dan aturan alignment dikirim ke prompt triage agar routing memilih bias searah BTC (telemetri: `ai_autopilot.btc_alignment_mode` / `btc_htf_bias`).
+    - Diatur di **Settings & AI** (Filter Searah BTC, Min Confidence saat BTC Netral, Batas TP Maks). Dasar data: lihat bagian *Replay Setup* di §9.
   - **Efisiensi token mode routing (Autopilot / Hybrid Radar / Event Radar):**
     - **Memo `NO_TRADE` per candle LTF:** setelah AI menjawab `NO_TRADE` untuk pasangan *pair + strategi*, pasangan itu **tidak dikirim lagi ke LLM sampai candle LTF strategi tersebut close** (snapshot praktis identik → jawaban sama). Tercatat sebagai `SKIPPED` dengan alasan `[NO_TRADE MEMO]`. Data VPS 4–12 Des 2026: ±10% panggilan AI routing adalah pengulangan `NO_TRADE` di candle yang sama. Matikan via `NO_TRADE_MEMO_ENABLED=false` di `.env` (memo hanya di memori, hilang saat restart).
     - **Skip setup aktif:** jika sudah ada setup aktif (`OPEN`/`ENTRY_HIT`/`MANUAL_TAKEN`/`EXTENDED`) dengan simbol + strategi yang sama, LLM tidak dipanggil (validator pasti menolak: arah sama = duplikat, arah lawan = konflik). Alasan `[ACTIVE SETUP]`. Berlaku di semua mode.
@@ -539,6 +544,30 @@ Script read-only untuk mengevaluasi performa historis `trade_setups` berdasarkan
 .venv/bin/python -m scripts.analyze_setups --days 30
 .venv/bin/python -m scripts.analyze_setups --start 2026-11-26 --end 2026-12-03 --include-bep --csv audit.csv --json audit.json
 ```
+
+### Replay Setup di Candle Asli (`scripts/replay_setups.py`)
+
+`analyze_setups` hanya membaca status yang dilacak tracker, sehingga setup yang di-skip Entry Agent (`MANUAL_SKIPPED`) tidak pernah diketahui hasilnya. `replay_setups` memutar ulang **seluruh** setup di candle 5m publik: entry terisi → SL atau TP mana yang tersentuh lebih dulu (SL & TP di candle yang sama = SL, konservatif), timeout 48 jam setelah fill, tanpa fee. Output per strategi, arah, **searah BTC HTF** (`ALIGNED/AGAINST/NEUTRAL`), mode scan, model, confidence, plus perbandingan varian **TP cap** (entry & SL sama). Read-only.
+
+```bash
+.venv/bin/python -m scripts.replay_setups --days 14
+.venv/bin/python -m scripts.replay_setups --start 2026-12-04 --end 2026-12-13 --tp-caps 1.5,2,3 --csv replay.csv
+# Jika API MEXC diblokir dari jaringan lokal, pakai candle futures Gate.io (proxy harga, bukan identik):
+.venv/bin/python -m scripts.replay_setups --days 14 --source gate
+```
+
+**Hasil replay 4–12 Des 2026 (145 setup, 109 terisi) yang mendasari Filter Searah BTC & TP Cap:**
+
+| Kondisi | Trade terisi | PF | Win |
+|---|---|---|---|
+| Semua setup (aturan lama) | 109 | 0.72 | 17.5% |
+| Searah BTC HTF | 42 | 1.67 | 29% |
+| Melawan / BTC netral | 67 | 0.18 / 0.37 | 0–14% |
+| Simulasi **SOFT + TP cap 2R** (aturan baru) | 54 | **1.75** | 45% |
+
+Catatan: sampel ±1 minggu saat BTC bearish (belum ada sampel LONG saat BTC bullish). Ulangi replay ini rutin (mis. mingguan di VPS) sebelum menyimpulkan.
+
+Temuan lain dari replay yang sama: confidence AI tidak berkorelasi dengan hasil (band 65 justru terbaik, jadi menaikkan `min_confidence` bukan solusi akurasi); `SWING_CONTRARIAN_SQUEEZE` 0 TP dari 11 trade terisi; mode `AI_EVENT_DRIVEN` 0 TP dari 17; detektor BTC Intraday Reversal **tidak** memprediksi arah BTC 1–4 jam berikutnya (±48% benar dalam replay 60 hari) — gunakan sebagai alarm risiko, bukan pemicu entry.
 
 ---
 

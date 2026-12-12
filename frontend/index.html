@@ -1225,6 +1225,31 @@
                   </label>
                   <input id="cfg-max-active-same-dir" type="number" min="0" max="50" value="5" />
                 </div>
+                <div>
+                  <label for="cfg-btc-alignment-mode">
+                    Filter Searah BTC (HTF)
+                    <button type="button" class="info-btn" data-info-title="Filter Searah BTC (HTF)" data-info="Gerbang deterministik di validator berdasarkan ema_bias BTC_USDT di HTF strategi. SOFT (disarankan): tolak setup yang melawan BTC HTF; saat BTC netral (MIXED/FLAT) hanya setup dengan confidence tinggi yang lolos. STRICT: hanya setup searah BTC HTF. OFF: nonaktif. Replay 4–12 Des 2026: searah BTC PF 1.66 vs tidak searah PF 0.32. Juga dipakai Stage-1 AI Hunter untuk memprioritaskan kandidat searah BTC.">i</button>
+                  </label>
+                  <select id="cfg-btc-alignment-mode">
+                    <option value="SOFT">SOFT (disarankan)</option>
+                    <option value="STRICT">STRICT</option>
+                    <option value="OFF">OFF</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="cfg-btc-alignment-neutral-conf">
+                    Min Confidence saat BTC Netral
+                    <button type="button" class="info-btn" data-info-title="Min Confidence saat BTC Netral" data-info="Khusus mode SOFT: saat BTC HTF MIXED/FLAT_RANGING, setup hanya lolos jika confidence AI >= nilai ini (0–100, default 85).">i</button>
+                  </label>
+                  <input id="cfg-btc-alignment-neutral-conf" type="number" min="0" max="100" value="85" />
+                </div>
+                <div>
+                  <label for="cfg-tp-max-rr">
+                    Batas TP Maks (R)
+                    <button type="button" class="info-btn" data-info-title="Batas TP Maks (R)" data-info="Jika R:R dari AI lebih besar dari max(min R:R strategi, nilai ini), TP otomatis ditarik ke batas tersebut (SL tidak diubah). Replay: banyak setup sempat profit >= 1R lalu balik ke SL karena TP 3–4R terlalu jauh. Default 2.0, isi 0 untuk nonaktif.">i</button>
+                  </label>
+                  <input id="cfg-tp-max-rr" type="number" step="0.1" min="0" max="10" value="2.0" />
+                </div>
               </div>
               <div style="margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--border);">
                 <label class="checkbox-inline">

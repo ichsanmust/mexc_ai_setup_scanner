@@ -66,7 +66,7 @@ app/
   ai/analyzer.py                # semua panggilan LLM scanner, resolve_llm_config_for_model (multi-provider)
   core/
     pipeline.py                 # orkestrasi scan (+ memo NO_TRADE & skip setup aktif sebelum LLM)
-    validator.py                # hard filter & R:R, cooldown, exposure
+    validator.py                # hard filter F1–F6 (F6 = searah BTC HTF), R:R + TP cap, cooldown, exposure
     tracker.py                  # outcome tracker (WS+REST); SKIP setup yg dikelola PaperPosition/OrderExecution AI
     order_sizing.py             # sizing, leverage, liq_before_sl
     market_mover.py, event_radar.py, invalidation_checker.py
@@ -93,7 +93,7 @@ prompts/                        # prompt strategi + automation_entry_approval.tx
 frontend/                       # index/app.js, automation.*, live_office.*, spot.*, flow.html
 update_database/                # migrasi SQL manual (tanggal_nama.sql); init_database.sql = skema awal
 tests/                          # pytest (banyak: test_automation_phase1..5, scheduler, setup_sync, tracker, mexc_*)
-scripts/                        # reset_password.py, backup_and_reset_db.py, analyze_setups.py
+scripts/                        # reset_password.py, backup_and_reset_db.py, analyze_setups.py, replay_setups.py
 ```
 
 ### Alur data ringkas
@@ -177,5 +177,6 @@ Lakukan code review read-only terhadap seluruh jalur eksekusi live di project me
 - Apakah `docs/ai_automation_implementation_plan.md` §3 masih menyebut `mexc_ws.py` (lama) — file aktual: `mexc_ws_public.py` & `mexc_ws_private.py`.
 - Jumlah test/baseline hijau sebelum mulai (`pytest -q`).
 - Optimasi scan mode routing (Des 2026, `tests/test_autopilot_scan_efficiency.py`): memo `NO_TRADE` per candle LTF (`ScanPipeline._no_trade_memo`, setting `no_trade_memo_enabled`), skip LLM bila ada setup aktif simbol+strategi sama (`ACTIVE_SETUP_STATUSES` di `validator.py`), OI delta Stage-1 dipakai ulang di Stage-3, retry scan terjadwal saat `SKIPPED`, dan `EventRadar.mark_scanned_elsewhere()` (ganti `_pending_queue.clear()`). Jangan sampai regress.
+- Optimasi akurasi scanner (Des 2026, `tests/test_btc_alignment_and_tp_cap.py`): F6 BTC Alignment Gate (`btc_alignment_mode` OFF/SOFT/STRICT + `btc_alignment_neutral_min_confidence`) & TP cap (`tp_max_rr`) di `validator.py`; re-ranking Stage-1 searah BTC (`apply_btc_alignment_to_hunter` di `features.py`, `_btc_alignment_triage_context` di `pipeline.py`); `scripts/replay_setups.py` untuk replay seluruh setup di candle asli (`--source gate` bila MEXC diblokir lokal). Semua setting di `app_settings` (tanpa migrasi skema). Rekomendasi setting non-kode (belum diterapkan, keputusan user): nonaktifkan sementara `SWING_CONTRARIAN_SQUEEZE`, `MEAN_REVERSION_SCALP`, `SCALP_LIQUIDITY_SWEEP_REVERSAL`; jangan pakai `AI_EVENT_DRIVEN` untuk entry.
 - Baseline test per 2026-12-12: 7 test gagal **sebelum** optimasi ini (`test_automation_scheduler` ×2, `test_automation_setup_sync`, `test_pipeline::ai_critic`, `test_scan_optimizations::keeps_good_setups`, `test_tracker_mexc_sync` ×2) — pre-existing, belum diselidiki.
 - Commit-commit terakhir berfokus pada: guardrail anti-panik Position Manager, losing-streak size reduction, ketahanan parsing JSON LLM (truncated/empty), dan UI Live Office — jangan sampai regress.

@@ -476,6 +476,10 @@ def test_validator_btc_intraday_gate_blocks_opposing_trend_but_allows_contrarian
     db, _, _ = db_session
     from app.models import AppSetting
 
+    # Isolate the F5 intraday gate from the F6 BTC HTF alignment gate (covered in its own tests)
+    db.add(AppSetting(key="btc_alignment_mode", value="OFF", description="isolate F5"))
+    db.commit()
+
     btc_up_snap = {
         "market_ticker": {"last_price": 100.0},
         "htf_1h": {"ema_bias": "BEARISH_ALIGNED"},

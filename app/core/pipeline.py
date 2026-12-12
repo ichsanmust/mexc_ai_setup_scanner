@@ -30,6 +30,7 @@ from ..scanner.features import (
     fallback_route_hunter_candidates,
     prefilter_and_build_snapshot,
     prescreen_for_strategy,
+    apply_btc_alignment_to_hunter,
     score_hunter_candidate,
     summarize_orderbook,
     summarize_timeframe,
@@ -133,6 +134,46 @@ def _summarize_macro_tf(candles: list[dict[str, Any]], interval: str) -> dict[st
         "dist_to_support_pct": s["dist_to_support_pct"],
         "dist_to_resistance_pct": s["dist_to_resistance_pct"],
     }
+
+
+def _btc_hunt_htf_bias(btc_candles_by_iv: dict[str, list[dict[str, Any]]], profiles: dict[str, dict[str, Any]]) -> str | None:
+    """BTC HTF ema_bias used to re-rank Stage-1 candidates (Min60 preferred = most strategies' HTF)."""
+    order = ["Min60"] + [str((p or {}).get("htf") or "") for p in profiles.values()]
+    for iv in order:
+        candles = btc_candles_by_iv.get(iv) if iv else None
+        if candles and len(candles) >= 60:
+            try:
+                return summarize_timeframe(candles, iv).get("ema_bias")
+            except Exception:
+                return None
+    return None
+
+
+def _btc_alignment_triage_context(
+    base: dict[str, Any] | None,
+    btc_htf_bias: str | None,
+    mode: str,
+) -> dict[str, Any] | None:
+    """Add the BTC alignment rule to the triage BTC context so routing favors regime-aligned bias."""
+    ctx = dict(base or {})
+    if mode in {"SOFT", "STRICT"} and btc_htf_bias:
+        ctx["btc_htf_ema_bias"] = btc_htf_bias
+        if btc_htf_bias in {"BULLISH_ALIGNED", "BEARISH_ALIGNED"}:
+            side = "LONG" if btc_htf_bias == "BULLISH_ALIGNED" else "SHORT"
+            ctx["alignment_rule"] = (
+                f"Mode {mode}: BTC HTF {btc_htf_bias} -> hanya bias {side} yang lolos validator; "
+                f"setup berlawanan akan DITOLAK. Prioritaskan pair dengan bias {side}."
+            )
+        elif mode == "STRICT":
+            ctx["alignment_rule"] = (
+                f"Mode STRICT: BTC HTF netral ({btc_htf_bias}) -> semua setup akan DITOLAK sampai BTC searah."
+            )
+        else:
+            ctx["alignment_rule"] = (
+                f"Mode SOFT: BTC HTF netral ({btc_htf_bias}) -> hanya setup sangat kuat (confidence tinggi) yang lolos; "
+                "prioritaskan pair dengan struktur paling bersih & RS kuat."
+            )
+    return ctx or None
 
 
 def _scale_atr_bounds(min_atr_pct: float, max_atr_pct: float, ltf_interval: str) -> tuple[float, float]:
@@ -676,6 +717,11 @@ class ScanPipeline:
 
                 ev_scored_raw = await asyncio.gather(*(_score_ev_pair(p) for p in triggered_pairs))
                 ev_scored = [item for item in ev_scored_raw if item is not None]
+                ev_align_mode = str(rt_cfg.get("btc_alignment_mode") or "SOFT").strip().upper()
+                ev_btc_bias = _btc_hunt_htf_bias(btc_candles_by_iv, profiles)
+                for _, comp in ev_scored:
+                    apply_btc_alignment_to_hunter(comp, ev_btc_bias, ev_align_mode)
+                ev_scored.sort(key=lambda x: float(x[1].get("hunter_score") or 0.0), reverse=True)
                 ev_profiles = [c for _, c in ev_scored]
 
                 triage_llm_cfg = resolve_llm_config_for_model(db, rt_cfg.get("autopilot_triage_model_id"))
@@ -711,7 +757,9 @@ class ScanPipeline:
                                 strategies=strategy_catalog,
                                 max_picks=len(ev_profiles),
                                 llm_config=triage_llm_cfg,
-                                btc_context=btc_market_mover_summary,
+                                btc_context=_btc_alignment_triage_context(
+                                    btc_market_mover_summary, ev_btc_bias, ev_align_mode
+                                ),
                                 risk_profile=rt_cfg["risk_profile"],
                                 timeout_seconds=rt_cfg["llm_timeout_seconds"],
                                 max_tokens=rt_cfg["llm_max_tokens"],
@@ -885,6 +933,10 @@ class ScanPipeline:
                 scored_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = [
                     item for item in s1_results if item is not None
                 ]
+                align_mode = str(rt_cfg.get("btc_alignment_mode") or "SOFT").strip().upper()
+                btc_hunt_bias = _btc_hunt_htf_bias(btc_candles_by_iv, profiles)
+                for _, comp in scored_pairs:
+                    apply_btc_alignment_to_hunter(comp, btc_hunt_bias, align_mode)
                 scored_pairs.sort(key=lambda x: float(x[1].get("hunter_score") or 0.0), reverse=True)
                 triage_pool = scored_pairs[: min(25, len(scored_pairs))]
                 triage_profiles = [c for _, c in triage_pool]
@@ -919,7 +971,11 @@ class ScanPipeline:
                             strategies=strategy_catalog,
                             max_picks=max_picks,
                             llm_config=triage_llm_cfg,
-                            btc_context=(btc_market_mover_summary if auto_adapt_btc else None),
+                            btc_context=_btc_alignment_triage_context(
+                                btc_market_mover_summary if auto_adapt_btc else None,
+                                btc_hunt_bias,
+                                align_mode,
+                            ),
                             risk_profile=rt_cfg["risk_profile"],
                             timeout_seconds=rt_cfg["llm_timeout_seconds"],
                             max_tokens=rt_cfg["llm_max_tokens"],
@@ -970,6 +1026,8 @@ class ScanPipeline:
                     "btc_auto_adapt": auto_adapt_btc,
                     "btc_regime": (btc_market_mover_summary or {}).get("overall_regime"),
                     "btc_bias": (btc_market_mover_summary or {}).get("overall_bias"),
+                    "btc_alignment_mode": align_mode,
+                    "btc_htf_bias": btc_hunt_bias,
                     "routes": route_records,
                     "estimated_calls_saved": max(0, naive_calls - routed_calls),
                 }
