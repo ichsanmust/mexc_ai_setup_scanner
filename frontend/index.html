@@ -1809,7 +1809,7 @@
   </div>
 
   <div id="confirm-scan-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-scan-title">
-    <div class="modal-card modal-card-sm">
+    <div class="modal-card confirm-scan-card">
       <div class="modal-header">
         <h2 id="confirm-scan-title">Konfirmasi Run Scan</h2>
         <button type="button" id="btn-close-confirm-scan" class="btn-icon" title="Tutup">&times;</button>
@@ -1833,9 +1833,22 @@
             <span class="subtitle-sm">Strategi Aktif</span>
             <div id="confirm-scan-strategies" class="confirm-scan-chips"></div>
           </div>
-          <div id="confirm-scan-btc-row" class="confirm-scan-row hidden">
-            <span class="subtitle-sm">BTC Market Mover</span>
-            <span id="confirm-scan-btc">-</span>
+          <div id="confirm-scan-btc-row" class="confirm-scan-row confirm-scan-btc-block">
+            <div class="confirm-scan-btc-head">
+              <span class="subtitle-sm">BTC Market Mover</span>
+              <button type="button" id="btn-confirm-scan-btc" class="btn btn-secondary btn-sm" title="Scan ulang kondisi BTC_USDT">Scan BTC_USDT</button>
+            </div>
+            <div id="confirm-scan-btc-meta" class="subtitle-sm"></div>
+            <div class="confirm-scan-btc-panels">
+              <div class="btc-advisor-box">
+                <h4>Kondisi BTC</h4>
+                <p id="confirm-scan-btc-headline">-</p>
+              </div>
+              <div class="btc-advisor-box">
+                <h4 id="confirm-scan-outlook-title">Outlook Router AI</h4>
+                <p id="confirm-scan-outlook-text">-</p>
+              </div>
+            </div>
           </div>
         </div>
         <div class="edit-status-actions">

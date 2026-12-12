@@ -4550,15 +4550,45 @@ function renderStrategySettingsUI(activeList = null) {
       checksWrap.innerHTML = state.strategies
         .map(
           (s) => `
-          <label class="strategy-check-item" title="${escapeHtml(s.description || s.display_name || s.name)} | Tipe: ${escapeHtml(s.trade_style || "-")} | Lama: ${escapeHtml(s.holding_period || "-")} | Sugesti: HTF ${escapeHtml(s.suggested_htf || "-")} / LTF ${escapeHtml(s.suggested_ltf || "-")}">
-            <input type="checkbox" name="cfg_strategy" value="${escapeHtml(s.name)}" ${activeSet.has(s.name) ? "checked" : ""} />
-            <div class="strategy-check-body">
-              <div class="strategy-check-title">${escapeHtml(s.name)}</div>
-              <div class="strategy-check-meta">${escapeHtml(s.trade_style || "CUSTOM")} &bull; ${escapeHtml(s.holding_period || "-")} &bull; HTF ${escapeHtml(s.suggested_htf || "-")} / LTF ${escapeHtml(s.suggested_ltf || "-")} &bull; R:R ${Number(s.min_rr).toFixed(1)}${s.router_enabled === false ? ' &bull; <span title="Tidak dipilih Router AI; hanya dipakai di Pair Manual tanpa routing">Router OFF</span>' : ""}</div>
-            </div>
-          </label>`
+          <div class="strategy-check-row">
+            <label class="strategy-check-item" title="${escapeHtml(s.description || s.display_name || s.name)} | Tipe: ${escapeHtml(s.trade_style || "-")} | Lama: ${escapeHtml(s.holding_period || "-")} | Sugesti: HTF ${escapeHtml(s.suggested_htf || "-")} / LTF ${escapeHtml(s.suggested_ltf || "-")}">
+              <input type="checkbox" name="cfg_strategy" value="${escapeHtml(s.name)}" ${activeSet.has(s.name) ? "checked" : ""} />
+              <div class="strategy-check-body">
+                <div class="strategy-check-title">${escapeHtml(s.name)}</div>
+                <div class="strategy-check-meta">${escapeHtml(s.trade_style || "CUSTOM")} &bull; ${escapeHtml(s.holding_period || "-")} &bull; HTF ${escapeHtml(s.suggested_htf || "-")} / LTF ${escapeHtml(s.suggested_ltf || "-")} &bull; R:R ${Number(s.min_rr).toFixed(1)}</div>
+              </div>
+            </label>
+            <label class="strategy-router-toggle" title="Centang agar Router AI boleh memilih strategi ini (langsung tersimpan)">
+              <input type="checkbox" data-strat-router="${s.id}" ${s.router_enabled !== false ? "checked" : ""} />
+              <span>Router AI</span>
+            </label>
+          </div>`
         )
         .join("");
+
+      // Toggle Router AI per strategi: langsung disimpan ke DB, checklist aktif yang belum disimpan tetap dipertahankan
+      checksWrap.querySelectorAll("input[data-strat-router]").forEach((cb) => {
+        cb.addEventListener("change", async () => {
+          const id = Number(cb.dataset.stratRouter);
+          const target = state.strategies.find((x) => x.id === id);
+          const wantOn = cb.checked;
+          cb.disabled = true;
+          try {
+            const updated = await apiRequest(`/api/strategies/${id}/router-toggle`, { method: "POST" });
+            if (target) target.router_enabled = updated.router_enabled;
+            showToast(`${updated.name}: Router AI ${updated.router_enabled ? "ON" : "OFF"}`);
+            const currentActive = Array.from(
+              document.querySelectorAll('input[name="cfg_strategy"]:checked')
+            ).map((x) => x.value);
+            renderStrategySettingsUI(currentActive);
+          } catch (err) {
+            cb.checked = !wantOn;
+            showToast(err.message, true);
+          } finally {
+            cb.disabled = false;
+          }
+        });
+      });
     }
   }
 
@@ -6725,9 +6755,6 @@ function wireEvents() {
     const llmEl = document.getElementById("confirm-scan-llm");
     const pairModeEl = document.getElementById("confirm-scan-pair-mode");
     const pairsDetailEl = document.getElementById("confirm-scan-pairs-detail");
-    const stratsEl = document.getElementById("confirm-scan-strategies");
-    const btcRow = document.getElementById("confirm-scan-btc-row");
-    const btcEl = document.getElementById("confirm-scan-btc");
 
     if (llmEl) llmEl.textContent = llmLabel;
     if (pairModeEl) {
@@ -6755,22 +6782,7 @@ function wireEvents() {
         pairsDetailEl.innerHTML = `<span class="badge badge-neutral">Sapu ${scannerCfg.autopilot_pool_size ?? 40} pair &rarr; Maks ${scannerCfg.autopilot_max_picks ?? 8} routed</span> <span class="subtitle-sm">Min vol: ${autoMin}${triageLbl}</span>`;
       }
     }
-    if (stratsEl) {
-      stratsEl.innerHTML = activeStrats.length
-        ? activeStrats
-            .map((s) => `<span class="badge badge-open">${escapeHtml(s.name)}</span>`)
-            .join("")
-        : `<span class="badge badge-hit-sl">Tidak ada strategi aktif</span>`;
-    }
-    if (btcRow && btcEl) {
-      if (latestBtcMoverReport && latestBtcMoverReport.btc) {
-        const b = latestBtcMoverReport.btc;
-        btcEl.innerHTML = `<span class="badge ${_btcRegimeBadgeClass(b.overall_regime)}">${escapeHtml(b.overall_regime)} &bull; ${escapeHtml(b.overall_bias)}</span> <span class="badge badge-neutral">Volatilitas ${escapeHtml(b.volatility_state || "-")}</span>`;
-        btcRow.classList.remove("hidden");
-      } else {
-        btcRow.classList.add("hidden");
-      }
-    }
+    renderConfirmBtcSection(activeStrats);
     modal.classList.remove("hidden");
   }
 
@@ -6795,6 +6807,7 @@ function wireEvents() {
   document.getElementById("confirm-scan-modal")?.addEventListener("click", (e) => {
     if (e.target && e.target.id === "confirm-scan-modal") closeConfirmRunScanModal();
   });
+  document.getElementById("btn-confirm-scan-btc")?.addEventListener("click", runConfirmBtcScan);
   document.getElementById("btn-confirm-run-scan")?.addEventListener("click", () => {
     closeConfirmRunScanModal();
     executeRunScan();
@@ -7938,12 +7951,80 @@ async function triggerBtcMarketMoverScan() {
   }
   try {
     hideErrorBanner();
-    const res = await apiRequest("/api/market-mover/btc/scan", { method: "POST" });
-    renderBtcMarketMover(res.report);
+    await scanBtcMarketMover();
     setBtcMoverCollapsed(false, true);
     showToast("Scan BTC_USDT selesai — kondisi BTC & outlook Router AI diperbarui.");
   } catch (err) {
     showErrorBanner("Gagal Scan BTC_USDT", err.message);
+    showToast(err.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prevText;
+    }
+  }
+}
+
+// Menjalankan scan BTC lalu memperbarui panel halaman depan (dipakai tombol di halaman & popup Run Scan)
+async function scanBtcMarketMover() {
+  const res = await apiRequest("/api/market-mover/btc/scan", { method: "POST" });
+  renderBtcMarketMover(res.report);
+  return res.report;
+}
+
+// Mengisi bagian BTC di popup Konfirmasi Run Scan dari laporan terakhir
+function renderConfirmBtcSection(activeStrats = []) {
+  const metaEl = document.getElementById("confirm-scan-btc-meta");
+  const headlineEl = document.getElementById("confirm-scan-btc-headline");
+  const outlookTitleEl = document.getElementById("confirm-scan-outlook-title");
+  const outlookEl = document.getElementById("confirm-scan-outlook-text");
+  const stratsEl = document.getElementById("confirm-scan-strategies");
+
+  const btc = latestBtcMoverReport && latestBtcMoverReport.btc ? latestBtcMoverReport.btc : null;
+  const adv = (latestBtcMoverReport && latestBtcMoverReport.advisor) || {};
+
+  if (metaEl) {
+    metaEl.innerHTML = btc
+      ? `<span class="badge ${_btcRegimeBadgeClass(btc.overall_regime)}">${escapeHtml(btc.overall_regime)} &bull; ${escapeHtml(btc.overall_bias)}</span> <span class="badge badge-neutral">Volatilitas ${escapeHtml(btc.volatility_state || "-")}</span> <span class="subtitle-sm">Scan: ${escapeHtml(btc.scanned_at ? formatJakartaDateTime(btc.scanned_at) : "-")}</span>`
+      : `<span class="subtitle-sm">Belum discan. Klik Scan BTC_USDT untuk membaca kondisi terbaru.</span>`;
+  }
+  if (headlineEl) headlineEl.textContent = btc ? adv.headline || "-" : "Belum ada data kondisi BTC.";
+  if (outlookTitleEl) {
+    outlookTitleEl.textContent = `Outlook Router AI${adv.mode_label ? ` — ${adv.mode_label}` : ""}`;
+  }
+  if (outlookEl) outlookEl.textContent = btc ? adv.conclusion || "-" : "Belum ada outlook Router AI.";
+
+  // Strategi Aktif memakai outlook Router AI dari scan BTC; tanpa scan, tampilkan strategi aktif biasa
+  if (stratsEl) {
+    const outlookStrats = btc && Array.isArray(adv.strategies) ? adv.strategies : [];
+    if (outlookStrats.length) {
+      stratsEl.innerHTML = outlookStrats
+        .map((r) => {
+          const meta = BTC_ROUTER_FIT_META[r.fit] || BTC_ROUTER_FIT_META.NONAKTIF;
+          return `<span class="btc-strat-chip ${meta.cls}" title="${escapeHtml(r.note || "")}"><b>${escapeHtml(r.name)}</b> — ${meta.label}</span>`;
+        })
+        .join("");
+    } else {
+      stratsEl.innerHTML = activeStrats.length
+        ? activeStrats.map((s) => `<span class="badge badge-open">${escapeHtml(s.name)}</span>`).join("")
+        : `<span class="badge badge-hit-sl">Tidak ada strategi aktif</span>`;
+    }
+  }
+}
+
+async function runConfirmBtcScan() {
+  const btn = document.getElementById("btn-confirm-scan-btc");
+  const prevText = btn ? btn.textContent : "Scan BTC_USDT";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Scanning BTC...";
+  }
+  try {
+    const activeStrats = (state.strategies || []).filter((s) => s.is_active);
+    await scanBtcMarketMover();
+    renderConfirmBtcSection(activeStrats);
+    showToast("Scan BTC_USDT selesai — popup & halaman utama diperbarui.");
+  } catch (err) {
     showToast(err.message, true);
   } finally {
     if (btn) {

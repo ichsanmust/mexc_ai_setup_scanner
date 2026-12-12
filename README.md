@@ -604,6 +604,15 @@ Diukur dengan candle **MEXC** (`contract.mexc.fm`, dicek silang dengan Gate.io �
 
 Untuk trading manual, **Auto Cek Invalidasi** (`invalidation_check_enabled`) sebaiknya **aktif**: peringatan BTC Reversal pada setup/posisi hanya muncul jika checker ini berjalan. Pesan peringatan kini memberi aksi jelas: posisi ENTRY → *pertimbangkan tutup/kecilkan risiko*, setup OPEN → *pertimbangkan batalkan order*. Sampel masih ±1 minggu; ulangi replay setelah data baru terkumpul.
 
+### Penghematan Panggilan Position Manager (Call-Budget Guard)
+
+Audit paper 4–12 Des 2026 (809 keputusan PM untuk 65 posisi): pemicu `CANDLE_CLOSE` menghasilkan 489 panggilan LLM, 483 di antaranya `HOLD`, dan hanya 6 aksi (semuanya `CANCEL_ORDER`). Sebanyak 45 panggilan lain menghasilkan `MOVE_SL`/`PARTIAL_CLOSE` yang langsung ditolak karena *Action cooldown*. Scheduler kini menerapkan dua penjaga, tanpa mengubah setting dan tanpa migrasi:
+
+- **`CANDLE_CLOSE` dilewati untuk posisi `OPEN`/`PARTIAL`.** Tetap berlaku untuk order LIMIT `PENDING` (menunggu ≥30 menit). Pemicu lain (`PNL_MILESTONE`, `BTC_SHOCK`, `INVALIDATION_SIGNAL`, `PRICE_RAN_AWAY`) tidak berubah.
+- **Saat *action cooldown* (`position_action_cooldown_minutes`) masih aktif, pemicu non-kritis dilewati tanpa memanggil LLM.** Pemicu kritis (`CRITICAL_TRIGGERS`: `BTC_SHOCK`, `INVALIDATION_SIGNAL`, `MANUAL_TRIGGER`, `PRICE_RAN_AWAY`, `SL_BREACHED_BEFORE_FILL`, `SETUP_EXPIRED`) tidak pernah dilewati. Sinyal yang dilewati tidak dicatat sebagai terpicu, sehingga dievaluasi ulang setelah cooldown selesai.
+
+Ringkasan siklus mencatat `skipped_candle_close_active` dan `skipped_action_cooldown`. Yang belum dicakup: validasi SL (`MOVE_SL` melewati harga pasar / tidak lebih ketat) masih terjadi setelah LLM menjawab, karena nilai SL baru hanya ada di keputusan AI.
+
 ---
 
 ## 10. AI Critic (Tahap 2) & Perbandingan Risk Profile

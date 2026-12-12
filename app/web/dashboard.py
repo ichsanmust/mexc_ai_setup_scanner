@@ -4602,6 +4602,19 @@ def toggle_strategy(strategy_id: int, db: Session = Depends(get_db)):
     return StrategyOut.model_validate(row)
 
 
+@app.post("/api/strategies/{strategy_id}/router-toggle", response_model=StrategyOut)
+def toggle_strategy_router(strategy_id: int, db: Session = Depends(get_db)):
+    """Toggle whether Router AI may pick this strategy (router_enabled)."""
+    row = db.query(Strategy).filter(Strategy.id == strategy_id).first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Strategi tidak ditemukan.")
+
+    row.router_enabled = not bool(row.router_enabled)
+    db.commit()
+    db.refresh(row)
+    return StrategyOut.model_validate(row)
+
+
 @app.delete("/api/strategies/{strategy_id}")
 def delete_strategy(strategy_id: int, db: Session = Depends(get_db)):
     """Delete a custom strategy from MySQL."""

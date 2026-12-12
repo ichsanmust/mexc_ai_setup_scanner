@@ -20,6 +20,7 @@ from ..scanner.mexc_public import MexcPublicClient
 from .config import get_or_create_automation_config
 from .paper_broker import ACTIVE_PAPER_STATUSES, PaperBroker
 from .position_manager import (
+    CRITICAL_TRIGGERS,
     DRAWDOWN_MILESTONE_SL_PCT,
     PositionTrigger,
     compute_position_progress,
@@ -101,6 +102,13 @@ def _build_trigger_signature(
     return f"{t}:{trigger.detail}"
 
 
+def _action_cooldown_active(last_action_at: Optional[datetime], cooldown_min: int, ref_now: datetime) -> bool:
+    """True while the per-position action cooldown (MOVE_SL / PARTIAL_CLOSE) still blocks a new mutation."""
+    if last_action_at is None or cooldown_min <= 0:
+        return False
+    return (ref_now - last_action_at).total_seconds() / 60.0 < cooldown_min
+
+
 def _should_fire_trigger(
     position_id: int,
     signature: str,
@@ -155,6 +163,8 @@ async def run_position_manager_cycle(
         "triggers_fired": 0,
         "ai_actions": [],
         "skipped_dedup": 0,
+        "skipped_candle_close_active": 0,
+        "skipped_action_cooldown": 0,
     }
 
     if not cfg.enabled or mode not in ("PAPER", "SEMI_AUTO"):
@@ -292,6 +302,12 @@ async def run_position_manager_cycle(
         if trigger is None:
             continue
 
+        # Call-budget guard: CANDLE_CLOSE on ACTIVE positions produced ~480 HOLD-only LLM calls with ~1% action rate
+        # (paper data 4-12 Dec 2026). Keep it for PENDING limit orders only; other triggers still run.
+        if trigger.trigger_type == "CANDLE_CLOSE" and pos.status in ACTIVE_PAPER_STATUSES:
+            summary["skipped_candle_close_active"] += 1
+            continue
+
         tp_pct, sl_pct = compute_position_progress(pos.direction, entry_px, init_sl, tp, mark_px)
         sig = _build_trigger_signature(
             trigger,
@@ -310,6 +326,19 @@ async def run_position_manager_cycle(
             ref_now=ref_now,
         ):
             summary["skipped_dedup"] += 1
+            continue
+
+        # Call-budget guard: while the action cooldown is active, a non-critical trigger would only yield a
+        # MOVE_SL/PARTIAL_CLOSE that the Risk Engine rejects (45 such rejects in paper data). Skip the LLM call
+        # without recording the signature, so the trigger is re-evaluated once the cooldown ends.
+        # Critical triggers (BTC_SHOCK, INVALIDATION, MANUAL, ...) are never skipped.
+        if (
+            pos.status in ACTIVE_PAPER_STATUSES
+            and not trigger.is_critical
+            and trigger.trigger_type not in CRITICAL_TRIGGERS
+            and _action_cooldown_active(pos.last_action_at, cooldown_min, ref_now)
+        ):
+            summary["skipped_action_cooldown"] += 1
             continue
 
         _last_trigger_state[pos.id] = (sig, ref_now)
