@@ -31,7 +31,7 @@ from .config import (
 from .entry_agent import _collect_macro_context
 from .execution_router import ExecutionOutcome, ExecutionRouter
 from .paper_broker import ACTIVE_PAPER_STATUSES, PaperBroker
-from .risk_engine import ALLOWED_POSITION_ACTIONS
+from .risk_engine import ALLOWED_POSITION_ACTIONS, extract_llm_usage
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +53,8 @@ MAX_NORMAL_PARTIAL_CLOSE_PCT = 50.0
 # Anti-BEP guardrail: on non-critical triggers, a MOVE_SL that locks <= this many R beyond entry (BEP zone or loss zone)
 # is turned into HOLD. Replay (MEXC + Gate.io, TP <= 2R): SL->BEP without partial -3.5R / -1.5R vs holding to SL/TP.
 BEP_ZONE_MAX_LOCK_R = 0.25
+# Counterfactual hold-to-TP baseline caps the original TP at 2R (scanner TP cap since 2026-12; analyze_automation.py)
+COUNTERFACTUAL_TP_CAP_R = 2.0
 
 _FALLBACK_PM_PROMPT = (
     "You are a disciplined crypto futures Position Manager Agent. "
@@ -97,6 +99,7 @@ class PositionManagerDecision:
     role_used: str = "position_manager"
     input_snapshot: dict[str, Any] = field(default_factory=dict)
     raw_error: Optional[str] = None
+    llm_usage: dict[str, int] = field(default_factory=dict)  # prompt/completion tokens of the LLM call
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -600,13 +603,15 @@ async def evaluate_position_with_ai(
                 raw_error="EMPTY_CONTENT",
             )
 
-        return _parse_pm_json(
+        pm_dec = _parse_pm_json(
             content,
             provider_used=provider,
             model_used=model_id,
             role_used=role,
             input_snapshot=input_snapshot,
         )
+        pm_dec.llm_usage = extract_llm_usage(raw_json)
+        return pm_dec
     except Exception as exc:
         err_str = str(exc)[:250]
         log.warning("Position Manager failed for %s: %s", position_payload.get("symbol"), err_str)
@@ -876,6 +881,7 @@ async def manage_paper_position(
         provider_used=ai_dec.provider_used,
         model_used=ai_dec.model_used,
         input_snapshot=ai_dec.input_snapshot,
+        llm_usage=ai_dec.llm_usage,
         now=ref_now,
     )
     if outcome.execution_status == "PENDING_APPROVAL" and not outcome.deduplicated and outcome.decision_log_id:
@@ -914,14 +920,23 @@ async def manage_paper_position(
     }
 
 
-def compute_ai_vs_static_comparison(db: Session) -> dict[str, Any]:
-    """Compare closed PaperPositions managed actively by AI vs static hold-to-TP/SL exits."""
-    closed = db.query(PaperPosition).filter(PaperPosition.status == "CLOSED").all()
-    if not closed:
-        empty = {"trades": 0, "wins": 0, "losses": 0, "winrate_pct": 0.0, "total_pnl_usdt": 0.0, "avg_pnl_usdt": 0.0, "profit_factor": 0.0}
-        return {"ai_managed": dict(empty), "static_rules": dict(empty)}
+def compute_ai_vs_static_comparison(db: Session, since: Optional[datetime] = None) -> dict[str, Any]:
+    """Compare filled & closed PaperPositions whose exit the AI changed vs those left to the original SL/TP.
 
-    ai_action_pos_ids = {
+    Only positions that were actually filled count (PENDING orders cancelled by AI are reported separately),
+    and each group also reports R (net PnL / risk_usdt) because USDT PnL is distorted by varying risk size.
+    These are different trades, so this is descriptive; the same-trade what-if is the counterfactual.
+    """
+    from .shadow_metrics import is_filled, position_r, r_stats
+
+    q = db.query(PaperPosition).filter(PaperPosition.status == "CLOSED")
+    if since is not None:
+        q = q.filter(PaperPosition.closed_at >= since)
+    closed_all = sorted(q.all(), key=lambda p: (p.closed_at or p.created_at, p.id))
+    closed = [p for p in closed_all if is_filled(p)]
+    cancelled_before_fill = len(closed_all) - len(closed)
+
+    exit_changing_ids = {
         row[0]
         for row in db.query(PaperOrder.position_id)
         .filter(PaperOrder.action.in_(("PARTIAL_CLOSE", "MOVE_SL", "CLOSE_NOW")))
@@ -929,8 +944,8 @@ def compute_ai_vs_static_comparison(db: Session) -> dict[str, Any]:
         .all()
     }
 
-    ai_group = [p for p in closed if p.id in ai_action_pos_ids or p.close_reason == "AI_CLOSE"]
-    static_group = [p for p in closed if p.id not in ai_action_pos_ids and p.close_reason != "AI_CLOSE"]
+    ai_group = [p for p in closed if p.id in exit_changing_ids or p.close_reason == "AI_CLOSE"]
+    static_group = [p for p in closed if p.id not in exit_changing_ids and p.close_reason != "AI_CLOSE"]
 
     def _stats(items: list[PaperPosition]) -> dict[str, Any]:
         wins = 0
@@ -948,6 +963,8 @@ def compute_ai_vs_static_comparison(db: Session) -> dict[str, Any]:
                 losses += 1
                 gl += abs(pnl)
         decided = wins + losses
+        rs = [r for r in (position_r(p) for p in items) if r is not None]
+        rst = r_stats(rs)
         return {
             "trades": len(items),
             "wins": wins,
@@ -956,11 +973,16 @@ def compute_ai_vs_static_comparison(db: Session) -> dict[str, Any]:
             "total_pnl_usdt": round(total_pnl, 4),
             "avg_pnl_usdt": round(total_pnl / len(items), 4) if items else 0.0,
             "profit_factor": round(gp / gl, 3) if gl > 0 else (round(gp, 3) if gp > 0 else 0.0),
+            "sum_r": rst["sum_r"],
+            "avg_r": rst["avg_r"],
+            "profit_factor_r": rst["profit_factor_r"],
         }
 
     return {
         "ai_managed": _stats(ai_group),
         "static_rules": _stats(static_group),
+        "cancelled_before_fill": cancelled_before_fill,
+        "since": since.isoformat() if since else None,
     }
 
 
@@ -970,8 +992,12 @@ async def compute_counterfactual_comparison(
     mexc_client: Any = None,
     limit: int = 50,
     now: Optional[datetime] = None,
+    since: Optional[datetime] = None,
 ) -> dict[str, Any]:
     """Simulate 'What-If Hold-to-Initial-TP/SL' on the exact same closed PaperPositions.
+
+    Only filled positions of the current paper period count; the original TP is capped at
+    COUNTERFACTUAL_TP_CAP_R (same 2R cap as the scanner) so old setups with far TPs are not over-credited.
 
     Fetches historical MEXC klines once per unique symbol on demand, checks chronologically
     whether initial_stop_loss or original take_profit would have been hit first, and compares
@@ -981,9 +1007,17 @@ async def compute_counterfactual_comparison(
     from ..scanner.mexc_public import MexcPublicClient
 
     ref_now = now or utcnow()
+    from .shadow_metrics import resolve_since
+
+    cf_since = resolve_since(db, since)
+    cf_q = db.query(PaperPosition).filter(
+        PaperPosition.status == "CLOSED",
+        PaperPosition.opened_at.isnot(None),  # cancelled-before-fill orders have no hold outcome to compare
+    )
+    if cf_since is not None:
+        cf_q = cf_q.filter(PaperPosition.closed_at >= cf_since)
     closed = (
-        db.query(PaperPosition)
-        .filter(PaperPosition.status == "CLOSED")
+        cf_q
         .order_by(PaperPosition.closed_at.desc(), PaperPosition.id.desc())
         .limit(max(1, min(200, int(limit))))
         .all()
@@ -1002,6 +1036,9 @@ async def compute_counterfactual_comparison(
             "actual_ai": dict(empty_stats),
             "what_if_static": dict(empty_stats),
             "alpha_usdt": 0.0,
+            "alpha_r": 0.0,
+            "tp_cap_r": COUNTERFACTUAL_TP_CAP_R,
+            "since": cf_since.isoformat() if cf_since else None,
             "saved_from_sl_count": 0,
             "items": [],
         }
@@ -1080,10 +1117,15 @@ async def compute_counterfactual_comparison(
         orig_sl = float(p.initial_stop_loss or p.stop_loss or 0.0)
         linked = setup_map.get(p.setup_id) if p.setup_id else None
         orig_tp = float(linked.take_profit) if linked and linked.take_profit else float(p.take_profit or 0.0)
+        if orig_tp > 0 and entry_px > 0 and orig_sl > 0:
+            cap_dist = abs(entry_px - orig_sl) * COUNTERFACTUAL_TP_CAP_R
+            if abs(orig_tp - entry_px) > cap_dist:
+                orig_tp = entry_px + cap_dist if dir_u == "LONG" else entry_px - cap_dist
         qty = float(p.initial_qty or 0.0)
         opened = p.opened_at or p.created_at or ref_now
         opened_ts = _to_ts(opened)
         actual_pnl = float(p.realized_pnl_usdt or 0.0)
+        risk_usdt = float(p.risk_usdt or 0.0)
 
         candles = kline_map.get(sym, [])
         outcome = "NO_DATA"
@@ -1133,6 +1175,10 @@ async def compute_counterfactual_comparison(
                 "what_if_exit_price": round(exit_px, 8),
                 "what_if_pnl_usdt": round(static_pnl, 4),
                 "alpha_usdt": alpha,
+                "risk_usdt": round(risk_usdt, 4),
+                "actual_r": round(actual_pnl / risk_usdt, 3) if risk_usdt > 0 else None,
+                "what_if_r": round(static_pnl / risk_usdt, 3) if risk_usdt > 0 else None,
+                "alpha_r": round(alpha / risk_usdt, 3) if risk_usdt > 0 else None,
             }
         )
 
@@ -1153,11 +1199,18 @@ async def compute_counterfactual_comparison(
 
     act_stats = _agg(actual_pnls)
     st_stats = _agg(static_pnls)
+    act_rs = [it["actual_r"] for it in items if it.get("actual_r") is not None]
+    st_rs = [it["what_if_r"] for it in items if it.get("what_if_r") is not None]
+    act_stats["sum_r"] = round(sum(act_rs), 3)
+    st_stats["sum_r"] = round(sum(st_rs), 3)
     return {
         "evaluated_trades": len(items),
         "actual_ai": act_stats,
         "what_if_static": st_stats,
         "alpha_usdt": round(act_stats["total_pnl_usdt"] - st_stats["total_pnl_usdt"], 4),
+        "alpha_r": round(act_stats["sum_r"] - st_stats["sum_r"], 3),
+        "tp_cap_r": COUNTERFACTUAL_TP_CAP_R,
+        "since": cf_since.isoformat() if cf_since else None,
         "saved_from_sl_count": saved_from_sl,
         "items": items[:25],
     }

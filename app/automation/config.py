@@ -24,6 +24,14 @@ AGENT_MODEL_FIELD_BY_ROLE = {
 }
 
 
+PAPER_SHADOW_MODES = ("PAPER", "SEMI_AUTO")
+
+
+def is_paper_shadow_tick_mode(cfg: Optional[AutomationConfig]) -> bool:
+    """True when realtime ticks must drive PaperBroker SL/TP/LIMIT fills: PAPER and SEMI_AUTO (paper shadow)."""
+    return bool(cfg is not None and cfg.enabled and str(cfg.mode or "").upper() in PAPER_SHADOW_MODES)
+
+
 def get_or_create_automation_config(db: Session) -> AutomationConfig:
     """Fetch singleton AutomationConfig row (id=1), creating safe OFF defaults if missing."""
     cfg = db.query(AutomationConfig).order_by(AutomationConfig.id.asc()).first()

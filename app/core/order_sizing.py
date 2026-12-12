@@ -12,6 +12,74 @@ DEFAULT_TAKER_FEE_RATE = 0.0004  # 0.04%
 DEFAULT_MAINTENANCE_MARGIN_RATE = 0.004  # 0.4% fallback MMR
 DEFAULT_MAX_SLIPPAGE_PCT = 0.5
 DEFAULT_MIN_EFFECTIVE_RR = 1.2
+# Paper shadow fallback MMR when the contract is not in the cache: 0.02 is the most common (and highest typical)
+# MEXC USDT-M maintenance margin rate, so the clamp errs on the safe side.
+PAPER_FALLBACK_MMR = 0.02
+LIQ_SAFETY_CUSHION = 0.002  # 0.2% beyond SL, same cushion as the Liquidation Guard below
+
+# Per-symbol contract risk params (maintenanceMarginRate / maxLeverage) remembered from public /contract/detail.
+_CONTRACT_RISK_CACHE: dict[str, dict[str, float]] = {}
+
+
+def remember_contract_risk(contracts: list[dict[str, Any]]) -> int:
+    """Cache maintenanceMarginRate & maxLeverage per symbol from a /contract/detail list (no network here)."""
+    n = 0
+    for c in contracts or []:
+        sym = str(c.get("symbol") or "").strip().upper()
+        if not sym:
+            continue
+        entry: dict[str, float] = {}
+        try:
+            if c.get("maintenanceMarginRate") is not None:
+                entry["mmr"] = float(c["maintenanceMarginRate"])
+            if c.get("maxLeverage") is not None:
+                entry["max_leverage"] = float(c["maxLeverage"])
+        except (TypeError, ValueError):
+            continue
+        if entry:
+            _CONTRACT_RISK_CACHE[sym] = entry
+            n += 1
+    return n
+
+
+def get_contract_risk(symbol: str) -> dict[str, float]:
+    return dict(_CONTRACT_RISK_CACHE.get(str(symbol or "").strip().upper(), {}))
+
+
+def clear_contract_risk_cache() -> None:
+    _CONTRACT_RISK_CACHE.clear()
+
+
+def max_safe_isolated_leverage(
+    entry_price: float,
+    stop_loss: float,
+    *,
+    mmr: float = PAPER_FALLBACK_MMR,
+    cushion: float = LIQ_SAFETY_CUSHION,
+    max_leverage: float | None = None,
+) -> int:
+    """Highest isolated leverage whose liquidation price stays beyond the SL (plus cushion). >= 1."""
+    if entry_price <= 0 or stop_loss <= 0:
+        return 1
+    sl_pct = abs(float(entry_price) - float(stop_loss)) / float(entry_price)
+    denom = sl_pct + max(0.0, float(mmr)) + max(0.0, float(cushion))
+    lev = int(1.0 / denom) if denom > 0 else 1
+    if max_leverage is not None and max_leverage > 0:
+        lev = min(lev, int(max_leverage))
+    return max(1, lev)
+
+
+def effective_paper_leverage(configured: int | None, symbol: str, entry_price: float, stop_loss: float) -> int:
+    """Paper leverage = min(configured, contract max, liquidation-safe leverage), like the planned live clamp."""
+    conf = max(1, min(100, int(configured or 5)))
+    risk = get_contract_risk(symbol)
+    safe = max_safe_isolated_leverage(
+        entry_price,
+        stop_loss,
+        mmr=risk.get("mmr", PAPER_FALLBACK_MMR),
+        max_leverage=risk.get("max_leverage"),
+    )
+    return max(1, min(conf, safe))
 
 
 def round_price_to_step(price: float, price_unit: float) -> float:

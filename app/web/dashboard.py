@@ -745,6 +745,20 @@ async def _sync_active_setup_tickers() -> None:
     try:
         rt_cfg = resolve_runtime_settings(db)
         symbols = _refresh_active_setup_targets_cache(db)
+        # Paper shadow positions (PAPER / SEMI_AUTO) always get realtime ticks, even if their setup left the active set.
+        try:
+            from ..models import PaperPosition
+
+            symbols |= {
+                str(row[0]).strip().upper()
+                for row in db.query(PaperPosition.symbol)
+                .filter(PaperPosition.status.in_(("PENDING", "OPEN", "PARTIAL")))
+                .distinct()
+                .all()
+                if row[0]
+            }
+        except Exception as exc:
+            log.debug("Paper symbols for ticker WS skipped: %s", exc)
         tracker_mode = str(rt_cfg.get("tracker_mode") or "LIVE").upper()
     finally:
         db.close()
@@ -959,6 +973,12 @@ def _ensure_schema_columns() -> None:
             for col_name, col_type in ord_ddls:
                 if col_name not in ord_cols:
                     conn.execute(text(f"ALTER TABLE order_executions ADD COLUMN {col_name} {col_type}"))
+    if "ai_decision_logs" in table_names:
+        log_cols = {c["name"] for c in inspector.get_columns("ai_decision_logs")}
+        with engine.begin() as conn:
+            for col_name in ("prompt_tokens", "completion_tokens"):
+                if col_name not in log_cols:
+                    conn.execute(text(f"ALTER TABLE ai_decision_logs ADD COLUMN {col_name} INT NULL"))
 
 
 @asynccontextmanager
@@ -1004,13 +1024,13 @@ async def lifespan(app: FastAPI):
         if (now_mono - _last_live_price_emit_mono.get(paper_tick_key, 0.0)) >= 2.0:
             _last_live_price_emit_mono[paper_tick_key] = now_mono
             try:
-                from ..automation.config import get_or_create_automation_config
+                from ..automation.config import get_or_create_automation_config, is_paper_shadow_tick_mode
                 from ..automation.paper_broker import PaperBroker
 
                 p_db = SessionLocal()
                 try:
                     p_cfg = get_or_create_automation_config(p_db)
-                    if p_cfg.enabled and str(p_cfg.mode or "").upper() == "PAPER":
+                    if is_paper_shadow_tick_mode(p_cfg):
                         PaperBroker.evaluate_price_tick(p_db, p_cfg, symbol, last_price)
                 finally:
                     p_db.close()

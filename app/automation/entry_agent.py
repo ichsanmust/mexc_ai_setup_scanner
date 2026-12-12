@@ -32,7 +32,12 @@ from .config import (
 )
 from .execution_router import ExecutionOutcome, ExecutionRouter, build_idempotency_key
 from .portfolio_state import PortfolioStateSnapshot, build_portfolio_state
-from .risk_engine import clamp_position_size_multiplier, record_ai_decision_log
+from .risk_engine import (
+    clamp_position_size_multiplier,
+    extract_llm_usage,
+    record_ai_decision_log,
+    usage_columns,
+)
 from .setup_sync import sync_setup_skipped_by_ai
 
 log = logging.getLogger(__name__)
@@ -61,6 +66,7 @@ class EntryAgentDecision:
     model_used: str = ""
     input_snapshot: dict[str, Any] = field(default_factory=dict)
     raw_error: Optional[str] = None
+    llm_usage: dict[str, int] = field(default_factory=dict)  # prompt/completion tokens of the LLM call
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -547,6 +553,7 @@ async def evaluate_entry_with_ai(
             model_used=model_id,
             input_snapshot=input_snapshot,
         )
+        dec.llm_usage = extract_llm_usage(raw_json)
         # Size is decided by code (the LLM no longer returns position_size_multiplier).
         dec.position_size_multiplier = deterministic_entry_size_multiplier(
             portfolio.consecutive_losses, streak_reduce_after, streak_size_mult
@@ -757,6 +764,7 @@ async def approve_and_route_setup(
             provider_used=ai_dec.provider_used,
             model_used=ai_dec.model_used,
             input_snapshot_json=ai_dec.input_snapshot,
+            **usage_columns(ai_dec.llm_usage),
             ai_action="SKIP",
             confidence=ai_dec.confidence,
             position_size_multiplier=ai_dec.position_size_multiplier,
@@ -814,6 +822,7 @@ async def approve_and_route_setup(
         provider_used=ai_dec.provider_used,
         model_used=ai_dec.model_used,
         input_snapshot=ai_dec.input_snapshot,
+        llm_usage=ai_dec.llm_usage,
         idempotency_key=idem_key,
         now=ref_now,
     )

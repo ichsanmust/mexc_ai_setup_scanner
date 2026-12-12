@@ -83,3 +83,26 @@ def _internal_top_n_pair_mode(monkeypatch):
     Di aplikasi, default-nya AI_AUTOPILOT dan UI/API hanya menerima AI_AUTOPILOT atau CUSTOM.
     """
     monkeypatch.setattr(settings, "pair_selection_mode", "TOP_N")
+
+
+class RealNetworkBlocked(RuntimeError):
+    """Raised instead of a real MEXC request inside tests."""
+
+
+@pytest.fixture(autouse=True)
+def _block_real_mexc_public_http(monkeypatch):
+    """Tests must never hit real MEXC (HANDOVER §5 no. 6). Code paths a test forgets to fake (e.g. the
+    Position Manager scheduler refreshing a 'stale' mark price) fail fast instead of making a real request
+    whose outcome depends on the network and the live price. Tests that inject their own client
+    (`client._client = ...`) or fake higher-level methods are unaffected."""
+    import httpx
+
+    from app.scanner.mexc_public import MexcPublicClient
+
+    def _handler(request):
+        raise RealNetworkBlocked(f"Real MEXC call blocked in tests: {request.url}")
+
+    def _build_blocked_client(self):
+        return httpx.AsyncClient(base_url="http://mexc-blocked.test", transport=httpx.MockTransport(_handler))
+
+    monkeypatch.setattr(MexcPublicClient, "_build_client", _build_blocked_client)

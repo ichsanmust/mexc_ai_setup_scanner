@@ -8,6 +8,7 @@ from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
+from ..core.order_sizing import effective_paper_leverage
 from ..models import AutomationConfig, PaperOrder, PaperPosition, utcnow
 from .setup_sync import sync_setup_from_paper_position
 
@@ -95,7 +96,11 @@ class PaperBroker:
         if stop_dist <= 0 or entry_price <= 0 or risk_usdt <= 0:
             raise ValueError("Parameter entry_price, stop_loss, dan risk_usdt tidak valid untuk PaperBroker.")
 
-        eff_lev = max(1, min(100, int(leverage or config.paper_default_leverage or 5)))
+        # Liquidation-safe clamp (same rule planned for live): at 50x, 35/61 paper trades of 7-11 Des 2026 would have
+        # been liquidated on MEXC before reaching SL.
+        eff_lev = effective_paper_leverage(
+            leverage or config.paper_default_leverage, sym, float(entry_price), float(stop_loss)
+        )
         qty = float(risk_usdt) / stop_dist
         notional = qty * float(entry_price)
         margin_usdt = notional / eff_lev

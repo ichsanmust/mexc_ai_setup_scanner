@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
@@ -31,6 +32,7 @@ from ..automation.position_manager import (
 )
 from ..automation.reconciler import reconcile_mexc_positions
 from ..automation.scheduler import clear_scheduler_trigger_cache, run_position_manager_cycle
+from ..automation.shadow_metrics import compute_shadow_readiness, get_paper_epoch, resolve_since, set_paper_epoch
 from ..automation.telegram_bot import (
     approve_pending_decision,
     emergency_close_all_positions,
@@ -621,8 +623,38 @@ async def evaluate_paper_position_with_ai(
 
 @router.get("/paper/comparison")
 def get_paper_ai_vs_static_comparison(db: Session = Depends(get_db)):
-    """Compare performance of AI-managed PaperPositions vs static TP/SL exits."""
-    return compute_ai_vs_static_comparison(db)
+    """Compare AI-managed vs untouched filled PaperPositions (USDT + R) within the current paper period."""
+    return compute_ai_vs_static_comparison(db, since=resolve_since(db))
+
+
+@router.get("/paper/readiness")
+def get_paper_shadow_readiness(
+    since: Optional[datetime] = Query(default=None, description="Override awal periode (UTC); default = epoch paper"),
+    db: Session = Depends(get_db),
+):
+    """Paper shadow readiness: PF/avg R, Go/No-Go gate, SEMI_AUTO approval rate, LLM calls/tokens."""
+    return compute_shadow_readiness(db, since=since)
+
+
+class PaperEpochIn(BaseModel):
+    start: Optional[datetime] = None  # UTC; null = hitung seluruh histori
+    note: str = Field(default="", max_length=200)
+    use_now: bool = False
+
+
+@router.get("/paper/epoch")
+def get_paper_epoch_setting(db: Session = Depends(get_db)):
+    ep = get_paper_epoch(db)
+    return {"start": ep["start"].isoformat() if ep["start"] else None, "note": ep["note"], "set_at": ep["set_at"]}
+
+
+@router.post("/paper/epoch")
+def save_paper_epoch_setting(payload: PaperEpochIn, db: Session = Depends(get_db)):
+    """Start a new paper period for Go/No-Go WITHOUT deleting history (unlike POST /paper/reset)."""
+    start = utcnow() if payload.use_now else payload.start
+    ep = set_paper_epoch(db, start, payload.note)
+    ws_manager.broadcast_from_sync("config_updated", {"source": "automation_epoch"})
+    return {"start": ep["start"].isoformat() if ep["start"] else None, "note": ep["note"], "set_at": ep["set_at"]}
 
 
 @router.post("/paper/counterfactual")

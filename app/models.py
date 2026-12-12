@@ -515,6 +515,9 @@ class AIDecisionLog(Base):
     risk_reject_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     execution_status: Mapped[str] = mapped_column(String(24), default="SKIPPED", nullable=False, index=True)
     idempotency_key: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # LLM token usage of the call behind this decision (NULL for deterministic / pre-LLM decisions)
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
 

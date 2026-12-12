@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
+from ..core.order_sizing import effective_paper_leverage
 from ..models import AIDecisionLog, AutomationConfig, RiskCircuitEvent, utcnow
 from .portfolio_state import PortfolioStateSnapshot
 
@@ -361,7 +362,9 @@ class HardRiskEngine:
         if mode in ("PAPER", "SEMI_AUTO") and effective_risk_usdt > 0 and portfolio.equity_usdt > 0:
             stop_dist = abs(float(req.entry_price) - float(req.stop_loss))
             if stop_dist > 0:
-                eff_lev = max(1, min(100, int(config.paper_default_leverage or 5)))
+                eff_lev = effective_paper_leverage(
+                    config.paper_default_leverage, sym, float(req.entry_price), float(req.stop_loss)
+                )
                 required_margin = (effective_risk_usdt / stop_dist) * float(req.entry_price) / eff_lev
                 avail = max(0.0, float(portfolio.available_balance_usdt or 0.0))
                 if required_margin > avail + 1e-6:
@@ -559,6 +562,50 @@ def persist_circuit_event_if_needed(
     return row
 
 
+def _clean_token_count(val: Any) -> Optional[int]:
+    try:
+        n = int(val)
+    except (TypeError, ValueError):
+        return None
+    return n if n >= 0 else None
+
+
+def extract_llm_usage(raw_response: Any) -> dict[str, int]:
+    """Read token usage from an OpenAI Chat / Responses or Anthropic Messages body. {} when absent."""
+    if not isinstance(raw_response, dict):
+        return {}
+    usage = raw_response.get("usage")
+    if not isinstance(usage, dict):
+        return {}
+    prompt = usage.get("prompt_tokens")
+    if prompt is None and usage.get("input_tokens") is not None:
+        # Anthropic reports cached prompt tokens separately; count them as prompt input
+        prompt = sum(
+            _clean_token_count(usage.get(k)) or 0
+            for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+        )
+    completion = usage.get("completion_tokens")
+    if completion is None:
+        completion = usage.get("output_tokens")
+    out: dict[str, int] = {}
+    p = _clean_token_count(prompt)
+    c = _clean_token_count(completion)
+    if p is not None:
+        out["prompt_tokens"] = p
+    if c is not None:
+        out["completion_tokens"] = c
+    return out
+
+
+def usage_columns(llm_usage: Optional[dict[str, Any]]) -> dict[str, Optional[int]]:
+    """Map an LLM usage dict ({prompt_tokens, completion_tokens}) to record_ai_decision_log kwargs."""
+    usage = llm_usage if isinstance(llm_usage, dict) else {}
+    return {
+        "prompt_tokens": _clean_token_count(usage.get("prompt_tokens")),
+        "completion_tokens": _clean_token_count(usage.get("completion_tokens")),
+    }
+
+
 def record_ai_decision_log(
     db: Session,
     *,
@@ -579,8 +626,10 @@ def record_ai_decision_log(
     risk_reject_reason: Optional[str] = None,
     execution_status: str = "SKIPPED",
     idempotency_key: Optional[str] = None,
+    prompt_tokens: Optional[int] = None,
+    completion_tokens: Optional[int] = None,
 ) -> AIDecisionLog:
-    """Persist an immutable AI decision audit entry."""
+    """Persist an immutable AI decision audit entry (token usage only when an LLM call produced it)."""
     row = AIDecisionLog(
         decision_type=str(decision_type).upper(),
         symbol=str(symbol).upper(),
@@ -603,6 +652,8 @@ def record_ai_decision_log(
         risk_reject_reason=risk_reject_reason[:255] if risk_reject_reason else None,
         execution_status=str(execution_status).upper(),
         idempotency_key=idempotency_key[:64] if idempotency_key else None,
+        prompt_tokens=_clean_token_count(prompt_tokens),
+        completion_tokens=_clean_token_count(completion_tokens),
         created_at=utcnow(),
     )
     db.add(row)

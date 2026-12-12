@@ -655,6 +655,18 @@ Output: (1) Entry Agent APPROVE vs SKIP vs ditolak Risk Engine, untuk semua setu
 
 Migrasi setting: `update_database/20261212_automation_risk_tuning.sql` (hanya menimpa 3 nilai `automation_config`; mode, kill switch, dan kunci LIVE tidak disentuh).
 
+### Kesiapan Paper Shadow: Go/No-Go dalam R, Periode Paper, Approval SEMI_AUTO, Token LLM
+
+Panel **🚦 Kesiapan Paper Shadow (Go/No-Go)** di `/automation` (API `GET /api/automation/paper/readiness`) menampilkan:
+- **Gate Paper → Semi-Auto Live:** jumlah trade closed vs 50, PF dalam R (syarat > 1.2), total/rata-rata R, winrate, max drawdown dalam R, losing streak terpanjang. R = PnL bersih setelah fee ÷ risk awal posisi. PF USDT di kartu Equity bisa menyesatkan karena risk per trade berubah-ubah (paper 7–11 Des: PF USDT 1.27, PF R 0.90).
+- **Periode paper:** Go/No-Go dihitung sejak awal periode (`app_settings.automation_paper_epoch`, diisi 2026-12-12 00:00 UTC oleh migrasi). Tombol **Mulai Periode Baru** memulai hitungan dari sekarang tanpa menghapus histori (`POST /api/automation/paper/epoch`); **Seluruh Histori** menghitung semua data. Berbeda dengan *Reset Paper* yang menghapus posisi/order.
+- **Approval SEMI_AUTO:** usulan yang lolos Risk Engine lalu disetujui vs ditolak manual (gate Semi-Auto Live: > 80% dari minimal 20 usulan).
+- **Biaya LLM:** jumlah panggilan LLM dan token per trade closed. Token dicatat di `ai_decision_logs.prompt_tokens` / `completion_tokens` sejak migrasi.
+
+Realisme paper: leverage paper otomatis diturunkan sampai harga likuidasi (isolated, MMR dari `contract/detail`) berada di belakang SL plus bantalan 0.2% — pada 50x, 35 dari 61 posisi paper 7–11 Des akan terlikuidasi di MEXC sebelum SL. Mode `SEMI_AUTO` kini juga mendapat evaluasi SL/TP/fill dari tick WebSocket, seperti `PAPER`. Panel *AI vs Statis* dan *Simulasi What-If* hanya menghitung posisi yang benar-benar terisi, menampilkan R, dan What-If memakai TP awal maksimal 2R.
+
+Migrasi: `update_database/20261212_paper_shadow_metrics.sql` (kolom token + epoch paper; tidak menyentuh mode, kill switch, atau LIVE). Kolom token juga ditambahkan otomatis saat aplikasi start.
+
 ---
 
 ## 10. AI Critic (Tahap 2) & Perbandingan Risk Profile

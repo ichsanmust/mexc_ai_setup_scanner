@@ -21,6 +21,7 @@ from .risk_engine import (
     PositionActionRiskRequest,
     persist_circuit_event_if_needed,
     record_ai_decision_log,
+    usage_columns,
 )
 from .setup_sync import sync_setup_skipped_by_ai
 
@@ -96,6 +97,7 @@ class ExecutionRouter:
         model_used: Optional[str] = None,
         input_snapshot: Optional[dict[str, Any]] = None,
         idempotency_key: Optional[str] = None,
+        llm_usage: Optional[dict[str, Any]] = None,
         account_balance: Optional[dict[str, Any]] = None,
         now: Optional[datetime] = None,
     ) -> ExecutionOutcome:
@@ -190,6 +192,7 @@ class ExecutionRouter:
                 )
             log_row = record_ai_decision_log(
                 db,
+                **usage_columns(llm_usage),
                 decision_type="ENTRY",
                 symbol=sym,
                 setup_id=setup_id,
@@ -249,6 +252,7 @@ class ExecutionRouter:
             )
             log_row = record_ai_decision_log(
                 db,
+                **usage_columns(llm_usage),
                 decision_type="ENTRY",
                 symbol=sym,
                 setup_id=setup_id,
@@ -291,6 +295,7 @@ class ExecutionRouter:
             )
             log_row = record_ai_decision_log(
                 db,
+                **usage_columns(llm_usage),
                 decision_type="ENTRY",
                 symbol=sym,
                 setup_id=setup_id,
@@ -320,6 +325,7 @@ class ExecutionRouter:
         reason = f"Eksekusi {mode} MEXC Live belum diaktifkan (terkunci sampai Phase 6 — gunakan mode Paper Shadow terlebih dahulu)"
         log_row = record_ai_decision_log(
             db,
+            **usage_columns(llm_usage),
             decision_type="ENTRY",
             symbol=sym,
             setup_id=setup_id,
@@ -366,6 +372,7 @@ class ExecutionRouter:
         model_used: Optional[str] = None,
         input_snapshot: Optional[dict[str, Any]] = None,
         idempotency_key: Optional[str] = None,
+        llm_usage: Optional[dict[str, Any]] = None,
         now: Optional[datetime] = None,
     ) -> ExecutionOutcome:
         """Validate & execute a position management action (HOLD / PARTIAL_CLOSE / MOVE_SL / CLOSE_NOW)."""
@@ -430,6 +437,7 @@ class ExecutionRouter:
             )
             log_row = record_ai_decision_log(
                 db,
+                **usage_columns(llm_usage),
                 decision_type="POSITION_MGMT",
                 symbol=pos.symbol,
                 setup_id=pos.setup_id,
@@ -460,6 +468,7 @@ class ExecutionRouter:
         if act == "HOLD":
             log_row = record_ai_decision_log(
                 db,
+                **usage_columns(llm_usage),
                 decision_type="POSITION_MGMT",
                 symbol=pos.symbol,
                 setup_id=pos.setup_id,
@@ -490,6 +499,7 @@ class ExecutionRouter:
             emit_agent_event("risk_broker", "LOCKED", f"{mode} (Phase 6 Terkunci)", symbol=pos.symbol, detail=reason)
             log_row = record_ai_decision_log(
                 db,
+                **usage_columns(llm_usage),
                 decision_type="POSITION_MGMT",
                 symbol=pos.symbol,
                 setup_id=pos.setup_id,
@@ -542,6 +552,7 @@ class ExecutionRouter:
                             )
                             log_row = record_ai_decision_log(
                                 db,
+                                **usage_columns(llm_usage),
                                 decision_type="POSITION_MGMT",
                                 symbol=pos.symbol,
                                 setup_id=pos.setup_id,
@@ -591,6 +602,7 @@ class ExecutionRouter:
             }
             log_row = record_ai_decision_log(
                 db,
+                **usage_columns(llm_usage),
                 decision_type="POSITION_MGMT",
                 symbol=pos.symbol,
                 setup_id=pos.setup_id,
@@ -695,6 +707,7 @@ class ExecutionRouter:
         )
         log_row = record_ai_decision_log(
             db,
+            **usage_columns(llm_usage),
             decision_type="POSITION_MGMT",
             symbol=pos.symbol,
             setup_id=pos.setup_id,

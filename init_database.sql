@@ -286,6 +286,8 @@ CREATE TABLE IF NOT EXISTS `ai_decision_logs` (
   `risk_reject_reason` VARCHAR(255) NULL,
   `execution_status` VARCHAR(24) NOT NULL DEFAULT 'SKIPPED',
   `idempotency_key` VARCHAR(64) NULL,
+  `prompt_tokens` INT NULL,
+  `completion_tokens` INT NULL,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_ai_decision_logs_decision_type` (`decision_type`),

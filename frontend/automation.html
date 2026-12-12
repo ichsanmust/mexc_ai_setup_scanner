@@ -384,6 +384,36 @@
       </button>
     </div>
 
+    <!-- Paper Shadow Readiness: Go/No-Go dalam R, approval SEMI_AUTO, panggilan LLM, periode paper -->
+    <section id="autoReadinessSection" class="auto-card">
+      <h3>
+        <span>🚦 Kesiapan Paper Shadow (Go/No-Go)</span>
+        <span style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btnEpochNew" class="btn btn-secondary" type="button" title="Mulai periode paper baru untuk hitungan Go/No-Go tanpa menghapus histori">🆕 Mulai Periode Baru</button>
+          <button id="btnEpochClear" class="btn btn-secondary" type="button" title="Hitung Go/No-Go dari seluruh histori paper">Seluruh Histori</button>
+        </span>
+      </h3>
+      <div id="readinessPeriod" class="subtitle-sm" style="margin-bottom:8px;color:var(--muted);">Memuat periode paper...</div>
+      <div class="auto-grid-2">
+        <div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:6px;font-size:12.5px;">
+          <div style="font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span>Gate Paper → Semi-Auto Live (50+ trade, PF dalam R &gt; 1.2)</span>
+            <span id="readinessGoBadge" class="badge-pill badge-muted">-</span>
+          </div>
+          <div id="readinessPaperBox" style="line-height:1.6;">Memuat...</div>
+          <small style="color:var(--muted);line-height:1.4;">R = PnL bersih (setelah fee) ÷ risk awal posisi. PF USDT di kartu Equity bisa menyesatkan karena ukuran risk per trade berubah-ubah; gate memakai PF dalam R.</small>
+        </div>
+        <div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:6px;font-size:12.5px;">
+          <div style="font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span>Approval SEMI_AUTO &amp; Biaya LLM</span>
+            <span id="readinessApprovalBadge" class="badge-pill badge-muted">-</span>
+          </div>
+          <div id="readinessSemiBox" style="line-height:1.6;">Memuat...</div>
+          <small style="color:var(--muted);line-height:1.4;">Gate Semi-Auto Live: approval &gt; 80% dari minimal 20 usulan yang lolos Risk Engine. Token tercatat sejak migrasi <code>20261212_paper_shadow_metrics.sql</code>.</small>
+        </div>
+      </div>
+    </section>
+
     <!-- Paper Performance Comparison & What-If Counterfactual (Full Width, Symmetrical Card) -->
     <section id="autoEvalSection" class="auto-card">
       <h3>
@@ -398,7 +428,7 @@
           </div>
           <div id="comparisonBox" style="line-height:1.6;">Memuat perbandingan AI-Managed vs Static Rules...</div>
           <small style="color:var(--muted);line-height:1.4;">
-            <strong>AI-Managed:</strong> posisi yang pernah diintervensi AI (<code>MOVE_SL</code> / <code>PARTIAL_CLOSE</code> / <code>CLOSE_NOW</code>). <strong>Tanpa Intervensi:</strong> posisi yang murni langsung menyentuh TP/SL awal.
+            <strong>AI-Managed:</strong> posisi terisi yang exit-nya diubah AI (<code>MOVE_SL</code> / <code>PARTIAL_CLOSE</code> / <code>CLOSE_NOW</code>). <strong>Tanpa Intervensi:</strong> posisi terisi yang langsung menyentuh TP/SL awal. Order yang dibatalkan sebelum terisi tidak dihitung. Dua kelompok ini trade yang berbeda; perbandingan trade yang sama ada di Simulasi What-If (TP awal dibatasi 2R).
           </small>
         </div>
         <div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:6px;font-size:12.5px;">

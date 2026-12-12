@@ -292,9 +292,11 @@ Tambahan tabel yang perlu disiapkan di `app/models.py` dan `init_database.sql`:
 
 1. **Stage 1 — Paper / Shadow Mode (Min. 2–4 minggu / 50+ trade)**
    * *Syarat lulus:* Tidak ada bug eksekusi/double-order, profit factor > 1.2, max drawdown terkendali, alasan AI di audit log konsisten & masuk akal.
+   * *Pengukuran (2026-12-12):* profit factor dihitung **dalam R** (PnL bersih ÷ risk awal) sejak awal periode paper (`automation_paper_epoch`), di panel 🚦 Kesiapan Paper Shadow (`GET /api/automation/paper/readiness`, `app/automation/shadow_metrics.py`). Leverage paper di-clamp agar likuidasi di belakang SL.
 2. **Stage 2 — Semi-Auto Approval via Telegram (Min. 20–30 trade)**
    * AI sudah memutuskan semua aksi (entry & close), manusia hanya klik `[Approve]` / `[Reject]`.
    * *Syarat lulus:* Tingkat persetujuan manusia > 80% dan eksekusi real di MEXC (termasuk fee & slippage) sesuai ekspektasi.
+   * *Pengukuran:* approval rate = usulan lolos Risk Engine yang disetujui ÷ (disetujui + ditolak manual), juga di panel 🚦. Bisa dikumpulkan lebih dulu di `SEMI_AUTO` paper.
 3. **Stage 3 — Micro-Live Full-Auto (Risk sangat kecil, misal \$1–\$5 per trade)**
    * Uji stabilitas 24/7 di VPS, uji perilaku saat volatilitas ekstrem & reconnect WebSocket.
 4. **Stage 4 — Scale-Up Bertahap**

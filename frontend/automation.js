@@ -574,8 +574,75 @@ function renderPortfolioAndSummary(pf, summary, comp) {
   const ai = comp.ai_managed || {};
   const st = comp.static_rules || {};
   document.getElementById("comparisonBox").innerHTML = `
-    • <b>AI-Managed:</b> ${ai.trades || 0} trade | WR ${ai.winrate_pct || 0}% | Total ${fmtSignedPnl(ai.total_pnl_usdt, true, 4)} | PF ${ai.profit_factor || 0}<br/>
-    • <b>Static Rules (Tanpa Intervensi AI):</b> ${st.trades || 0} trade | WR ${st.winrate_pct || 0}% | Total ${fmtSignedPnl(st.total_pnl_usdt, true, 4)} | PF ${st.profit_factor || 0}
+    • <b>AI-Managed:</b> ${ai.trades || 0} trade | WR ${ai.winrate_pct || 0}% | Total ${fmtSignedPnl(ai.total_pnl_usdt, true, 4)} | ${fmtR(ai.sum_r)} (avg ${fmtR(ai.avg_r)}) | PF R ${fmtPfR(ai.profit_factor_r, ai.trades)}<br/>
+    • <b>Static Rules (Tanpa Intervensi AI):</b> ${st.trades || 0} trade | WR ${st.winrate_pct || 0}% | Total ${fmtSignedPnl(st.total_pnl_usdt, true, 4)} | ${fmtR(st.sum_r)} (avg ${fmtR(st.avg_r)}) | PF R ${fmtPfR(st.profit_factor_r, st.trades)}
+    ${comp.cancelled_before_fill ? `<br/><small style="color:var(--muted);">${comp.cancelled_before_fill} order dibatalkan sebelum terisi (tidak dihitung).</small>` : ""}
+  `;
+}
+
+function fmtR(val) {
+  if (val == null || Number.isNaN(Number(val))) return "-";
+  const n = Number(val);
+  const cls = n > 0 ? "#22c55e" : n < 0 ? "#ef4444" : "var(--muted)";
+  return `<b style="color:${cls};">${n > 0 ? "+" : ""}${n.toFixed(2)}R</b>`;
+}
+
+function fmtPfR(pf, trades) {
+  if (pf == null) return Number(trades || 0) > 0 ? "∞ (belum ada rugi)" : "-";
+  return Number(pf).toFixed(2);
+}
+
+function fmtTokens(n) {
+  if (n == null) return "-";
+  const v = Number(n);
+  if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
+  return String(Math.round(v));
+}
+
+let lastReadinessLoadAt = 0;
+
+async function loadReadiness(force = false) {
+  if (!force && Date.now() - lastReadinessLoadAt < 60000) return;
+  lastReadinessLoadAt = Date.now();
+  const rd = await apiFetch("/api/automation/paper/readiness");
+  renderReadiness(rd);
+}
+
+function renderReadiness(rd) {
+  const periodEl = document.getElementById("readinessPeriod");
+  if (!periodEl || !rd) return;
+  const ep = rd.epoch || {};
+  periodEl.innerHTML = rd.since
+    ? `Periode paper sejak <b>${esc(fmtUtcToWib(rd.since))} WIB</b>${ep.note ? ` — ${esc(ep.note)}` : ""}. Histori sebelumnya tetap tersimpan.`
+    : `Menghitung <b>seluruh histori paper</b>. Klik <b>Mulai Periode Baru</b> setelah aturan/setting berubah agar Go/No-Go tidak tercampur data lama.`;
+
+  const p = rd.paper || {};
+  const g = rd.go_no_go || {};
+  const goBadge = document.getElementById("readinessGoBadge");
+  goBadge.className = `badge-pill ${g.go ? "badge-ok" : "badge-err"}`;
+  goBadge.textContent = g.status || "NO-GO";
+  const pct = Math.min(100, Math.round((Number(p.trades || 0) / Number(g.min_trades || 50)) * 100));
+  document.getElementById("readinessPaperBox").innerHTML = `
+    • Trade closed: <b>${p.trades || 0}</b> / ${g.min_trades || 50} ${g.enough_trades ? "✅" : `(kurang ${g.trades_remaining})`}
+      <div style="height:6px;border-radius:4px;background:var(--border);margin:4px 0 2px;"><div style="height:6px;border-radius:4px;width:${pct}%;background:${g.enough_trades ? "#22c55e" : "#60a5fa"};"></div></div>
+    • PF dalam R: <b>${fmtPfR(p.profit_factor_r, p.trades)}</b> ${g.pf_ok ? "✅" : `(syarat &gt; ${g.min_pf_r})`} | Total ${fmtR(p.sum_r)} | Rata-rata ${fmtR(p.avg_r)}<br/>
+    • WR ${p.winrate_pct || 0}% (${p.wins || 0}W / ${p.losses || 0}L / ${p.breakeven || 0} BEP) | MaxDD ${Number(p.max_drawdown_r || 0).toFixed(2)}R | Losing streak terpanjang ${p.max_losing_streak || 0}<br/>
+    <small style="color:var(--muted);">Belum terisi lalu dibatalkan: ${p.cancelled_before_fill || 0} | Masih open/pending: ${p.open_or_pending || 0}</small>
+  `;
+
+  const sa = rd.semi_auto || {};
+  const u = rd.llm_usage || {};
+  const apBadge = document.getElementById("readinessApprovalBadge");
+  apBadge.className = `badge-pill ${sa.gate_ok ? "badge-ok" : sa.decided ? "badge-warn" : "badge-muted"}`;
+  apBadge.textContent = sa.approval_rate_pct == null ? "Approval: -" : `Approval: ${Number(sa.approval_rate_pct).toFixed(0)}%`;
+  const byT = sa.by_type || {};
+  const fmtT = (k, label) => (byT[k] ? `${label} ${byT[k].approved}✓/${byT[k].rejected}✗` : "");
+  const typeTxt = [fmtT("ENTRY", "Entry"), fmtT("POSITION_MGMT", "Posisi")].filter(Boolean).join(" | ");
+  document.getElementById("readinessSemiBox").innerHTML = `
+    • Usulan SEMI_AUTO diputuskan: <b>${sa.decided || 0}</b> / ${sa.min_decisions || 20} (disetujui ${sa.approved || 0}, ditolak ${sa.rejected || 0}, menunggu ${sa.pending || 0})${typeTxt ? `<br/><small style="color:var(--muted);">${esc(typeTxt)}</small>` : ""}<br/>
+    • Panggilan LLM: <b>${u.llm_calls || 0}</b>${u.calls_per_closed_trade != null ? ` (${u.calls_per_closed_trade} per trade closed)` : ""}<br/>
+    • Token tercatat: <b>${fmtTokens(u.total_tokens)}</b> dari ${u.calls_with_tokens || 0} panggilan${u.tokens_per_closed_trade != null ? ` (${fmtTokens(u.tokens_per_closed_trade)} per trade closed)` : ""}
   `;
 }
 
@@ -603,8 +670,9 @@ function renderCounterfactualResult(cf) {
   }
   sumBox.style.color = "var(--text)";
   sumBox.innerHTML = `
-    • <b>Aktual AI-Managed (${cf.evaluated_trades} trade):</b> WR ${act.winrate_pct || 0}% | Total ${fmtSignedPnl(act.total_pnl_usdt, true, 4)} | PF ${act.profit_factor || 0}<br/>
-    • <b>What-If Static (SL/TP Awal):</b> WR ${st.winrate_pct || 0}% | Total ${fmtSignedPnl(st.total_pnl_usdt, true, 4)} | PF ${st.profit_factor || 0}<br/>
+    • <b>Aktual AI-Managed (${cf.evaluated_trades} trade):</b> WR ${act.winrate_pct || 0}% | Total ${fmtSignedPnl(act.total_pnl_usdt, true, 4)} | ${fmtR(act.sum_r)} | PF ${act.profit_factor || 0}<br/>
+    • <b>What-If Static (SL awal, TP awal maks ${cf.tp_cap_r || 2}R):</b> WR ${st.winrate_pct || 0}% | Total ${fmtSignedPnl(st.total_pnl_usdt, true, 4)} | ${fmtR(st.sum_r)} | PF ${st.profit_factor || 0}<br/>
+    • <b>Selisih dalam R (Alpha AI):</b> ${fmtR(cf.alpha_r)}<br/>
     <small style="color:var(--muted);">Terselamatkan / hemat rugi dari SL penuh: <b>${cf.saved_from_sl_count || 0}</b> dari ${cf.evaluated_trades} trade.</small>
   `;
 
@@ -614,7 +682,7 @@ function renderCounterfactualResult(cf) {
         <td><b>${esc(it.symbol)}</b> <small style="color:var(--muted);">${esc(it.direction)}</small></td>
         <td>${esc(it.actual_reason)} (${fmtSignedPnl(it.actual_pnl_usdt, true, 4)})</td>
         <td>${esc(it.what_if_outcome)} (${fmtSignedPnl(it.what_if_pnl_usdt, false, 4)})</td>
-        <td>${fmtSignedPnl(it.alpha_usdt, true, 4)}</td>
+        <td>${fmtSignedPnl(it.alpha_usdt, true, 4)} <small>${it.alpha_r != null ? fmtR(it.alpha_r) : ""}</small></td>
       </tr>
     `).join("");
     if (rowsHtml) {
@@ -1567,6 +1635,7 @@ async function loadLiveData() {
   updateSymbolDatalist(positions.items);
   updateSymbolDatalist(decisions.items);
   renderPortfolioAndSummary(pf, summary, comp);
+  loadReadiness().catch(() => {});
   renderPaperPositions(positions.items);
   renderCircuitEvents(events.items);
   renderDecisions(decisions);
@@ -2073,6 +2142,44 @@ async function init() {
       if (pruneKeepPending) pruneKeepPending.disabled = false;
     }
   });
+
+  const btnEpochNew = document.getElementById("btnEpochNew");
+  btnEpochNew?.addEventListener("click", async () => {
+    const ok = await showConfirmModal({
+      title: "Mulai periode paper baru?",
+      message:
+        "Hitungan Go/No-Go (trade closed, PF dalam R, approval SEMI_AUTO, token LLM) dimulai dari sekarang. " +
+        "Posisi dan histori paper lama TIDAK dihapus (beda dengan Reset Paper).",
+      confirmText: "Ya, Mulai Periode Baru",
+      danger: false,
+    });
+    if (!ok) return;
+    await withButtonLoading(btnEpochNew, "Menyimpan...", async () => {
+      try {
+        await apiFetch("/api/automation/paper/epoch", {
+          method: "POST",
+          body: JSON.stringify({ use_now: true, note: "Dimulai dari dashboard" }),
+        });
+        await loadReadiness(true);
+        showToast("Periode paper baru dimulai. Histori lama tetap tersimpan.");
+      } catch (e) {
+        showToast(`Gagal menyimpan periode: ${e.message}`);
+      }
+    });
+  });
+
+  const btnEpochClear = document.getElementById("btnEpochClear");
+  btnEpochClear?.addEventListener("click", () =>
+    withButtonLoading(btnEpochClear, "Menyimpan...", async () => {
+      try {
+        await apiFetch("/api/automation/paper/epoch", { method: "POST", body: JSON.stringify({ start: null }) });
+        await loadReadiness(true);
+        showToast("Go/No-Go kini dihitung dari seluruh histori paper.");
+      } catch (e) {
+        showToast(`Gagal menyimpan periode: ${e.message}`);
+      }
+    })
+  );
 
   const btnCf = document.getElementById("btnRunCounterfactual");
   btnCf?.addEventListener("click", () =>

@@ -271,6 +271,12 @@ class MexcPublicClient:
         data = await self._get_json("/api/v1/contract/detail")
         if not isinstance(data, list):
             return []
+        try:  # remember MMR / max leverage for the paper liquidation-safe leverage clamp (no extra request)
+            from ..core.order_sizing import remember_contract_risk
+
+            remember_contract_risk(data)
+        except Exception:
+            pass
         return [
             item
             for item in data
