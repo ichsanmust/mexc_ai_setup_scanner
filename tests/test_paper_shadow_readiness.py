@@ -377,3 +377,14 @@ def test_paper_shadow_metrics_migration_scope():
         assert forbidden not in lowered
     init_sql = (ROOT / "init_database.sql").read_text(encoding="utf-8")
     assert "`prompt_tokens` INT NULL" in init_sql and "`completion_tokens` INT NULL" in init_sql
+
+
+def test_readiness_panel_frontend_functions_and_elements_exist():
+    """Guard: removing other /automation sections must not drop the 🚦 panel helpers (regression 8b151d3)."""
+    js = (ROOT / "frontend/automation.js").read_text(encoding="utf-8")
+    html = (ROOT / "frontend/automation.html").read_text(encoding="utf-8")
+    for fn in ("function fmtR(", "function fmtPfR(", "function fmtTokens(", "async function loadReadiness(", "function renderReadiness("):
+        assert fn in js, fn
+    assert "loadReadiness().catch" in js  # refreshed with live data
+    for el in ("readinessPeriod", "readinessGoBadge", "readinessPaperBox", "readinessApprovalBadge", "readinessSemiBox", "btnEpochNew", "btnEpochClear"):
+        assert f'id="{el}"' in html, el
