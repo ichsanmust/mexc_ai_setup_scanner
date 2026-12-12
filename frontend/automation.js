@@ -572,8 +572,15 @@ let lastReadinessLoadAt = 0;
 async function loadReadiness(force = false) {
   if (!force && Date.now() - lastReadinessLoadAt < 60000) return;
   lastReadinessLoadAt = Date.now();
-  const rd = await apiFetch("/api/automation/paper/readiness");
-  renderReadiness(rd);
+  try {
+    const rd = await apiFetch("/api/automation/paper/readiness");
+    renderReadiness(rd);
+  } catch (e) {
+    lastReadinessLoadAt = Date.now() - 45000; // retry ~15s later instead of waiting a full minute
+    const periodEl = document.getElementById("readinessPeriod");
+    if (periodEl) periodEl.innerHTML = `<span style="color:#ef4444;">Gagal memuat metrik kesiapan: ${esc(e.message || String(e))}</span>`;
+    throw e;
+  }
 }
 
 function renderReadiness(rd) {
@@ -1577,7 +1584,7 @@ async function loadLiveData() {
   updateSymbolDatalist(positions.items);
   updateSymbolDatalist(decisions.items);
   renderPortfolioAndSummary(pf, summary);
-  loadReadiness().catch(() => {});
+  loadReadiness().catch((e) => console.warn("Readiness panel:", e));
   renderPaperPositions(positions.items);
   renderCircuitEvents(events.items);
   renderDecisions(decisions);

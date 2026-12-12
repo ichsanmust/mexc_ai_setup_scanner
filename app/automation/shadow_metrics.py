@@ -165,7 +165,11 @@ def semi_auto_approval_stats(db: Session, since: Optional[datetime] = None) -> d
 
     approved = EXECUTED/FAILED after approval, rejected = manual rejection, pending = still waiting.
     """
-    q = db.query(AIDecisionLog).filter(
+    q = db.query(
+        AIDecisionLog.decision_type,
+        AIDecisionLog.execution_status,
+        AIDecisionLog.risk_reject_reason,
+    ).filter(
         AIDecisionLog.mode == "SEMI_AUTO",
         AIDecisionLog.risk_check_passed.is_(True),
         AIDecisionLog.ai_action.notin_(("HOLD", "SKIP")),
@@ -206,7 +210,13 @@ def semi_auto_approval_stats(db: Session, since: Optional[datetime] = None) -> d
 
 def llm_usage_stats(db: Session, since: Optional[datetime] = None, closed_trades: int = 0) -> dict[str, Any]:
     """LLM calls & tokens from ai_decision_logs (tokens are only recorded since the token-logging migration)."""
-    q = db.query(AIDecisionLog)
+    # Only the needed columns: input_snapshot_json is large and there are thousands of logs
+    q = db.query(
+        AIDecisionLog.decision_type,
+        AIDecisionLog.model_used,
+        AIDecisionLog.prompt_tokens,
+        AIDecisionLog.completion_tokens,
+    )
     if since is not None:
         q = q.filter(AIDecisionLog.created_at >= since)
     by_type: dict[str, dict[str, int]] = {}
