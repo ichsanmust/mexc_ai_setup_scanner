@@ -588,7 +588,7 @@ function renderReadiness(rd) {
   if (!periodEl || !rd) return;
   const ep = rd.epoch || {};
   periodEl.innerHTML = rd.since
-    ? `Periode paper sejak <b>${esc(fmtUtcToWib(rd.since))} WIB</b>${ep.note ? ` — ${esc(ep.note)}` : ""}. Histori sebelumnya tetap tersimpan.`
+    ? `Periode paper sejak <b>${esc(fmtUtcToWib(rd.since))}</b>${ep.note ? ` — ${esc(ep.note)}` : ""}. Histori sebelumnya tetap tersimpan.`
     : `Menghitung <b>seluruh histori paper</b>. Klik <b>Mulai Periode Baru</b> setelah aturan/setting berubah agar Go/No-Go tidak tercampur data lama.`;
 
   const p = rd.paper || {};
@@ -644,14 +644,6 @@ function renderPortfolioAndSummary(pf, summary) {
   document.getElementById("kpiPaperSub").innerHTML =
     `Avail: <b>$${avail}</b> | Used: $${usedM} | Frozen: $${frozenM}<br/>` +
     `Return: ${summary.return_pct}% | WR: ${summary.winrate_pct}% | PF: ${summary.profit_factor} | MaxDD: ${summary.max_drawdown_pct}%`;
-
-  const fmtT = (k, label) => (byT[k] ? `${label} ${byT[k].approved}✓/${byT[k].rejected}✗` : "");
-  const typeTxt = [fmtT("ENTRY", "Entry"), fmtT("POSITION_MGMT", "Posisi")].filter(Boolean).join(" | ");
-  document.getElementById("readinessSemiBox").innerHTML = `
-    • Usulan SEMI_AUTO diputuskan: <b>${sa.decided || 0}</b> / ${sa.min_decisions || 20} (disetujui ${sa.approved || 0}, ditolak ${sa.rejected || 0}, menunggu ${sa.pending || 0})${typeTxt ? `<br/><small style="color:var(--muted);">${esc(typeTxt)}</small>` : ""}<br/>
-    • Panggilan LLM: <b>${u.llm_calls || 0}</b>${u.calls_per_closed_trade != null ? ` (${u.calls_per_closed_trade} per trade closed)` : ""}<br/>
-    • Token tercatat: <b>${fmtTokens(u.total_tokens)}</b> dari ${u.calls_with_tokens || 0} panggilan${u.tokens_per_closed_trade != null ? ` (${fmtTokens(u.tokens_per_closed_trade)} per trade closed)` : ""}
-  `;
 }
 
 function fmtPrice(val) {

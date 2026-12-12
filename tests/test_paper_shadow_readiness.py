@@ -388,3 +388,14 @@ def test_readiness_panel_frontend_functions_and_elements_exist():
     assert "loadReadiness().catch" in js  # refreshed with live data
     for el in ("readinessPeriod", "readinessGoBadge", "readinessPaperBox", "readinessApprovalBadge", "readinessSemiBox", "btnEpochNew", "btnEpochClear"):
         assert f'id="{el}"' in html, el
+
+
+def test_render_portfolio_summary_has_no_leftover_readiness_code():
+    """Regression 8b151d3: a leftover tail of renderReadiness inside renderPortfolioAndSummary threw
+    ReferenceError on every page load, so KPI/positions/decisions/🚦 never finished loading."""
+    js = (ROOT / "frontend/automation.js").read_text(encoding="utf-8")
+    start = js.index("function renderPortfolioAndSummary(")
+    end = js.index("\nfunction ", start + 10)
+    body = js[start:end]
+    for leftover in ("readinessSemiBox", "byT", "fmtT", "sa.", "u.llm_calls"):
+        assert leftover not in body, leftover
