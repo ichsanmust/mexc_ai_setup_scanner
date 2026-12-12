@@ -126,6 +126,9 @@ class Settings(BaseSettings):
     min_confidence: int = 75
     risk_profile: str = "CONSERVATIVE"
     prescreen_enabled: bool = True
+    # Routed modes (AI Autopilot / Event Radar): skip re-asking the LLM for the same pair+strategy
+    # after a NO_TRADE until the strategy's LTF candle closes (snapshot is near-identical => same answer).
+    no_trade_memo_enabled: bool = True
     sl_cooldown_minutes: int = 90
     sl_sr_buffer_atr: float = 0.4
     max_active_same_direction: int = 5

@@ -163,6 +163,10 @@ def _auto_pad_sl_around_sr(
     return sl, False, 0.0
 
 
+# Setup statuses that block a new setup on the same symbol (duplicate / conflict guard).
+ACTIVE_SETUP_STATUSES: tuple[str, ...] = ("OPEN", "ENTRY_HIT", "MANUAL_TAKEN", "EXTENDED")
+
+
 def validate_and_guard_setup(
     ai_decision: AISetupDecision,
     db: Optional[Session] = None,
@@ -511,7 +515,7 @@ def validate_and_guard_setup(
                 TradeSetup.symbol == normalized.symbol,
                 TradeSetup.decision == normalized.decision,
                 TradeSetup.strategy_used == normalized.strategy_used,
-                TradeSetup.status.in_(["OPEN", "ENTRY_HIT", "MANUAL_TAKEN", "EXTENDED"]),
+                TradeSetup.status.in_(ACTIVE_SETUP_STATUSES),
             )
             .first()
         )
@@ -531,7 +535,7 @@ def validate_and_guard_setup(
             .filter(
                 TradeSetup.symbol == normalized.symbol,
                 TradeSetup.decision == opposite_decision,
-                TradeSetup.status.in_(["OPEN", "ENTRY_HIT", "MANUAL_TAKEN", "EXTENDED"]),
+                TradeSetup.status.in_(ACTIVE_SETUP_STATUSES),
             )
             .first()
         )
@@ -584,7 +588,7 @@ def validate_and_guard_setup(
                 .filter(
                     TradeSetup.decision == normalized.decision,
                     TradeSetup.symbol != normalized.symbol,
-                    TradeSetup.status.in_(["OPEN", "ENTRY_HIT", "MANUAL_TAKEN", "EXTENDED"]),
+                    TradeSetup.status.in_(ACTIVE_SETUP_STATUSES),
                 )
                 .distinct()
                 .all()

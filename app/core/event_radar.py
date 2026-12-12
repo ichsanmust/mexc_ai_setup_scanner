@@ -83,6 +83,31 @@ class EventRadar:
         ]
         self._total_triggers_fired += 1
 
+    def mark_scanned_elsewhere(
+        self,
+        symbols: list[str],
+        cooldown_minutes: int,
+        now_s: Optional[float] = None,
+    ) -> int:
+        """Drop pending pairs already analyzed by another scan (e.g. AI Autopilot) and cool them down.
+
+        Unlike clearing the whole queue, anomalies on pairs the other scan did NOT analyze stay queued.
+        Returns the number of pending entries removed.
+        """
+        ts = float(now_s if now_s is not None else time.time())
+        cd_sec = max(60.0, float(cooldown_minutes) * 60.0)
+        removed = 0
+        for raw in symbols:
+            sym = str(raw or "").strip().upper()
+            if not sym:
+                continue
+            if self._pending_queue.pop(sym, None) is not None:
+                removed += 1
+            self._cooldowns[sym] = max(self._cooldowns.get(sym, 0.0), ts + cd_sec)
+        if not self._pending_queue:
+            self._pending_btc_shock = None
+        return removed
+
     def enqueue_pending(
         self,
         triggered_items: list[dict[str, Any]],

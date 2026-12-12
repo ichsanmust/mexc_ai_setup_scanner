@@ -45,7 +45,7 @@ from .market_mover import (
 from .runtime_settings import resolve_runtime_settings
 from .agent_activity import emit_agent_event
 from .telegram_notifier import notify_new_setup, schedule_telegram_notification
-from .validator import validate_and_guard_setup
+from .validator import ACTIVE_SETUP_STATUSES, validate_and_guard_setup
 
 log = logging.getLogger(__name__)
 
@@ -154,6 +154,8 @@ class ScanPipeline:
         self.last_run_summary: Optional[dict[str, Any]] = None
         self.current_progress: Optional[dict[str, Any]] = None
         self._oi_history: dict[str, tuple[float, float]] = {}
+        # (SYMBOL, STRATEGY) -> (ltf_interval, candle_bucket) of the last NO_TRADE answer (routed modes)
+        self._no_trade_memo: dict[tuple[str, str], tuple[str, int]] = {}
 
     def _compute_and_record_oi_delta(
         self,
@@ -177,6 +179,23 @@ class ScanPipeline:
             "oi_delta_pct": round((hold_vol - prev_oi) / prev_oi * 100.0, 3),
             "oi_delta_minutes": round(elapsed / 60.0, 1),
         }
+
+    @staticmethod
+    def _ltf_candle_bucket(ltf_interval: str, now_s: float | None = None) -> int:
+        """Index of the currently forming candle for an interval (changes exactly when a candle closes)."""
+        step = max(60, int(INTERVAL_SECONDS_MAP.get(ltf_interval, 900)))
+        ts = float(now_s if now_s is not None else time.time())
+        return int(ts // step)
+
+    def _prune_no_trade_memo(self, now_s: float | None = None) -> None:
+        """Drop memo entries whose LTF candle has already closed."""
+        stale = [
+            key
+            for key, (iv, bucket) in self._no_trade_memo.items()
+            if self._ltf_candle_bucket(iv, now_s) != bucket
+        ]
+        for key in stale:
+            del self._no_trade_memo[key]
 
     def request_stop(self, run_id: Optional[int] = None) -> bool:
         """Request cancellation of the currently running scan task."""
@@ -521,6 +540,9 @@ class ScanPipeline:
         btc_candles_by_iv: dict[str, list[dict[str, Any]]] = {}
         btc_market_mover_summary: dict[str, Any] | None = None
         btc_already_fetched = False
+        # OI delta computed once per symbol in Stage-1 (routed modes). Stage-3 must reuse it:
+        # re-computing seconds later would hit the <60s window and silently return None.
+        stage1_oi_by_symbol: dict[str, dict[str, Any] | None] = {}
 
         async with MexcPublicClient(
             base_url=rt_cfg["mexc_base_url"],
@@ -633,6 +655,7 @@ class ScanPipeline:
                         oi_info = self._compute_and_record_oi_delta(
                             p_sym, float((pair_item.get("ticker") or {}).get("holdVol") or 0.0)
                         )
+                        stage1_oi_by_symbol[p_sym] = oi_info
                         _, _, compact = score_hunter_candidate(
                             p_sym,
                             s1_sum,
@@ -844,6 +867,7 @@ class ScanPipeline:
                         oi_info = self._compute_and_record_oi_delta(
                             p_sym, float((pair_item.get("ticker") or {}).get("holdVol") or 0.0)
                         )
+                        stage1_oi_by_symbol[p_sym] = oi_info
                         _, _, compact = score_hunter_candidate(
                             p_sym,
                             s1_sum,
@@ -1113,6 +1137,27 @@ class ScanPipeline:
             btc_context_cache: dict[tuple[str, str], dict[str, Any] | None] = {}
             depth_cache: dict[str, dict[str, Any] | None] = {}
             commit_batch_size = 10
+            no_trade_memo_skipped = 0
+            active_setup_skipped = 0
+            # NO_TRADE memo applies only to routed modes (1 strategy per pair: Autopilot / Event Radar)
+            memo_active = bool(getattr(settings, "no_trade_memo_enabled", True)) and bool(routed_strategies_by_symbol)
+            memo_bucket_by_key: dict[tuple[str, str], tuple[str, int]] = {}
+            if memo_active:
+                self._prune_no_trade_memo()
+            # Pre-LLM skip: an active setup on the same symbol+strategy guarantees the validator rejects
+            # any LONG/SHORT (same side = duplicate, opposite side = conflict), so don't spend tokens on it.
+            active_setup_by_key: dict[tuple[str, str], int] = {}
+            stage3_syms = [p["symbol"] for p in top_pairs]
+            if stage3_syms:
+                for a_id, a_sym, a_strat in (
+                    db.query(TradeSetup.id, TradeSetup.symbol, TradeSetup.strategy_used)
+                    .filter(
+                        TradeSetup.symbol.in_(stage3_syms),
+                        TradeSetup.status.in_(ACTIVE_SETUP_STATUSES),
+                    )
+                    .all()
+                ):
+                    active_setup_by_key.setdefault((a_sym, (a_strat or "").strip().upper()), a_id)
             self._set_progress(
                 scan_run.id,
                 stage="FETCH_KLINES",
@@ -1280,6 +1325,18 @@ class ScanPipeline:
                             )
                         )
 
+                if memo_active:
+                    memo_key = (sym, strat.strip().upper())
+                    if (
+                        err is None
+                        and decision is not None
+                        and decision.decision == "NO_TRADE"
+                        and memo_key in memo_bucket_by_key
+                    ):
+                        self._no_trade_memo[memo_key] = memo_bucket_by_key[memo_key]
+                    else:
+                        self._no_trade_memo.pop(memo_key, None)
+
                 uncommitted += 1
                 if uncommitted >= commit_batch_size:
                     db.commit()
@@ -1379,7 +1436,7 @@ class ScanPipeline:
                         queue.task_done()
 
             async def fetch_and_screen_pair(pair: dict[str, Any]) -> None:
-                nonlocal kline_done, enqueued, prefilter_cpu_s, prescreen_skipped
+                nonlocal kline_done, enqueued, prefilter_cpu_s, prescreen_skipped, no_trade_memo_skipped, active_setup_skipped
                 sym = pair["symbol"]
                 pair_strategies = routed_strategies_by_symbol.get(sym) or strategies
                 if routed_strategies_by_symbol:
@@ -1425,11 +1482,49 @@ class ScanPipeline:
                 )
 
                 t0 = time.perf_counter()
-                oi_delta_info = self._compute_and_record_oi_delta(
-                    sym, float((pair.get("ticker") or {}).get("holdVol") or 0.0)
-                )
+                if sym in stage1_oi_by_symbol:
+                    oi_delta_info = stage1_oi_by_symbol[sym]
+                else:
+                    oi_delta_info = self._compute_and_record_oi_delta(
+                        sym, float((pair.get("ticker") or {}).get("holdVol") or 0.0)
+                    )
                 for strat in pair_strategies:
                     prof = profiles[strat]
+                    strat_key = (sym, strat.strip().upper())
+                    active_id = active_setup_by_key.get(strat_key)
+                    if active_id is not None:
+                        active_setup_skipped += 1
+                        db.add(
+                            ScanEvaluation(
+                                scan_run_id=scan_run.id,
+                                symbol=sym,
+                                strategy_used=strat,
+                                raw_decision="SKIPPED",
+                                rejection_reason=(
+                                    f"[ACTIVE SETUP] Setup aktif #{active_id} untuk {sym} ({strat}) masih berjalan"
+                                )[:255],
+                                confidence=None,
+                            )
+                        )
+                        continue
+                    if memo_active:
+                        cur_bucket = (prof["ltf"], self._ltf_candle_bucket(prof["ltf"]))
+                        if self._no_trade_memo.get(strat_key) == cur_bucket:
+                            no_trade_memo_skipped += 1
+                            db.add(
+                                ScanEvaluation(
+                                    scan_run_id=scan_run.id,
+                                    symbol=sym,
+                                    strategy_used=strat,
+                                    raw_decision="SKIPPED",
+                                    rejection_reason=(
+                                        f"[NO_TRADE MEMO] Candle {prof['ltf']} belum close sejak analisa NO_TRADE terakhir"
+                                    )[:255],
+                                    confidence=None,
+                                )
+                            )
+                            continue
+                        memo_bucket_by_key[strat_key] = cur_bucket
                     tf_key = (prof["htf"], prof["ltf"])
                     if tf_key not in btc_context_cache:
                         btc_htf = _summarize_btc_tf(btc_candles_by_iv.get(prof["htf"], []), prof["htf"])
@@ -1573,6 +1668,8 @@ class ScanPipeline:
         snap_copy = dict(scan_run.settings_snapshot or {})
         snap_copy["stage_timings"] = timings
         snap_copy["prescreen_skipped"] = prescreen_skipped
+        snap_copy["no_trade_memo_skipped"] = no_trade_memo_skipped
+        snap_copy["active_setup_skipped"] = active_setup_skipped
         snap_copy["invalid_custom_pairs"] = invalid_custom
         scan_run.settings_snapshot = snap_copy
         db.commit()
@@ -1586,6 +1683,8 @@ class ScanPipeline:
             "top_pairs": len(top_pairs),
             "prefiltered_pairs": len(passed_symbols),
             "prescreen_skipped": prescreen_skipped,
+            "no_trade_memo_skipped": no_trade_memo_skipped,
+            "active_setup_skipped": active_setup_skipped,
             "ai_analyzed": ai_analyzed_count,
             "ai_errors": len(ai_errors),
             "setups_created": setups_created,

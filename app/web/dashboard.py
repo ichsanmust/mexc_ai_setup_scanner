@@ -506,6 +506,7 @@ async def _scheduler_scan_loop() -> None:
             if (
                 is_auto_active
                 and (last_auto_scan_at == 0.0 or (now_mono - last_auto_scan_at) >= interval_sec)
+                and not scan_pipeline.is_running
             ):
                 emit_agent_event(
                     "autopilot",
@@ -515,13 +516,27 @@ async def _scheduler_scan_loop() -> None:
                     handoff_to="analyzer",
                     handoff_label="Kandidat Pair",
                 )
-                await scan_pipeline.run_once()
+                scan_result = await scan_pipeline.run_once()
+                if (scan_result or {}).get("status") == "SKIPPED":
+                    # Another scan (e.g. Hybrid Radar) grabbed the lock first: retry on the next tick
+                    # instead of silently waiting a whole interval.
+                    log.info("Scheduled scan skipped (another scan running); retrying shortly.")
+                    await asyncio.sleep(10)
+                    continue
                 last_auto_scan_at = time.monotonic()
                 if (
                     scanner_cfg.get("pair_selection_mode") == "AI_AUTOPILOT"
                     and bool(scanner_cfg.get("autopilot_event_radar_enabled", False))
                 ):
-                    event_radar._pending_queue.clear()
+                    # Only drop radar anomalies Autopilot actually analyzed; keep the rest queued.
+                    analyzed_syms = [
+                        str(r.get("symbol") or "")
+                        for r in (((scan_result or {}).get("ai_autopilot") or {}).get("routes") or [])
+                    ]
+                    event_radar.mark_scanned_elsewhere(
+                        analyzed_syms,
+                        cooldown_minutes=int(scanner_cfg.get("event_cooldown_minutes", 30)),
+                    )
                 emit_agent_event(
                     "autopilot",
                     "IDLE",

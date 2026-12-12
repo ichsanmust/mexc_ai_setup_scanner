@@ -1,7 +1,7 @@
 # HANDOVER — MEXC AI Setup Scanner & AI Automation
 
 > Dokumen onboarding untuk AI agent / developer baru. Baca file ini **pertama**, lalu rujuk dokumen lain sesuai kebutuhan.
-> Terakhir diperbarui: 2026-12-11 • Commit terakhir saat penulisan: `47f01e9`
+> Terakhir diperbarui: 2026-12-12 • Commit terakhir saat penulisan: `0b0d1e9` (+ optimasi scan routing, belum di-commit)
 
 ---
 
@@ -65,7 +65,7 @@ app/
   config.py, database.py, models.py, schemas.py, seed.py
   ai/analyzer.py                # semua panggilan LLM scanner, resolve_llm_config_for_model (multi-provider)
   core/
-    pipeline.py                 # orkestrasi scan
+    pipeline.py                 # orkestrasi scan (+ memo NO_TRADE & skip setup aktif sebelum LLM)
     validator.py                # hard filter & R:R, cooldown, exposure
     tracker.py                  # outcome tracker (WS+REST); SKIP setup yg dikelola PaperPosition/OrderExecution AI
     order_sizing.py             # sizing, leverage, liq_before_sl
@@ -176,4 +176,6 @@ Lakukan code review read-only terhadap seluruh jalur eksekusi live di project me
 - Nama method aktual `MexcPrivateClient` vs rencana di checklist.
 - Apakah `docs/ai_automation_implementation_plan.md` §3 masih menyebut `mexc_ws.py` (lama) — file aktual: `mexc_ws_public.py` & `mexc_ws_private.py`.
 - Jumlah test/baseline hijau sebelum mulai (`pytest -q`).
+- Optimasi scan mode routing (Des 2026, `tests/test_autopilot_scan_efficiency.py`): memo `NO_TRADE` per candle LTF (`ScanPipeline._no_trade_memo`, setting `no_trade_memo_enabled`), skip LLM bila ada setup aktif simbol+strategi sama (`ACTIVE_SETUP_STATUSES` di `validator.py`), OI delta Stage-1 dipakai ulang di Stage-3, retry scan terjadwal saat `SKIPPED`, dan `EventRadar.mark_scanned_elsewhere()` (ganti `_pending_queue.clear()`). Jangan sampai regress.
+- Baseline test per 2026-12-12: 7 test gagal **sebelum** optimasi ini (`test_automation_scheduler` ×2, `test_automation_setup_sync`, `test_pipeline::ai_critic`, `test_scan_optimizations::keeps_good_setups`, `test_tracker_mexc_sync` ×2) — pre-existing, belum diselidiki.
 - Commit-commit terakhir berfokus pada: guardrail anti-panik Position Manager, losing-streak size reduction, ketahanan parsing JSON LLM (truncated/empty), dan UI Live Office — jangan sampai regress.
