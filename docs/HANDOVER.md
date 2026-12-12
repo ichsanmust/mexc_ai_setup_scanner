@@ -1,7 +1,8 @@
 # HANDOVER — MEXC AI Setup Scanner & AI Automation
 
 > Dokumen onboarding untuk AI agent / developer baru. Baca file ini **pertama**, lalu rujuk dokumen lain sesuai kebutuhan.
-> Terakhir diperbarui: 2026-12-12 • Commit terakhir saat penulisan: `0b0d1e9` (+ optimasi scan routing, belum di-commit)
+> Terakhir diperbarui: 2026-12-12 • Basis commit: `e4d79b1` (AI Critic mode SARAN/BLOKIR). Ringkasan perubahan terbaru (scanner tuning dari replay, BTC Reversal gate/alarm, router strategi, Critic) ada di §7. Cek `git log --oneline -10` untuk commit terkini.
+> Fokus berikutnya: analisa & optimasi AI Automation (mode PAPER) berbasis data — lihat §7 dan README §9. Phase 6 (live) tetap terkunci.
 
 ---
 
