@@ -67,6 +67,11 @@ Sudah dicek dan **bukan** masalah: ukuran kontrak minimum MEXC (0/61 ditolak pad
 
 Masih berbeda dari live (diterima, belum dikerjakan): paper tidak mensimulasikan funding fee, pembulatan qty ke `volUnit`, dan tick WS hanya harga terakhir (wick di antara tick 2 detik bisa terlewat).
 
+**Cek setelah deploy migrasi 2026-12-12** (baca saja, dipakai langkah 6 `docs/deploy-updates-routine-prompt.md`):
+- `automation_config` id=1: `max_risk_per_trade_pct` = 1.00, `max_daily_loss_pct` = 5.00, `symbol_sl_cooldown_minutes` = 120 (mode/enabled tidak diubah migrasi).
+- `app_settings.automation_paper_epoch` berisi `"start": "2026-12-12T00:00:00"` (atau periode yang sudah diatur dari UI).
+- `ai_decision_logs` punya kolom `prompt_tokens` dan `completion_tokens`.
+
 Go/No-Go rollout (jangan dilompati): Paper 2–4 minggu/50+ trade (PF > 1.2) → Semi-Auto Live (20–30 trade, approval > 80%) → Micro-Live (\$1–5 risk/trade) → Scale-up bertahap.
 
 > ⚠️ Catatan: `MexcPrivateClient` di `app/scanner/mexc_private.py` — verifikasi dulu method yang benar-benar ada (`submit_order`, `change_stop_order_price`, `close_position`, `cancel_order`, dll.) sebelum mengandalkannya; sebagian di checklist adalah nama rencana. Lihat juga `tests/test_mexc_close_position.py` & `tests/test_mexc_private.py`.
