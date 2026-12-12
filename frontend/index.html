@@ -16,7 +16,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261208r" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261212b" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -412,22 +412,21 @@
           <div class="btc-mover-badge">BTC</div>
           <div>
             <div class="btc-mover-title-line">
-              <h3>BTC_USDT Market Mover &amp; Sugesti Strategi</h3>
+              <h3>BTC_USDT Market Mover &amp; Outlook Router AI</h3>
               <span id="btc-mover-price-pill" class="badge badge-neutral">Belum discan</span>
               <span id="btc-mover-regime-pill" class="badge badge-neutral hidden">-</span>
               <span id="btc-mover-align-pill" class="badge badge-neutral hidden">-</span>
             </div>
-            <span id="btc-mover-subtitle" class="subtitle-sm">Pantau arah BTC_USDT (Scalp, Intraday, Swing) untuk menyimpulkan &amp; menyesuaikan settingan strategi scan.</span>
+            <span id="btc-mover-subtitle" class="subtitle-sm">Pantau arah BTC_USDT (Scalp, Intraday, Swing). Strategi per pair dipilih otomatis oleh Router AI sesuai kondisi BTC.</span>
           </div>
         </div>
         <div class="btc-mover-actions">
-          <button type="button" id="btn-apply-btc-suggestion" class="btn btn-primary btn-sm hidden">Terapkan Sugesti Settingan</button>
           <button type="button" id="btn-scan-btc-mover" class="btn btn-secondary btn-sm">Scan BTC_USDT</button>
           <button type="button" id="btn-toggle-btc-mover" class="btn btn-secondary btn-sm" aria-expanded="true" title="Tampilkan / Sembunyikan panel BTC Market Mover">Sembunyikan</button>
         </div>
       </div>
       <div id="btc-mover-body" class="btc-mover-body">
-        <div class="subtitle-sm">Klik <strong>Scan BTC_USDT</strong> untuk membaca kondisi BTC saat ini (Scalp, Harian/Intraday, Swing) dan melihat sugesti settingan scan.</div>
+        <div class="subtitle-sm">Klik <strong>Scan BTC_USDT</strong> untuk membaca kondisi BTC saat ini (Scalp, Harian/Intraday, Swing) dan melihat strategi mana yang kemungkinan dipilih Router AI.</div>
       </div>
     </section>
 
@@ -988,57 +987,31 @@
             <div class="settings-card">
               <h4>
                 Market Scanner &amp; Strategi
-                <button type="button" class="info-btn" data-info-title="Market Scanner & Strategi" data-info="Mengatur jumlah pair terlikuid (Top N Pairs) dan strategi AI yang aktif. Timeframe HTF/LTF, Kline Limit, serta Setup Expiry diatur per strategi pada tabel Kelola Strategi di bawah.">i</button>
+                <button type="button" class="info-btn" data-info-title="Market Scanner & Strategi" data-info="Mengatur sumber pair (AI Hunter + Autopilot atau Pilih Pair Manual) dan strategi AI yang aktif. Timeframe HTF/LTF, Kline Limit, serta Setup Expiry diatur per strategi pada tabel Kelola Strategi di bawah.">i</button>
               </h4>
               <div class="settings-field">
                 <label class="field-block-label">
                   Mode Pemilihan Pair
-                  <button type="button" class="info-btn" data-info-title="Mode Pemilihan Pair" data-info="Top N by Volume otomatis mengambil N pair teratas berdasarkan volume 24h. Pilih Pair Manual (Custom) hanya memindai pair yang Anda pilih dan melewati filter Min/Max 24h Volume.">i</button>
+                  <button type="button" class="info-btn" data-info-title="Mode Pemilihan Pair" data-info="AI Hunter + Autopilot: Stage-1 menyapu pool pair likuid (0 token AI), Stage-2 1x triage AI memilih kandidat terbaik + 1 strategi per pair, Stage-3 analisa mendalam. Bisa ditambah AI Event Radar (Hybrid 24/7). Pilih Pair Manual: hanya memindai pair yang Anda pilih; dengan Routing AI tiap pair dianalisa dengan 1 strategi paling cocok (bukan semua strategi).">i</button>
                 </label>
                 <div class="pair-mode-radios">
                   <label class="radio-card">
-                    <input type="radio" name="pair_selection_mode" value="TOP_N" checked />
-                    <span><strong>Top N by Volume</strong> <small>Otomatis filter Min/Max 24h Vol</small></span>
-                  </label>
-                  <label class="radio-card">
-                    <input type="radio" name="pair_selection_mode" value="AUTO" />
-                    <span><strong>Auto Opportunity</strong> <small>Pair dipilih otomatis berdasarkan skor peluang</small></span>
-                  </label>
-                  <label class="radio-card">
-                    <input type="radio" name="pair_selection_mode" value="AI_AUTOPILOT" />
-                    <span><strong>AI Hunter + Autopilot</strong> <small>Sapu market luas &rarr; AI triage &amp; routing 1 strategi/pair</small></span>
-                  </label>
-                  <label class="radio-card">
-                    <input type="radio" name="pair_selection_mode" value="AI_EVENT_DRIVEN" />
-                    <span><strong>AI Event Radar</strong> <small>Auto-scan instan saat ada anomali harga/OI/BTC (tanpa interval)</small></span>
+                    <input type="radio" name="pair_selection_mode" value="AI_AUTOPILOT" checked />
+                    <span><strong>AI Hunter + Autopilot</strong> <small>Sapu market luas &rarr; AI triage &rarr; 1 strategi terbaik/pair. Opsional + Event Radar Hybrid 24/7.</small></span>
                   </label>
                   <label class="radio-card">
                     <input type="radio" name="pair_selection_mode" value="CUSTOM" />
-                    <span><strong>Pilih Pair Manual</strong> <small>Scan hanya pair terpilih</small></span>
+                    <span><strong>Pilih Pair Manual</strong> <small>Scan hanya pair pilihan Anda, dengan routing AI 1 strategi/pair (hemat token).</small></span>
                   </label>
                 </div>
-              </div>
-              <div id="cfg-top-n-wrapper" class="settings-field">
-                <label for="cfg-top-n-pairs">
-                  Top N Pairs
-                  <button type="button" class="info-btn" data-info-title="Top N Pairs" data-info="Jumlah pair USDT-M Futures teratas berdasarkan volume 24 jam terbesar di MEXC yang akan dipindai. Contoh: 20 memindai 20 pair paling likuid (semakin besar = semakin banyak panggilan AI).">i</button>
-                </label>
-                <input id="cfg-top-n-pairs" type="number" min="1" max="100" value="30" />
-                <p class="subtitle-sm" style="margin: 2px 0 0;">HTF/LTF, Kline Limit, dan Expiry selalu mengikuti pengaturan masing-masing strategi di tabel <strong>Kelola Strategi</strong> di bawah.</p>
               </div>
               <div id="cfg-auto-pairs-wrapper" class="settings-field hidden">
                 <label for="cfg-auto-min-vol">
                   Batas Minimal Likuiditas 24h (USDT)
-                  <button type="button" class="info-btn" data-info-title="Likuiditas Minimal Auto / AI Autopilot" data-info="Batas minimal volume 24h USDT untuk menyaring pair kripto likuid sebelum diberi skor peluang (Auto Opportunity) atau masuk Stage-1 Wide Net (AI Hunter + Autopilot).">i</button>
+                  <button type="button" class="info-btn" data-info-title="Likuiditas Minimal AI Hunter & Event Radar" data-info="Batas minimal volume 24h USDT agar pair kripto likuid masuk Stage-1 Wide Net (AI Hunter + Autopilot) dan dipantau Event Radar. Tidak berlaku di mode Pilih Pair Manual.">i</button>
                 </label>
                 <input id="cfg-auto-min-vol" type="text" inputmode="numeric" value="2,000,000" />
                 <small id="cfg-auto-min-vol-hint" class="num-hint">$2 Juta USDT</small>
-                <div id="cfg-auto-use-ai-row" style="margin-top: 10px;">
-                  <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
-                    <input id="cfg-auto-use-ai" type="checkbox" checked />
-                    <span><strong>Gunakan AI untuk Ranking & Seleksi Pair</strong> <small class="subtitle-sm" style="display: block;">Mengirim pool kandidat berskor rumus ke LLM untuk memilih Top N pair terbaik berdasarkan konteks market.</small></span>
-                  </label>
-                </div>
               </div>
               <div id="cfg-autopilot-wrapper" class="settings-field hidden">
                 <div class="settings-inline-2">
@@ -1073,7 +1046,7 @@
               <div id="cfg-triage-model-wrapper" class="settings-field hidden">
                 <label for="cfg-autopilot-triage-model">
                   Model Triage &amp; Routing Stage-2 (Opsional)
-                  <button type="button" class="info-btn" data-info-title="Model Triage & Routing Stage-2" data-info="Opsional (dipakai oleh AI Hunter + Autopilot & AI Event Radar): pilih model yang lebih ringan/cepat khusus untuk Stage-2 Triage & pemetaan 1 strategi terbaik per pair. Jika dibiarkan 'Gunakan Model Aktif', sistem tetap hemat token karena hanya 1x batch call + 1 strategi per pair terpilih.">i</button>
+                  <button type="button" class="info-btn" data-info-title="Model Triage & Routing Stage-2" data-info="Opsional (dipakai oleh AI Hunter + Autopilot, Event Radar Hybrid & Routing AI Pair Manual): pilih model yang lebih ringan/cepat khusus untuk Stage-2 Triage & pemetaan 1 strategi terbaik per pair. Jika dibiarkan 'Gunakan Model Aktif', sistem tetap hemat token karena hanya 1x batch call + 1 strategi per pair terpilih.">i</button>
                 </label>
                 <select id="cfg-autopilot-triage-model">
                   <option value="">Gunakan Model Aktif (1 Model — Tetap Hemat Token)</option>
@@ -1081,7 +1054,7 @@
               </div>
               <div id="cfg-event-radar-wrapper" class="settings-field hidden">
                 <p id="cfg-event-radar-desc" class="subtitle-sm" style="margin: 0 0 8px;">
-                  Radar memantau ticker &amp; OI seluruh pair likuid secara berkala (<strong>0 token AI saat market sepi</strong>). Begitu anomali terpicu, AI langsung menganalisa pair terkait dengan 1 strategi terbaik. Mode Auto/Manual &amp; Interval otomatis dinonaktifkan.
+                  Radar memantau ticker &amp; OI seluruh pair likuid secara berkala (<strong>0 token AI saat market sepi</strong>). Begitu anomali terpicu, AI langsung menganalisa pair terkait dengan 1 strategi terbaik.
                 </p>
                 <div class="settings-inline-2">
                   <div>
@@ -1114,7 +1087,7 @@
                 <div class="pair-picker-header">
                   <label for="cfg-pair-search">
                     Daftar Pair Dipilih (<span id="cfg-selected-pairs-count">0</span>)
-                    <button type="button" class="info-btn" data-info-title="Pilih Pair Manual" data-info="Cari pair dari daftar MEXC Futures, ketik langsung, atau paste langsung daftar pair dari Excel/spreadsheet (dipisah baris baru, tab, koma, atau spasi). Filter Min/Max 24h Volume dilewati pada mode ini.">i</button>
+                    <button type="button" class="info-btn" data-info-title="Pilih Pair Manual" data-info="Cari pair dari daftar MEXC Futures, ketik langsung, atau paste langsung daftar pair dari Excel/spreadsheet (dipisah baris baru, tab, koma, atau spasi). Disarankan 5–30 pair; dengan Routing AI maksimal 30 pair dirouting per scan.">i</button>
                   </label>
                   <div class="pair-picker-header-actions">
                     <button type="button" id="btn-toggle-paste-pairs" class="btn btn-secondary btn-xs">Paste Excel</button>
@@ -1137,7 +1110,13 @@
                 </div>
                 <div id="cfg-pair-suggestions" class="pair-suggestions hidden"></div>
                 <div id="cfg-selected-pairs-chips" class="pair-chips-box"></div>
-                <p class="subtitle-sm" style="margin: 4px 0 0;">Filter Min/Max 24h Volume dilewati pada mode ini; filter ATR% &amp; Risk Guard tetap berlaku.</p>
+                <div style="margin-top: 10px;">
+                  <label class="checkbox-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                    <input id="cfg-manual-ai-routing" type="checkbox" checked />
+                    <span><strong>Routing AI: 1 Strategi Terbaik per Pair (Disarankan)</strong> <small class="subtitle-sm" style="display: block;">Skor cepat tiap pair (0 token) &rarr; 1x triage AI memilih strategi paling cocok (atau melewati pair tanpa setup) &rarr; analisa mendalam hanya 1 strategi/pair. Matikan untuk menguji SEMUA strategi aktif ke setiap pair (jauh lebih boros token).</small></span>
+                  </label>
+                </div>
+                <p class="subtitle-sm" style="margin: 6px 0 0;">Filter likuiditas tidak dipakai pada mode ini; filter ATR%, Filter Searah BTC &amp; Risk Guard tetap berlaku. Pair + strategi yang barusan NO_TRADE tidak dianalisa ulang sebelum candle LTF berikutnya close.</p>
               </div>
               <label class="field-block-label">
                 Active Strategies
@@ -1156,22 +1135,6 @@
                 <strong>Info AI Automation:</strong> <em>Min AI Confidence</em>, <em>SL Cooldown</em>, &amp; <em>Maks Pair Aktif Searah</em> di sini hanya berlaku sebagai <strong>pre-filter awal Scanner</strong>. Batas risiko final tetap dikunci oleh <strong>Hard Risk Engine</strong> di halaman <code>/automation</code>.
               </div>
               <div class="field-grid-2">
-                <div id="wrap-cfg-min-vol">
-                  <label for="cfg-min-vol">
-                    Min 24h Vol (USDT)
-                    <button type="button" class="info-btn" data-info-title="Min 24h Quote Volume (USDT)" data-info="Batas minimal transaksi 24 jam dalam USDT agar pair tidak sepi/illiquid. Khusus mode Top N by Volume (dilewati pada mode Auto Opportunity & Pilih Pair Manual).">i</button>
-                  </label>
-                  <input id="cfg-min-vol" type="text" inputmode="numeric" value="5,000,000" />
-                  <small id="cfg-min-vol-hint" class="num-hint">$5 Juta USDT</small>
-                </div>
-                <div id="wrap-cfg-max-vol">
-                  <label for="cfg-max-vol">
-                    Max 24h Vol (USDT)
-                    <button type="button" class="info-btn" data-info-title="Max 24h Quote Volume (USDT)" data-info="Batas maksimal volume 24 jam (USDT). Isi 0 jika tanpa batas atas. Khusus mode Top N by Volume (dilewati pada mode Auto Opportunity & Pilih Pair Manual).">i</button>
-                  </label>
-                  <input id="cfg-max-vol" type="text" inputmode="numeric" value="0" placeholder="0 = Tanpa batas" />
-                  <small id="cfg-max-vol-hint" class="num-hint">0 = Tanpa batas atas</small>
-                </div>
                 <div>
                   <label for="cfg-min-atr">
                     Min ATR (%) — Min15
@@ -1524,6 +1487,10 @@
                   <label class="ema-toggle">
                     <input id="strat-is-active" type="checkbox" checked />
                     <span>Aktif saat Scan</span>
+                  </label>
+                  <label class="ema-toggle" title="Jika aktif, strategi boleh dipilih Router AI (AI Hunter + Autopilot, Event Radar Hybrid, Pair Manual + Routing AI). Jika mati, strategi hanya dipakai di Pair Manual tanpa routing (semua strategi).">
+                    <input id="strat-router-enabled" type="checkbox" checked />
+                    <span>Boleh dipilih Router AI</span>
                   </label>
                 </div>
               </div>
@@ -2136,6 +2103,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261207b"></script>
+  <script src="/static/app.js?v=20261212b"></script>
 </body>
 </html>

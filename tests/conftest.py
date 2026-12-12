@@ -74,3 +74,12 @@ def api_client(unauthenticated_api_client):
     token = resp.json()["access_token"]
     unauthenticated_api_client.headers["Authorization"] = f"Bearer {token}"
     return unauthenticated_api_client
+
+
+@pytest.fixture(autouse=True)
+def _internal_top_n_pair_mode(monkeypatch):
+    """Test lama memakai fake `get_top_pairs`: pakai mode internal TOP_N sebagai default kecuali test mengubahnya.
+
+    Di aplikasi, default-nya AI_AUTOPILOT dan UI/API hanya menerima AI_AUTOPILOT atau CUSTOM.
+    """
+    monkeypatch.setattr(settings, "pair_selection_mode", "TOP_N")

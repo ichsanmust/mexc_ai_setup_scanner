@@ -631,22 +631,22 @@
         ]
       },
       btc: {
-        title: "2. Konteks BTC_USDT & Market Mover Advisor",
+        title: "2. Konteks BTC_USDT & Market Mover",
         badge: "app/core/market_mover.py + pipeline.py",
         summary: "Kline BTC_USDT ditarik sekali di awal siklus untuk semua interval unik strategi aktif (dan langsung di-reuse bila BTC_USDT ikut dipindai), membentuk market_context.btc bagi setiap altcoin serta ringkasan Market Mover.",
         leftTitle: "Peran Konteks BTC di Pipeline",
         leftItems: [
           "Menyuntikkan <code>market_context.btc</code> (<code>htf</code> &amp; <code>ltf</code>: <code>close</code>, <code>ema_bias</code>, <code>ema21_slope_pct</code>, <code>rsi14</code>, <code>structure_bias</code>) ke setiap snapshot pair agar AI menurunkan confidence bila altcoin melawan bias kuat BTC.",
           "<code>analyze_btc_market_mover</code> mengevaluasi 3 gaya trading: <strong>SCALP</strong> (Min30/Min5), <strong>INTRADAY</strong> (Min60/Min15), <strong>SWING</strong> (Hour4/Min60) + makro <strong>Day1</strong>.",
-          "<code>build_btc_strategy_advisor</code> membandingkan settingan aktif vs regime BTC (<code>TRENDING_UP</code>, <code>TRENDING_DOWN</code>, <code>RANGING</code>, <code>HIGH_VOLATILITY</code>, <code>MIXED</code>) dan menghasilkan rekomendasi strategi/risk profile.",
-          "Hasil scan BTC Market Mover terakhir juga dipakai oleh AI Pair Ranker saat mode <code>AUTO</code> aktif."
+          "<code>build_btc_context_summary</code> mengirim fakta BTC (regime, bias, volatilitas, headline) ke AI Triage &amp; Router; strategi per pair dipilih Router AI, setup melawan BTC HTF ditolak Filter Searah BTC (F6) di validator.",
+          "<code>build_btc_strategy_advisor</code> hanya outlook read-only di panel BTC: strategi router mana yang kemungkinan sering/jarang dipilih pada regime BTC saat ini (tidak lagi menimpa settingan scan)."
         ],
         rightTitle: "Output Market Mover & Context",
         rightPills: [
           "overall_regime", "overall_bias", "volatility_state",
-          "funding_extreme", "alignment (SELARAS/PERLU_PENYESUAIAN)",
+          "funding_extreme", "headline",
           "market_context.btc.htf", "market_context.btc.ltf",
-          "suggested_strategies", "suggested_risk_profile"
+          "router outlook (COCOK/SELEKTIF/JARANG)"
         ]
       },
       features: {
@@ -863,12 +863,12 @@
 
         if (btcRes.ok) {
           const btcPayload = await btcRes.json();
-          const btc = btcPayload && btcPayload.btc;
-          const adv = btcPayload && btcPayload.advisor;
+          const report = (btcPayload && btcPayload.report) || btcPayload;
+          const btc = report && report.btc;
           const el = document.getElementById("live-btc");
           if (btc && btc.overall_regime) {
-            el.textContent = `BTC Mover: ${btc.overall_regime} (${btc.overall_bias}) · ${adv ? adv.alignment : "-"}`;
-            el.classList.add(adv && adv.alignment === "SELARAS" ? "ok" : "warn");
+            el.textContent = `BTC Mover: ${btc.overall_regime} (${btc.overall_bias}) · Volatilitas ${btc.volatility_state || "-"}`;
+            el.classList.add(btc.overall_regime === "HIGH_VOLATILITY" ? "warn" : "ok");
           } else {
             el.textContent = "BTC Mover: Belum ada scan";
           }

@@ -228,7 +228,8 @@ def test_scanner_settings_api_persists_event_radar_and_telegram(api_client, monk
     resp = api_client.post(
         "/api/scanner/settings",
         json={
-            "pair_selection_mode": "AI_EVENT_DRIVEN",
+            "pair_selection_mode": "AI_AUTOPILOT",
+            "autopilot_event_radar_enabled": True,
             "event_radar_poll_seconds": 25,
             "event_price_burst_pct": 1.4,
             "event_oi_spike_pct": 2.0,
@@ -246,7 +247,8 @@ def test_scanner_settings_api_persists_event_radar_and_telegram(api_client, monk
     )
     assert resp.status_code == 200
     body = resp.json()
-    assert body["pair_selection_mode"] == "AI_EVENT_DRIVEN"
+    assert body["pair_selection_mode"] == "AI_AUTOPILOT"
+    assert body["autopilot_event_radar_enabled"] is True
     assert body["event_radar_poll_seconds"] == 25
     assert body["event_price_burst_pct"] == 1.4
     assert body["event_oi_spike_pct"] == 2.0
@@ -259,11 +261,11 @@ def test_scanner_settings_api_persists_event_radar_and_telegram(api_client, monk
     assert body["telegram_chat_id"] == "-100987654321"
     assert body["telegram_notify_tp50_bep"] is False
 
-    # Scanner status reports EVENT_RADAR mode when AI_EVENT_DRIVEN is active
+    # Scanner status reports the Hybrid Event Radar as active on top of AI_AUTOPILOT
     st_resp = api_client.get("/api/scanner/status")
     assert st_resp.status_code == 200
     st = st_resp.json()
-    assert st["scan_mode"] == "EVENT_RADAR"
+    assert st["pair_selection_mode"] == "AI_AUTOPILOT"
     assert st["event_radar"]["active"] is True
 
     # Test Telegram endpoint uses saved credentials when body is empty

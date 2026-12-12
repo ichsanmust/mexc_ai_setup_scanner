@@ -886,11 +886,9 @@ function renderScanRuns(scannerStatus) {
   state.lastScannerStatus = scannerStatus;
   const meta = document.getElementById("scan-runs-meta");
   const radarInfo = scannerStatus.event_radar || {};
-  const isEventRadar =
-    String(scannerStatus.pair_selection_mode || "").toUpperCase() === "AI_EVENT_DRIVEN" ||
-    String(scannerStatus.scan_mode || "").toUpperCase() === "EVENT_RADAR";
+  // Event Radar mandiri sudah dihapus; radar kini hanya Hybrid di atas AI Hunter + Autopilot.
+  const isEventRadar = false;
   const isHybridRadar =
-    !isEventRadar &&
     String(scannerStatus.pair_selection_mode || "").toUpperCase() === "AI_AUTOPILOT" &&
     Boolean(radarInfo.active);
   const pendingCount = Number(radarInfo.pending_count || 0);
@@ -1055,7 +1053,7 @@ function renderScanRunsList(runs) {
       const cfgLine = `<div class="run-profile" title="${escapeHtml(profileSummary)}">${escapeHtml(profileSummary)}</div>`;
       const btcSnap = cfg && cfg.btc_market_mover ? cfg.btc_market_mover : null;
       const btcLine = btcSnap
-        ? `<div class="run-btc">BTC Mover: <b>${escapeHtml(btcSnap.overall_regime || "-")}</b> <span class="muted-sm">(${escapeHtml(btcSnap.overall_bias || "-")})</span> &bull; Saran: <code>${escapeHtml((btcSnap.suggested_strategies || []).join(", ") || "-")}</code></div>`
+        ? `<div class="run-btc">BTC Mover: <b>${escapeHtml(btcSnap.overall_regime || "-")}</b> <span class="muted-sm">(${escapeHtml(btcSnap.overall_bias || "-")})</span> &bull; Volatilitas ${escapeHtml(btcSnap.volatility_state || "-")}</div>`
         : "";
       return `
         <div class="scan-run-chip ${cls}">
@@ -1106,23 +1104,30 @@ function buildScanSettingsHtml(cfg, fallbackStrategy) {
     ? `<div class="eval-setting-item">
           <span class="eval-setting-label">BTC Market Mover</span>
           <span class="eval-setting-value">${escapeHtml(btcSnap.overall_regime || "-")} <span class="muted-sm">(${escapeHtml(btcSnap.overall_bias || "-")})</span></span>
-          <span class="eval-setting-sub">Alignment: ${escapeHtml(btcSnap.alignment || "-")} &bull; Saran: <code>${escapeHtml((btcSnap.suggested_strategies || []).join(", ") || "-")}</code> (${escapeHtml(btcSnap.suggested_risk_profile || "-")})</span>
+          <span class="eval-setting-sub">Volatilitas ${escapeHtml(btcSnap.volatility_state || "-")}${btcSnap.headline ? ` &bull; ${escapeHtml(btcSnap.headline)}` : ""}</span>
         </div>`
     : "";
-  const pairMode = String(cfg.pair_selection_mode || "TOP_N").toUpperCase();
+  // Scan hasil trigger Hybrid Radar tercatat dengan mode AI_AUTOPILOT + blok event_radar: tampilkan sebagai Event Radar.
+  const rawPairMode = String(cfg.pair_selection_mode || "TOP_N").toUpperCase();
+  const pairMode = cfg.event_radar && rawPairMode !== "CUSTOM" ? "AI_EVENT_DRIVEN" : rawPairMode;
   const customPairs = Array.isArray(cfg.selected_pairs) ? cfg.selected_pairs : [];
+  const manualRoutes = pairMode === "CUSTOM" && cfg.ai_autopilot && Array.isArray(cfg.ai_autopilot.routes) ? cfg.ai_autopilot.routes : null;
   const pairItem = pairMode === "CUSTOM"
     ? `<div class="eval-setting-item">
           <span class="eval-setting-label">Pemilihan Pair</span>
-          <span class="eval-setting-value">Custom (${customPairs.length} pair)</span>
-          <span class="eval-setting-sub"><code>${escapeHtml(customPairs.slice(0, 8).join(", ") || "-")}${customPairs.length > 8 ? ` +${customPairs.length - 8}` : ""}</code></span>
+          <span class="eval-setting-value">Pair Manual (${customPairs.length} pair${manualRoutes ? ` &rarr; ${manualRoutes.length} routed AI` : " &bull; semua strategi"})</span>
+          <span class="eval-setting-sub"><code>${escapeHtml(
+            manualRoutes
+              ? manualRoutes.slice(0, 6).map((r) => `${r.symbol}→${r.strategy}`).join(", ") || "-"
+              : customPairs.slice(0, 8).join(", ") || "-"
+          )}${!manualRoutes && customPairs.length > 8 ? ` +${customPairs.length - 8}` : ""}</code></span>
         </div>`
     : pairMode === "AI_EVENT_DRIVEN"
       ? (() => {
           const ev = cfg.event_radar || {};
           const routes = Array.isArray(ev.routes) ? ev.routes : [];
           const preview = routes.slice(0, 6).map((r) => `${r.symbol}→${r.strategy}`).join(", ");
-          const srcTxt = ev.trigger_source === "AUTO_RADAR" ? "Auto Radar" : "Manual Scan";
+          const srcTxt = ev.trigger_source === "AUTO_RADAR" ? "Hybrid Radar" : "Manual Scan";
           return `<div class="eval-setting-item">
           <span class="eval-setting-label">Pemilihan Pair</span>
           <span class="eval-setting-value">AI Event Radar (${srcTxt} &bull; ${routes.length} routed)</span>
@@ -4183,28 +4188,17 @@ function openEditStatusModal(setup, presetStatus = null) {
 // --- AI Models & Provider Settings Modal ---
 
 function syncScanIntervalState() {
-  const isEventDriven = getSelectedPairMode() === "AI_EVENT_DRIVEN";
-  const scanModeRadios = document.querySelectorAll('input[name="scan_mode"]');
-  const radiosWrap = document.getElementById("cfg-scanner-mode-radios");
   const intervalWrap = document.getElementById("wrap-cfg-scan-interval");
   const intervalInput = document.getElementById("cfg-scan-interval");
-
-  scanModeRadios.forEach((radio) => {
-    radio.disabled = isEventDriven;
-  });
-  if (radiosWrap) radiosWrap.classList.toggle("is-field-disabled", isEventDriven);
-
   const checked = document.querySelector('input[name="scan_mode"]:checked');
   const isManual = checked ? checked.value === "manual" : false;
   if (intervalInput) {
-    intervalInput.disabled = isEventDriven || isManual;
-    intervalInput.title = isEventDriven
-      ? "Nonaktif saat mode AI Event Radar aktif (scan dipicu otomatis oleh anomali market)."
-      : isManual
-        ? "Nonaktif pada mode Manual Only. Pilih Auto Scan untuk mengatur interval."
-        : "Jeda waktu antar siklus auto-scan (menit).";
+    intervalInput.disabled = isManual;
+    intervalInput.title = isManual
+      ? "Nonaktif pada mode Manual Only. Pilih Auto Scan untuk mengatur interval."
+      : "Jeda waktu antar siklus auto-scan (menit).";
   }
-  if (intervalWrap) intervalWrap.classList.toggle("is-field-disabled", isEventDriven || isManual);
+  if (intervalWrap) intervalWrap.classList.toggle("is-field-disabled", isManual);
 }
 
 function syncTelegramDetailsVisibility() {
@@ -4520,7 +4514,7 @@ function renderStrategySettingsUI(activeList = null) {
             <input type="checkbox" name="cfg_strategy" value="${escapeHtml(s.name)}" ${activeSet.has(s.name) ? "checked" : ""} />
             <div class="strategy-check-body">
               <div class="strategy-check-title">${escapeHtml(s.name)}</div>
-              <div class="strategy-check-meta">${escapeHtml(s.trade_style || "CUSTOM")} &bull; ${escapeHtml(s.holding_period || "-")} &bull; HTF ${escapeHtml(s.suggested_htf || "-")} / LTF ${escapeHtml(s.suggested_ltf || "-")} &bull; R:R ${Number(s.min_rr).toFixed(1)}</div>
+              <div class="strategy-check-meta">${escapeHtml(s.trade_style || "CUSTOM")} &bull; ${escapeHtml(s.holding_period || "-")} &bull; HTF ${escapeHtml(s.suggested_htf || "-")} / LTF ${escapeHtml(s.suggested_ltf || "-")} &bull; R:R ${Number(s.min_rr).toFixed(1)}${s.router_enabled === false ? ' &bull; <span title="Tidak dipilih Router AI; hanya dipakai di Pair Manual tanpa routing">Router OFF</span>' : ""}</div>
             </div>
           </label>`
         )
@@ -4558,7 +4552,12 @@ function renderStrategySettingsUI(activeList = null) {
           <br><small class="subtitle-sm">Candles ${s.suggested_kline_limit || 250} • Expiry ${s.suggested_expiry_hours || 12}j</small>
         </td>
         <td><code>${Number(s.min_rr).toFixed(2)}</code></td>
-        <td>${s.is_active ? '<span class="badge badge-hit-tp">ACTIVE</span>' : '<span class="badge badge-neutral">Inactive</span>'}</td>
+        <td>
+          ${s.is_active ? '<span class="badge badge-hit-tp">ACTIVE</span>' : '<span class="badge badge-neutral">Inactive</span>'}
+          ${s.router_enabled === false
+            ? '<br><span class="badge badge-neutral" title="Tidak dipilih Router AI (Autopilot / Event Radar / Pair Manual + Routing). Hanya dipakai di Pair Manual tanpa routing.">Router OFF</span>'
+            : '<br><span class="badge badge-open" title="Boleh dipilih Router AI">Router AI</span>'}
+        </td>
         <td class="col-actions">
           <div class="settings-row-actions">
             <button type="button" class="btn btn-secondary btn-sm" data-strat-act="toggle" data-id="${s.id}">${s.is_active ? "Nonaktifkan" : "Aktifkan"}</button>
@@ -4640,6 +4639,8 @@ function populateStrategyFormFields(strat = null) {
   document.getElementById("strat-min-rr").value = data.min_rr ?? 1.5;
   document.getElementById("strat-is-active").checked =
     data.is_active !== undefined ? Boolean(data.is_active) : true;
+  const routerEl = document.getElementById("strat-router-enabled");
+  if (routerEl) routerEl.checked = data.router_enabled !== undefined ? Boolean(data.router_enabled) : true;
   setSelectOrFallback(
     "strat-style",
     data.trade_style ? String(data.trade_style).trim().toUpperCase() : "INTRADAY",
@@ -4720,6 +4721,7 @@ async function handleStrategyJsonUpload(event) {
               prompt_text: String(item.prompt_text).trim(),
               min_rr: Number(item.min_rr) || 1.5,
               is_active: item.is_active !== undefined ? Boolean(item.is_active) : true,
+              router_enabled: item.router_enabled !== undefined ? Boolean(item.router_enabled) : true,
             }),
           });
           okCount += 1;
@@ -4759,6 +4761,7 @@ async function saveStrategyForm() {
   const displayName = document.getElementById("strat-display-name").value.trim();
   const minRr = parseNumField("strat-min-rr", 1.5);
   const isActive = document.getElementById("strat-is-active").checked;
+  const routerEnabled = document.getElementById("strat-router-enabled")?.checked ?? true;
   const tradeStyle = document.getElementById("strat-style").value;
   const holdingPeriod = document.getElementById("strat-holding-period").value.trim();
   const suggestedHtf = document.getElementById("strat-suggested-htf").value;
@@ -4794,6 +4797,7 @@ async function saveStrategyForm() {
           prompt_text: promptText,
           min_rr: minRr,
           is_active: isActive,
+          router_enabled: routerEnabled,
         }),
       });
       showToast(`Strategi ${saved.name} diperbarui.`);
@@ -4813,6 +4817,7 @@ async function saveStrategyForm() {
           prompt_text: promptText,
           min_rr: minRr,
           is_active: isActive,
+          router_enabled: routerEnabled,
         }),
       });
       showToast(`Strategi baru ${created.name} disimpan ke database.`);
@@ -4921,13 +4926,13 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   renderStrategyFilterDropdown();
   syncAutomationOverrideNotices(autoCfg);
 
-  const pairMode = String(scannerCfg.pair_selection_mode || "TOP_N").toUpperCase();
+  const pairMode = String(scannerCfg.pair_selection_mode || "AI_AUTOPILOT").toUpperCase() === "CUSTOM" ? "CUSTOM" : "AI_AUTOPILOT";
   const pairModeRadio = document.querySelector(`input[name="pair_selection_mode"][value="${pairMode}"]`);
   if (pairModeRadio) pairModeRadio.checked = true;
   const apHybridRadarEl = document.getElementById("cfg-autopilot-event-radar");
-  if (apHybridRadarEl) {
-    apHybridRadarEl.checked = pairMode === "AI_AUTOPILOT" && Boolean(scannerCfg.autopilot_event_radar_enabled);
-  }
+  if (apHybridRadarEl) apHybridRadarEl.checked = Boolean(scannerCfg.autopilot_event_radar_enabled);
+  const manualRoutingEl = document.getElementById("cfg-manual-ai-routing");
+  if (manualRoutingEl) manualRoutingEl.checked = scannerCfg.manual_ai_routing !== false;
   state.selectedPairs = Array.isArray(scannerCfg.selected_pairs) ? [...scannerCfg.selected_pairs] : [];
   syncPairSelectionModeUI();
   renderSelectedPairsChips();
@@ -4952,7 +4957,6 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   const bepPctEl = document.getElementById("cfg-bep-suggest-tp-pct");
   state.bepSuggestTpPct = scannerCfg.bep_suggest_tp_pct ?? 50;
   if (bepPctEl) bepPctEl.value = state.bepSuggestTpPct;
-  document.getElementById("cfg-top-n-pairs").value = scannerCfg.top_n_pairs;
   document.getElementById("cfg-mexc-base-url").value = scannerCfg.mexc_base_url || "";
   document.getElementById("cfg-mexc-proxy-url").value = scannerCfg.mexc_proxy_url || "";
   document.getElementById("cfg-mexc-concurrency").value = scannerCfg.mexc_max_concurrency;
@@ -4960,10 +4964,6 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   document.getElementById("cfg-llm-timeout").value = scannerCfg.llm_timeout_seconds;
   document.getElementById("cfg-llm-concurrency").value = scannerCfg.llm_max_concurrency;
   document.getElementById("cfg-llm-max-tokens").value = scannerCfg.llm_max_tokens ?? 1500;
-  setGroupedNumberValue("cfg-min-vol", "cfg-min-vol-hint", scannerCfg.min_24h_quote_volume, false);
-  setGroupedNumberValue("cfg-max-vol", "cfg-max-vol-hint", scannerCfg.max_24h_quote_volume, true);
-  const autoUseAiEl = document.getElementById("cfg-auto-use-ai");
-  if (autoUseAiEl) autoUseAiEl.checked = scannerCfg.auto_use_ai_ranking !== false;
   setGroupedNumberValue("cfg-auto-min-vol", "cfg-auto-min-vol-hint", scannerCfg.auto_pair_min_volume ?? 2000000, false);
   const apPoolEl = document.getElementById("cfg-autopilot-pool-size");
   if (apPoolEl) apPoolEl.value = scannerCfg.autopilot_pool_size ?? 40;
@@ -5256,73 +5256,46 @@ function parseNumField(id, fallback = null) {
 
 function getSelectedPairMode() {
   const checked = document.querySelector('input[name="pair_selection_mode"]:checked');
-  return checked ? checked.value : "TOP_N";
+  return checked ? checked.value : "AI_AUTOPILOT";
 }
 
 function syncPairSelectionModeUI() {
+  // Hanya 2 mode: AI Hunter + Autopilot (opsional Hybrid Event Radar) dan Pilih Pair Manual.
   const mode = getSelectedPairMode();
   const isCustom = mode === "CUSTOM";
-  const isTopN = mode === "TOP_N";
-  const isAuto = mode === "AUTO";
-  const isAutopilot = mode === "AI_AUTOPILOT";
-  const isEventDriven = mode === "AI_EVENT_DRIVEN";
+  const isAutopilot = !isCustom;
   const apHybridRadarEl = document.getElementById("cfg-autopilot-event-radar");
-  if (!isAutopilot && apHybridRadarEl && apHybridRadarEl.checked) {
-    apHybridRadarEl.checked = false;
-  }
+  const manualRoutingEl = document.getElementById("cfg-manual-ai-routing");
   const isHybridRadar = isAutopilot && Boolean(apHybridRadarEl?.checked);
-  document.getElementById("cfg-top-n-wrapper")?.classList.toggle("hidden", isCustom || isAutopilot || isEventDriven);
+  const isManualRouting = isCustom && Boolean(manualRoutingEl?.checked ?? true);
   document.getElementById("cfg-custom-pairs-wrapper")?.classList.toggle("hidden", !isCustom);
-  document.getElementById("cfg-auto-pairs-wrapper")?.classList.toggle("hidden", !(isAuto || isAutopilot || isEventDriven));
-  document.getElementById("cfg-auto-use-ai-row")?.classList.toggle("hidden", !isAuto);
+  document.getElementById("cfg-auto-pairs-wrapper")?.classList.toggle("hidden", !isAutopilot);
   document.getElementById("cfg-autopilot-wrapper")?.classList.toggle("hidden", !isAutopilot);
-  document.getElementById("cfg-triage-model-wrapper")?.classList.toggle("hidden", !(isAutopilot || isEventDriven));
-  document.getElementById("cfg-event-radar-wrapper")?.classList.toggle("hidden", !(isEventDriven || isHybridRadar));
+  document.getElementById("cfg-triage-model-wrapper")?.classList.toggle("hidden", !(isAutopilot || isManualRouting));
+  document.getElementById("cfg-event-radar-wrapper")?.classList.toggle("hidden", !isHybridRadar);
   const eventRadarDescEl = document.getElementById("cfg-event-radar-desc");
   if (eventRadarDescEl) {
-    eventRadarDescEl.innerHTML = isHybridRadar
-      ? "<strong>Mode Hybrid Aktif:</strong> Auto Scan Autopilot tetap berjalan terjadwal sesuai interval. Di antara jadwal, Event Radar memantau anomali (<strong>0 token AI saat sepi</strong>), menampung antrean hingga close candle 15m, lalu scan cepat pair terpicu."
-      : "<strong>0 token AI saat market sepi!</strong> Radar memantau seluruh pair likuid secara terus-menerus. Scan AI hanya berjalan otomatis jika terdeteksi <strong>Price Burst</strong>, <strong>OI Spike</strong>, atau <strong>BTC Shock</strong>. <em>Auto/Manual &amp; Interval tidak diperlukan pada mode ini.</em>";
+    eventRadarDescEl.innerHTML =
+      "<strong>Mode Hybrid Aktif:</strong> Auto Scan Autopilot tetap berjalan terjadwal sesuai interval. Di antara jadwal, Event Radar memantau anomali (<strong>0 token AI saat sepi</strong>), menampung antrean hingga close candle 15m, lalu scan cepat pair terpicu.";
   }
   syncScanIntervalState();
 
-  // Min/Max 24h Quote Volume only apply to TOP_N mode
-  const minVolInput = document.getElementById("cfg-min-vol");
-  const maxVolInput = document.getElementById("cfg-max-vol");
-  const wrapMinVol = document.getElementById("wrap-cfg-min-vol");
-  const wrapMaxVol = document.getElementById("wrap-cfg-max-vol");
   const noticeEl = document.getElementById("cfg-risk-mode-notice");
-
-  if (minVolInput) minVolInput.disabled = !isTopN;
-  if (maxVolInput) maxVolInput.disabled = !isTopN;
-  if (wrapMinVol) wrapMinVol.classList.toggle("is-field-disabled", !isTopN);
-  if (wrapMaxVol) wrapMaxVol.classList.toggle("is-field-disabled", !isTopN);
-
   if (noticeEl) {
-    if (isEventDriven) {
-      noticeEl.innerHTML =
-        "Mode <strong>AI Event Radar</strong> aktif: Auto/Manual &amp; Scan Interval dinonaktifkan otomatis — radar memantau anomali (Price Burst / OI Spike / BTC Shock) 24/7 dengan 0 token AI saat sepi, lalu langsung scan pair terpicu. Likuiditas diatur lewat <strong>Batas Minimal Likuiditas 24h</strong>.";
-      noticeEl.classList.remove("hidden");
-    } else if (isHybridRadar) {
+    if (isHybridRadar) {
       noticeEl.innerHTML =
         "Mode <strong>AI Hunter + Autopilot + Event Radar (Hybrid 24/7)</strong> aktif: Auto Scan terjadwal menyapu pool luas secara berkala, sementara Event Radar menjaga sela jadwal jika muncul anomali (antrean close candle 15m otomatis dibersihkan saat Autopilot baru selesai scan agar tidak double-scan).";
-      noticeEl.classList.remove("hidden");
     } else if (isAutopilot) {
       noticeEl.innerHTML =
         "Mode <strong>AI Hunter + Autopilot</strong> aktif: Stage-1 menyapu pool luas (0 token AI) &rarr; Stage-2 AI triage memetakan tiap pair ke <strong>1 strategi terbaik</strong> &rarr; Stage-3 analisa mendalam hanya pada kandidat terpilih. Likuiditas diatur lewat <strong>Batas Minimal Likuiditas 24h</strong> di panel kiri.";
-      noticeEl.classList.remove("hidden");
-    } else if (isAuto) {
+    } else if (isManualRouting) {
       noticeEl.innerHTML =
-        "Mode <strong>Auto Opportunity</strong> aktif: <em>Min/Max 24h Vol</em> dinonaktifkan (likuiditas diatur lewat <strong>Batas Minimal Likuiditas 24h</strong> di panel kiri). Filter ATR% &amp; Risk Guard tetap berlaku.";
-      noticeEl.classList.remove("hidden");
-    } else if (isCustom) {
-      noticeEl.innerHTML =
-        "Mode <strong>Pilih Pair Manual</strong> aktif: <em>Min/Max 24h Vol</em> dinonaktifkan (hanya memindai pair pilihan Anda). Filter ATR% &amp; Risk Guard tetap berlaku.";
-      noticeEl.classList.remove("hidden");
+        "Mode <strong>Pilih Pair Manual + Routing AI</strong> aktif: setiap pair pilihan Anda diberi skor cepat (0 token) lalu 1x triage AI memilih <strong>1 strategi paling cocok</strong> (pair tanpa setup dilewati &amp; dicatat di Riwayat Scan). Filter ATR%, Filter Searah BTC &amp; Risk Guard tetap berlaku.";
     } else {
-      noticeEl.classList.add("hidden");
-      noticeEl.innerHTML = "";
+      noticeEl.innerHTML =
+        "Mode <strong>Pilih Pair Manual (Semua Strategi)</strong> aktif: setiap pair diuji ke <strong>semua strategi aktif</strong> (boros token). Pair + strategi yang barusan NO_TRADE dilewati sampai candle LTF berikutnya close.";
     }
+    noticeEl.classList.remove("hidden");
   }
 
   if (isCustom) {
@@ -5437,6 +5410,7 @@ function bindPairPickerEvents() {
     el.addEventListener("change", syncPairSelectionModeUI);
   });
   document.getElementById("cfg-autopilot-event-radar")?.addEventListener("change", syncPairSelectionModeUI);
+  document.getElementById("cfg-manual-ai-routing")?.addEventListener("change", syncPairSelectionModeUI);
   const searchEl = document.getElementById("cfg-pair-search");
   const sugBox = document.getElementById("cfg-pair-suggestions");
   if (searchEl) {
@@ -5609,13 +5583,6 @@ async function saveScannerSettings() {
     return;
   }
 
-  const minVol = parseGroupedInt(document.getElementById("cfg-min-vol").value, 0);
-  const maxVol = parseGroupedInt(document.getElementById("cfg-max-vol").value, 0);
-  if (maxVol > 0 && minVol > maxVol) {
-    showToast("Min 24h Quote Volume tidak boleh lebih besar dari Max 24h Quote Volume.", true);
-    return;
-  }
-
   const pairSelectionMode = getSelectedPairMode();
   if (pairSelectionMode === "CUSTOM" && state.selectedPairs.length === 0) {
     showToast("Pilih minimal 1 pair untuk mode Pilih Pair Manual.", true);
@@ -5632,16 +5599,13 @@ async function saveScannerSettings() {
     bep_suggest_tp_pct: parseNumField("cfg-bep-suggest-tp-pct"),
     pair_selection_mode: pairSelectionMode,
     selected_pairs: state.selectedPairs,
-    top_n_pairs: parseNumField("cfg-top-n-pairs"),
     auto_pair_min_volume: parseGroupedInt(document.getElementById("cfg-auto-min-vol")?.value, 2000000),
-    auto_use_ai_ranking: document.getElementById("cfg-auto-use-ai")?.checked ?? true,
     autopilot_pool_size: parseNumField("cfg-autopilot-pool-size") ?? 40,
     autopilot_max_picks: parseNumField("cfg-autopilot-max-picks") ?? 8,
     autopilot_auto_adapt_btc: document.getElementById("cfg-autopilot-auto-adapt-btc")?.checked ?? true,
-    autopilot_event_radar_enabled:
-      pairSelectionMode === "AI_AUTOPILOT"
-        ? Boolean(document.getElementById("cfg-autopilot-event-radar")?.checked)
-        : false,
+    // Nilai Hybrid Radar disimpan apa adanya; radar hanya berjalan saat mode AI_AUTOPILOT.
+    autopilot_event_radar_enabled: Boolean(document.getElementById("cfg-autopilot-event-radar")?.checked),
+    manual_ai_routing: document.getElementById("cfg-manual-ai-routing")?.checked ?? true,
     autopilot_triage_model_id: (document.getElementById("cfg-autopilot-triage-model")?.value || "").trim(),
     event_radar_poll_seconds: parseNumField("cfg-event-poll-sec") ?? 20,
     event_max_pairs_per_trigger: parseNumField("cfg-event-max-pairs") ?? 5,
@@ -5669,8 +5633,6 @@ async function saveScannerSettings() {
     llm_timeout_seconds: parseNumField("cfg-llm-timeout"),
     llm_max_concurrency: parseNumField("cfg-llm-concurrency"),
     llm_max_tokens: parseNumField("cfg-llm-max-tokens"),
-    min_24h_quote_volume: minVol,
-    max_24h_quote_volume: maxVol,
     min_confidence: parseNumField("cfg-min-confidence"),
     risk_profile: document.getElementById("cfg-risk-profile")?.value || "CONSERVATIVE",
     sl_cooldown_minutes: parseNumField("cfg-sl-cooldown-minutes"),
@@ -5736,14 +5698,8 @@ async function saveScannerSettings() {
       }
     }
     const pairInfo = saved.pair_selection_mode === "CUSTOM"
-      ? `${(saved.selected_pairs || []).length} Custom Pairs`
-      : saved.pair_selection_mode === "AI_EVENT_DRIVEN"
-        ? `AI Event Radar (Poll ${saved.event_radar_poll_seconds ?? 20}s • Burst ${saved.event_price_burst_pct ?? 1.2}%)`
-        : saved.pair_selection_mode === "AI_AUTOPILOT"
-        ? `AI Hunter + Autopilot${saved.autopilot_event_radar_enabled ? " + Hybrid Radar" : ""} (Pool ${saved.autopilot_pool_size ?? 40} → Maks ${saved.autopilot_max_picks ?? 8})`
-        : saved.pair_selection_mode === "AUTO"
-          ? `Auto Opportunity (${saved.top_n_pairs} pair)`
-          : `Top ${saved.top_n_pairs}`;
+      ? `Pair Manual ${(saved.selected_pairs || []).length} pair${saved.manual_ai_routing !== false ? " + Routing AI" : " (semua strategi)"}`
+      : `AI Hunter + Autopilot${saved.autopilot_event_radar_enabled ? " + Hybrid Radar" : ""} (Pool ${saved.autopilot_pool_size ?? 40} → Maks ${saved.autopilot_max_picks ?? 8})`;
     showToast(`Tersimpan: ${saved.scan_mode} • ${pairInfo} • ${saved.mexc_base_url}`);
     await Promise.all([loadStrategies(), loadAIModalData(false), loadHealthAndStatus(), loadAnalytics(), loadBtcMarketMover()]);
   } catch (err) {
@@ -6092,8 +6048,6 @@ function wireEvents() {
       loadScanRuns();
     }
   });
-  bindGroupedNumberInput("cfg-min-vol", "cfg-min-vol-hint", false);
-  bindGroupedNumberInput("cfg-max-vol", "cfg-max-vol-hint", true);
   bindGroupedNumberInput("cfg-auto-min-vol", "cfg-auto-min-vol-hint", false);
 
   async function copyTextWithFeedback(text, btn = null) {
@@ -6620,8 +6574,6 @@ function wireEvents() {
 
   const btnScanBtc = document.getElementById("btn-scan-btc-mover");
   if (btnScanBtc) btnScanBtc.addEventListener("click", triggerBtcMarketMoverScan);
-  const btnApplyBtc = document.getElementById("btn-apply-btc-suggestion");
-  if (btnApplyBtc) btnApplyBtc.addEventListener("click", applyBtcMarketMoverSuggestion);
   const btnToggleBtc = document.getElementById("btn-toggle-btc-mover");
   if (btnToggleBtc) {
     btnToggleBtc.addEventListener("click", () => {
@@ -6721,7 +6673,7 @@ function wireEvents() {
     const llmLabel = document.getElementById("active-llm-label")?.textContent || "-";
     const activeStrats = (state.strategies || []).filter((s) => s.is_active);
     const scannerCfg = state.scannerSettings || {};
-    const pairMode = String(scannerCfg.pair_selection_mode || "TOP_N").toUpperCase();
+    const pairMode = String(scannerCfg.pair_selection_mode || "AI_AUTOPILOT").toUpperCase() === "CUSTOM" ? "CUSTOM" : "AI_AUTOPILOT";
     const customPairs = Array.isArray(scannerCfg.selected_pairs) ? scannerCfg.selected_pairs : [];
 
     const llmEl = document.getElementById("confirm-scan-llm");
@@ -6735,14 +6687,8 @@ function wireEvents() {
     if (pairModeEl) {
       pairModeEl.innerHTML =
         pairMode === "CUSTOM"
-          ? `<span class="badge badge-open">Custom Pairs (Pilih Manual)</span>`
-          : pairMode === "AI_EVENT_DRIVEN"
-            ? `<span class="badge badge-open">AI Event Radar</span>`
-            : pairMode === "AI_AUTOPILOT"
-            ? `<span class="badge badge-open">AI Hunter + Autopilot</span>`
-            : pairMode === "AUTO"
-              ? `<span class="badge badge-open">Auto Opportunity</span>`
-              : `<span class="badge badge-neutral">Top N by Volume</span>`;
+          ? `<span class="badge badge-open">Pilih Pair Manual${scannerCfg.manual_ai_routing !== false ? " + Routing AI" : " (Semua Strategi)"}</span>`
+          : `<span class="badge badge-open">AI Hunter + Autopilot${scannerCfg.autopilot_event_radar_enabled ? " + Hybrid Radar" : ""}</span>`;
     }
     if (pairsDetailEl) {
       if (pairMode === "CUSTOM") {
@@ -6755,24 +6701,12 @@ function wireEvents() {
         } else {
           pairsDetailEl.innerHTML = `<span class="badge badge-hit-sl">Belum ada pair dipilih di Settings</span>`;
         }
-      } else if (pairMode === "AI_EVENT_DRIVEN") {
-        const autoMin = `$${Number(scannerCfg.auto_pair_min_volume || 0).toLocaleString("en-US")}`;
-        pairsDetailEl.innerHTML = `<span class="badge badge-neutral">Scan instan maks ${scannerCfg.event_max_pairs_per_trigger ?? 5} pair anomali</span> <span class="subtitle-sm">Min vol: ${autoMin} • Burst ≥${scannerCfg.event_price_burst_pct ?? 1.2}% / OI ≥${scannerCfg.event_oi_spike_pct ?? 1.5}%</span>`;
       } else if (pairMode === "AI_AUTOPILOT") {
         const autoMin = `$${Number(scannerCfg.auto_pair_min_volume || 0).toLocaleString("en-US")}`;
         const triageLbl = scannerCfg.autopilot_triage_model_id
           ? ` • Triage: ${escapeHtml(scannerCfg.autopilot_triage_model_id)}`
           : " • 1 Model";
         pairsDetailEl.innerHTML = `<span class="badge badge-neutral">Sapu ${scannerCfg.autopilot_pool_size ?? 40} pair &rarr; Maks ${scannerCfg.autopilot_max_picks ?? 8} routed</span> <span class="subtitle-sm">Min vol: ${autoMin}${triageLbl}</span>`;
-      } else if (pairMode === "AUTO") {
-        const autoMin = `$${Number(scannerCfg.auto_pair_min_volume || 0).toLocaleString("en-US")}`;
-        pairsDetailEl.innerHTML = `<span class="badge badge-neutral">Top ${scannerCfg.top_n_pairs ?? "-"} skor peluang</span> <span class="subtitle-sm">Min likuiditas 24h: ${autoMin}</span>`;
-      } else {
-        const minVolStr = `$${Number(scannerCfg.min_24h_quote_volume || 0).toLocaleString("en-US")}`;
-        const maxVolStr = Number(scannerCfg.max_24h_quote_volume || 0) > 0
-          ? `$${Number(scannerCfg.max_24h_quote_volume).toLocaleString("en-US")}`
-          : "Unlimited";
-        pairsDetailEl.innerHTML = `<span class="badge badge-neutral">Top ${scannerCfg.top_n_pairs ?? "-"} pairs</span> <span class="subtitle-sm">Vol 24h: ${minVolStr} – ${maxVolStr}</span>`;
       }
     }
     if (stratsEl) {
@@ -6785,10 +6719,7 @@ function wireEvents() {
     if (btcRow && btcEl) {
       if (latestBtcMoverReport && latestBtcMoverReport.btc) {
         const b = latestBtcMoverReport.btc;
-        const adv = latestBtcMoverReport.advisor || {};
-        const alignBadge = adv.alignment === "SELARAS" ? "badge-hit-tp" : "badge-open";
-        const alignTxt = adv.alignment === "SELARAS" ? "Selaras" : (adv.alignment || "-");
-        btcEl.innerHTML = `<span class="badge ${_btcRegimeBadgeClass(b.overall_regime)}">${escapeHtml(b.overall_regime)} &bull; ${escapeHtml(b.overall_bias)}</span> <span class="badge ${alignBadge}">${escapeHtml(alignTxt)}</span>`;
+        btcEl.innerHTML = `<span class="badge ${_btcRegimeBadgeClass(b.overall_regime)}">${escapeHtml(b.overall_regime)} &bull; ${escapeHtml(b.overall_bias)}</span> <span class="badge badge-neutral">Volatilitas ${escapeHtml(b.volatility_state || "-")}</span>`;
         btcRow.classList.remove("hidden");
       } else {
         btcRow.classList.add("hidden");
@@ -7838,6 +7769,14 @@ function _btcRegimeBadgeClass(regime) {
   return "badge-neutral";
 }
 
+const BTC_ROUTER_FIT_META = {
+  COCOK: { cls: "rec-on", label: "Sering dipilih" },
+  SELEKTIF: { cls: "rec-mid", label: "Selektif" },
+  JARANG: { cls: "rec-off", label: "Jarang" },
+  NON_ROUTER: { cls: "rec-muted", label: "Router OFF" },
+  NONAKTIF: { cls: "rec-muted", label: "Nonaktif" },
+};
+
 function renderBtcMarketMover(report) {
   latestBtcMoverReport = report || null;
   const pricePill = document.getElementById("btc-mover-price-pill");
@@ -7845,7 +7784,6 @@ function renderBtcMarketMover(report) {
   const alignPill = document.getElementById("btc-mover-align-pill");
   const subtitleEl = document.getElementById("btc-mover-subtitle");
   const bodyEl = document.getElementById("btc-mover-body");
-  const applyBtn = document.getElementById("btn-apply-btc-suggestion");
   if (!pricePill || !bodyEl) return;
 
   if (!report || !report.btc) {
@@ -7853,15 +7791,12 @@ function renderBtcMarketMover(report) {
     pricePill.className = "badge badge-neutral";
     regimePill?.classList.add("hidden");
     alignPill?.classList.add("hidden");
-    applyBtn?.classList.add("hidden");
-    bodyEl.innerHTML = `<div class="subtitle-sm">Klik <strong>Scan BTC_USDT</strong> untuk membaca kondisi BTC saat ini (Scalp, Harian/Intraday, Swing) dan melihat sugesti settingan scan.</div>`;
+    bodyEl.innerHTML = `<div class="subtitle-sm">Klik <strong>Scan BTC_USDT</strong> untuk membaca kondisi BTC saat ini (Scalp, Harian/Intraday, Swing) dan melihat strategi mana yang kemungkinan dipilih Router AI.</div>`;
     return;
   }
 
   const btc = report.btc;
   const adv = report.advisor || {};
-  const curr = adv.current_summary || {};
-  const sug = adv.suggested_settings || {};
   const chg = Number(btc.change_24h_pct || 0);
   const chgStr = `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`;
 
@@ -7873,24 +7808,21 @@ function renderBtcMarketMover(report) {
     regimePill.className = `badge ${_btcRegimeBadgeClass(btc.overall_regime)}`;
   }
 
-  const diffs = Array.isArray(sug.diffs) ? sug.diffs : [];
+  const strategies = Array.isArray(adv.strategies) ? adv.strategies : [];
+  const routerCount = Array.isArray(adv.router_strategies) ? adv.router_strategies.length : 0;
   if (alignPill) {
-    const al = adv.alignment || "SELARAS";
-    alignPill.textContent = al === "SELARAS" ? "Settingan Selaras" : `${diffs.length} Sugesti Settingan`;
-    alignPill.className = `badge ${al === "SELARAS" ? "badge-hit-tp" : "badge-open"}`;
+    if (adv.uses_router === false) {
+      alignPill.textContent = "Tanpa Routing";
+      alignPill.className = "badge badge-neutral";
+    } else {
+      alignPill.textContent = `Router AI: ${routerCount} strategi`;
+      alignPill.className = "badge badge-open";
+    }
   }
 
   if (subtitleEl) {
     const scannedAt = btc.scanned_at ? formatJakartaDateTime(btc.scanned_at) : "-";
     subtitleEl.textContent = `Scan BTC terakhir: ${scannedAt} • Volatilitas: ${btc.volatility_state || "-"} • Funding: ${Number(btc.funding_rate_pct || 0).toFixed(4)}%`;
-  }
-
-  if (applyBtn) {
-    if (diffs.length > 0 && sug.patch_payload) {
-      applyBtn.classList.remove("hidden");
-    } else {
-      applyBtn.classList.add("hidden");
-    }
   }
 
   const stylesObj = btc.styles || {};
@@ -7919,45 +7851,25 @@ function renderBtcMarketMover(report) {
     })
     .join("");
 
-  const stratRecs = Array.isArray(sug.strategy_recommendations) ? sug.strategy_recommendations : [];
-  const stratChipsHtml = stratRecs
+  const stratChipsHtml = strategies
     .map((r) => {
-      const cls = r.recommended_active ? "rec-on" : "rec-off";
-      const badgeText = r.recommended_active ? "Rekomendasi AKTIF" : "Pause Sementara";
-      return `<span class="btc-strat-chip ${cls}" title="${escapeHtml(r.reason || "")}"><b>${escapeHtml(r.name)}</b> (${escapeHtml(r.trade_style || "-")}) — ${badgeText}</span>`;
+      const meta = BTC_ROUTER_FIT_META[r.fit] || BTC_ROUTER_FIT_META.NONAKTIF;
+      return `<span class="btc-strat-chip ${meta.cls}" title="${escapeHtml(r.note || "")}"><b>${escapeHtml(r.name)}</b> — ${meta.label}</span>`;
     })
     .join("");
-
-  const diffsHtml = diffs.length
-    ? `<div class="btc-diff-list">${diffs
-        .map(
-          (d) => `
-          <div class="btc-diff-item">
-            <div class="btc-diff-top">
-              <strong>${escapeHtml(d.label || d.field)}</strong>
-              <span><code>${escapeHtml(String(d.current))}</code> &rarr; <b><code>${escapeHtml(String(d.suggested))}</code></b></span>
-            </div>
-            <div class="subtitle-sm">${escapeHtml(d.reason || "")}</div>
-          </div>`
-        )
-        .join("")}</div>`
-    : `<div class="subtitle-sm">Semua parameter settingan scan saat ini sudah selaras dengan kondisi BTC_USDT.</div>`;
 
   bodyEl.innerHTML = `
     <div class="btc-mover-styles-grid">${stylesHtml}</div>
     <div class="btc-advisor-grid">
       <div class="btc-advisor-box">
-        <h4>Kesimpulan Settingan Scan Saat Ini</h4>
-        <p>${escapeHtml(curr.conclusion || "-")}</p>
-        <div class="btc-strat-chips">${stratChipsHtml}</div>
+        <h4>Kondisi BTC</h4>
+        <p>${escapeHtml(adv.headline || "-")}</p>
+        <div class="subtitle-sm">Info saja (0 token AI). Setup yang melawan arah BTC HTF otomatis ditolak oleh Filter Searah BTC di validator.</div>
       </div>
       <div class="btc-advisor-box">
-        <h4>Sugesti Settingan (${escapeHtml((sug.recommended_styles || []).join(" / ") || "ALL")})</h4>
-        <p>${escapeHtml(sug.headline || "-")}</p>
-        ${diffsHtml}
-        <div class="subtitle-sm" style="margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(59, 130, 246, 0.10); border: 1px solid rgba(59, 130, 246, 0.30); color: var(--text);">
-          <strong>Tips Mode AI Event Radar / AI Autopilot:</strong> Sebaiknya <strong>aktifkan semua strategi</strong> (termasuk strategi Trend &amp; Reversal/Squeeze), karena AI otomatis memilih <strong>1 strategi terbaik</strong> untuk setiap pair — bukan menjalankan iterasi semua strategi satu per satu — sehingga tetap hemat token sekaligus siap menangkap sinyal saat market berbalik arah.
-        </div>
+        <h4>Outlook Router AI${adv.mode_label ? ` — ${escapeHtml(adv.mode_label)}` : ""}</h4>
+        <p>${escapeHtml(adv.conclusion || "-")}</p>
+        <div class="btc-strat-chips">${stratChipsHtml}</div>
       </div>
     </div>`;
 }
@@ -7983,7 +7895,7 @@ async function triggerBtcMarketMoverScan() {
     const res = await apiRequest("/api/market-mover/btc/scan", { method: "POST" });
     renderBtcMarketMover(res.report);
     setBtcMoverCollapsed(false, true);
-    showToast("Scan BTC_USDT selesai — kesimpulan & sugesti diperbarui.");
+    showToast("Scan BTC_USDT selesai — kondisi BTC & outlook Router AI diperbarui.");
   } catch (err) {
     showErrorBanner("Gagal Scan BTC_USDT", err.message);
     showToast(err.message, true);
@@ -7992,25 +7904,6 @@ async function triggerBtcMarketMoverScan() {
       btn.disabled = false;
       btn.textContent = prevText;
     }
-  }
-}
-
-async function applyBtcMarketMoverSuggestion() {
-  const payload = latestBtcMoverReport?.advisor?.suggested_settings?.patch_payload;
-  if (!payload) return;
-  const btn = document.getElementById("btn-apply-btc-suggestion");
-  if (btn) btn.disabled = true;
-  try {
-    await apiRequest("/api/scanner/settings", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-    await Promise.all([loadStrategies(), loadBtcMarketMover()]);
-    showToast("Sugesti settingan berhasil diterapkan ke konfigurasi scanner.");
-  } catch (err) {
-    showToast(err.message, true);
-  } finally {
-    if (btn) btn.disabled = false;
   }
 }
 

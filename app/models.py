@@ -96,6 +96,9 @@ class Strategy(Base):
     prompt_text: Mapped[str] = mapped_column(Text, nullable=False)
     min_rr: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("1.50"), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Boleh dipilih Router AI (AI Hunter + Autopilot, Hybrid Event Radar, Pair Manual + Routing AI).
+    # False = strategi hanya dipakai saat Pair Manual tanpa routing (semua strategi aktif).
+    router_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", nullable=False)
     is_builtin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

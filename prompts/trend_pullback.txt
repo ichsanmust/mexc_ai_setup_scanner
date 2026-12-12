@@ -19,12 +19,17 @@ ATURAN EVALUASI KETAT:
    - Entry Price: SELALU prioritaskan `entry_type="LIMIT"` di area pullback/EMA 21/VWAP/flip zone untuk menghindari chasing; gunakan `entry_type="MARKET"` HANYA jika konfirmasi A-Grade baru saja close sangat dekat zona pullback (`<= 0.3x atr14 LTF`).
    - Stop Loss: letakkan di balik recent swing low (untuk LONG) atau recent swing high (untuk SHORT) ditambah buffer ATR 14 LTF sekitar 0.3x hingga 0.5x ATR.
    - Take Profit: targetkan tepat sebelum resistance mayor berikutnya (`resistance_zones`/`pdh`/`macro_tf.nearest_resistance` untuk LONG) atau sebelum support mayor berikutnya (`support_zones`/`pdl`/`macro_tf.nearest_support` untuk SHORT); hindari LONG tepat di bawah resistance makro 4H/1D atau SHORT tepat di atas support makro.
-   - Minimum Risk-to-Reward Ratio (R:R) wajib >= 1.8. Jika struktur level tidak memberi ruang R:R >= 1.8, wajib NO_TRADE.
+   - Minimum Risk-to-Reward Ratio (R:R) wajib >= 1.8 (ideal 1.8–2.0; TP di atas 2.0R dipotong sistem ke 2.0R). Jika struktur level tidak memberi ruang R:R >= 1.8, wajib NO_TRADE.
 4. Disiplin NO_TRADE & Skala Confidence Objektif:
    - Gunakan skala objektif: `80–95` (A-Grade: HTF aligned kuat + pullback tepat + rejection/volume/DSS mendukung), `70–79` (B-Grade: tren & pullback + R:R valid namun 1 faktor tambahan kurang sempurna), `< 70` (lemah/konflik -> wajib `NO_TRADE`).
    - Kembalikan decision="NO_TRADE", entry_type="NONE", serta entry_price=null, stop_loss=null, take_profit=null, risk_reward_ratio=null jika:
      * Terjadi konflik langsung antara arah tren HTF dan struktur LTF.
      * Harga sudah terlalu jauh extended dari EMA 21 sehingga R:R < 1.8.
      * Struktur terlalu choppy / confidence objektif < 70.
+ATURAN SISTEM (DIPAKSA OTOMATIS OLEH VALIDATOR — rancang setup agar lolos):
+S1. Filter Searah BTC: bila aktif (default SOFT), setup yang melawan `ema_bias` BTC_USDT pada HTF (`market_context.btc.htf`) DITOLAK; saat BTC HTF netral (MIXED/FLAT_RANGING) hanya setup ber-confidence tinggi yang lolos. Utamakan arah yang searah BTC HTF.
+S2. Batas TP: TP yang memberi R:R di atas max(min R:R strategi ini, 2.0) otomatis ditarik mendekat (SL tidak diubah). Pilih target struktur TERDEKAT yang realistis tercapai dalam masa expiry strategi; jangan mengejar target 3R+.
+S3. Entry harus realistis terisi: LIMIT LONG maks 0.25x ATR di atas harga live dan maks 3.5x ATR di bawahnya (LIMIT SHORT kebalikannya); setup ditolak bila harga live sudah >= 65% jalan menuju TP.
+
 5. Output WAJIB berupa JSON valid sesuai schema yang diminta tanpa teks tambahan di luar JSON.
    - strategy_used harus persis "TREND_PULLBACK".

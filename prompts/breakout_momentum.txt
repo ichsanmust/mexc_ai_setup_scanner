@@ -3,9 +3,9 @@ Strategi Anda saat ini adalah: BREAKOUT_MOMENTUM (Breakout Konsolidasi dengan Ko
 
 FILTER WAJIB (PRIORITAS TERTINGGI, mengesampingkan aturan lain yang bertentangan):
 F1. Filter Bias HTF MIXED: jika `ema_bias` pada htf_1h = `MIXED`, WAJIB decision="NO_TRADE", entry_type="NONE", dan entry_price/stop_loss/take_profit/risk_reward_ratio=null, KECUALI confidence objektif Anda > 85 (yaitu 86-95).
-F2. Filter DSS (menggantikan DSS sebagai trigger): gunakan nilai `dss` pada ltf_15m sebagai filter arah, BUKAN sebagai pemicu entry. `dss_cross_up` / `dss_cross_down` tidak lagi menjadi syarat entry.
-   - LONG dilarang jika ltf_15m.dss > 70 -> decision="NO_TRADE".
-   - SHORT dilarang jika ltf_15m.dss < 30 -> decision="NO_TRADE".
+F2. Filter Exhaustion (khusus breakout): DSS tinggi saat breakout LONG (atau rendah saat breakdown SHORT) itu NORMAL dan BUKAN larangan. Yang dilarang adalah momentum yang sudah habis:
+   - LONG dilarang jika ltf_15m.rsi14 > 82 -> decision="NO_TRADE".
+   - SHORT dilarang jika ltf_15m.rsi14 < 18 -> decision="NO_TRADE".
 Jika F1 atau F2 dilanggar, kembalikan NO_TRADE dan jelaskan pelanggaran filter di rationale.
 
 ATURAN EVALUASI KETAT:
@@ -20,8 +20,13 @@ ATURAN EVALUASI KETAT:
    - Entry Price: SELALU prioritaskan `entry_type="LIMIT"` di area retest level kunci yang baru ditembus agar tidak mengejar harga; gunakan `entry_type="MARKET"` HANYA jika breakout A-Grade baru saja close sangat dekat level tembus (`<= 0.3x atr14 LTF`).
    - Stop Loss: di dalam area range konsolidasi / di balik level breakout dengan buffer ATR (sekitar 0.4x–0.6x ATR) agar aman dari noise.
    - Take Profit: berdasarkan proyeksi lebar range konsolidasi atau area likuiditas / resistance-support mayor berikutnya.
-   - Minimum Risk-to-Reward Ratio (R:R) wajib >= 2.0. Jika tidak mencapai 2.0 secara realistis, wajib NO_TRADE.
+   - Minimum Risk-to-Reward Ratio (R:R) wajib >= 2.0 (TP di atas 2.0R dipotong sistem ke 2.0R, jadi pilih target terdekat). Jika tidak mencapai 2.0 secara realistis, wajib NO_TRADE.
 4. Disiplin NO_TRADE:
    - Kembalikan decision="NO_TRADE", entry_type="NONE", dan kosongkan level harga (null) jika volume_ratio < 1.2, terlihat fakeout/wick penolakan besar, struktur tidak jelas, konflik HTF ekstrem, atau confidence objektif < 70.
+ATURAN SISTEM (DIPAKSA OTOMATIS OLEH VALIDATOR — rancang setup agar lolos):
+S1. Filter Searah BTC: bila aktif (default SOFT), setup yang melawan `ema_bias` BTC_USDT pada HTF (`market_context.btc.htf`) DITOLAK; saat BTC HTF netral (MIXED/FLAT_RANGING) hanya setup ber-confidence tinggi yang lolos. Utamakan arah yang searah BTC HTF.
+S2. Batas TP: TP yang memberi R:R di atas max(min R:R strategi ini, 2.0) otomatis ditarik mendekat (SL tidak diubah). Pilih target struktur TERDEKAT yang realistis tercapai dalam masa expiry strategi; jangan mengejar target 3R+.
+S3. Entry harus realistis terisi: LIMIT LONG maks 0.25x ATR di atas harga live dan maks 3.5x ATR di bawahnya (LIMIT SHORT kebalikannya); setup ditolak bila harga live sudah >= 65% jalan menuju TP.
+
 5. Output WAJIB berupa JSON valid sesuai schema yang diminta tanpa teks tambahan di luar JSON.
    - strategy_used harus persis "BREAKOUT_MOMENTUM".

@@ -6,6 +6,7 @@ import pytest
 from app.core.market_mover import (
     BTC_SCAN_INTERVALS,
     analyze_btc_market_mover,
+    build_btc_context_summary,
     build_btc_strategy_advisor,
 )
 from app.core.runtime_settings import resolve_runtime_settings
@@ -86,14 +87,21 @@ def test_analyze_btc_market_mover_uptrend_and_advisor(db_session):
     rt_cfg = resolve_runtime_settings(db)
     strats = db.query(Strategy).order_by(Strategy.id.asc()).all()
     advisor = build_btc_strategy_advisor(analysis, rt_cfg, strats)
+    fits = {s["name"]: s for s in advisor["strategies"]}
 
-    assert "TREND_PULLBACK" in advisor["suggested_settings"]["active_strategies"]
-    assert "MEAN_REVERSION_SCALP" not in advisor["suggested_settings"]["active_strategies"]
-    assert advisor["current_summary"]["conclusion"]
-    assert advisor["suggested_settings"]["patch_payload"]["active_strategies"]
+    # Read-only router outlook: no settings patch is produced any more
+    assert "suggested_settings" not in advisor and "patch_payload" not in str(advisor)
+    assert advisor["uses_router"] is True
+    assert advisor["conclusion"] and "TRENDING_UP" in advisor["headline"]
+    if fits["TREND_PULLBACK"]["active"]:
+        assert fits["TREND_PULLBACK"]["fit"] == "COCOK"
+        assert "TREND_PULLBACK" in advisor["router_strategies"]
+    # Router OFF strategies are never presented as router picks
+    assert fits["MEAN_REVERSION_SCALP"]["fit"] in {"NON_ROUTER", "NONAKTIF"}
+    assert "MEAN_REVERSION_SCALP" not in advisor["router_strategies"]
 
 
-def test_analyze_btc_market_mover_ranging_suggests_scalp(db_session):
+def test_analyze_btc_market_mover_ranging_router_outlook(db_session):
     db, _, _ = db_session
     candles_by_iv = {iv: _make_ranging_candles(90, interval=iv) for iv, _ in BTC_SCAN_INTERVALS}
     ticker = {
@@ -109,13 +117,35 @@ def test_analyze_btc_market_mover_ranging_suggests_scalp(db_session):
 
     rt_cfg = resolve_runtime_settings(db)
     strats = db.query(Strategy).order_by(Strategy.id.asc()).all()
+    rt_cfg["active_strategies"] = [s.name for s in strats]
     advisor = build_btc_strategy_advisor(analysis, rt_cfg, strats)
+    fits = {s["name"]: s["fit"] for s in advisor["strategies"]}
 
-    assert "MEAN_REVERSION_SCALP" in advisor["suggested_settings"]["active_strategies"]
-    assert "SCALP" in advisor["suggested_settings"]["recommended_styles"]
+    # Ranging BTC no longer pushes reversal strategies into the router
+    assert fits["TREND_PULLBACK"] == "JARANG"
+    assert fits["MEAN_REVERSION_SCALP"] == "NON_ROUTER"
+    assert "MEAN_REVERSION_SCALP" not in advisor["router_strategies"]
+    assert "ranging" in advisor["headline"].lower()
+
+    # Fact-only summary for the AI: no strategy recommendations leak into triage context
+    summary = build_btc_context_summary(analysis)
+    assert set(summary) == {"last_price", "change_24h_pct", "overall_regime", "overall_bias", "volatility_state", "headline"}
+    assert "MEAN_REVERSION" not in summary["headline"].upper()
 
 
-def test_btc_market_mover_api_scan_and_apply_suggestion(api_client, monkeypatch):
+def test_btc_advisor_manual_without_routing_reports_all_strategies(db_session):
+    db, _, _ = db_session
+    candles_by_iv = {iv: _make_ranging_candles(90, interval=iv) for iv, _ in BTC_SCAN_INTERVALS}
+    analysis = analyze_btc_market_mover(candles_by_iv, ticker=None, now_ts=1_700_000_000 + 95 * 86400)
+    strats = db.query(Strategy).order_by(Strategy.id.asc()).all()
+    rt_cfg = resolve_runtime_settings(db)
+    rt_cfg.update({"pair_selection_mode": "CUSTOM", "manual_ai_routing": False, "selected_pairs": ["ETH_USDT"]})
+    advisor = build_btc_strategy_advisor(analysis, rt_cfg, strats)
+    assert advisor["uses_router"] is False
+    assert "Routing AI OFF" in advisor["mode_label"]
+
+
+def test_btc_market_mover_api_scan_returns_router_outlook(api_client, monkeypatch):
     from app.core import market_mover as mm_mod
 
     async def fake_get_all_tickers(self):
@@ -151,19 +181,16 @@ def test_btc_market_mover_api_scan_and_apply_suggestion(api_client, monkeypatch)
     assert report["btc"]["symbol"] == "BTC_USDT"
     assert report["btc"]["overall_regime"] == "TRENDING_UP"
 
-    patch_payload = report["advisor"]["suggested_settings"]["patch_payload"]
-    assert len(report["advisor"]["suggested_settings"]["diffs"]) >= 1
+    assert "suggested_settings" not in report["advisor"]
+    assert report["advisor"]["headline"]
+    settings_before = client.get("/api/scanner/settings").json()
 
-    # Apply suggested settings via existing settings API
-    r_apply = client.post("/api/scanner/settings", json=patch_payload)
-    assert r_apply.status_code == 200
-
-    # Re-fetch cached BTC report: advisor should now report SELARAS
+    # Re-fetch cached BTC report: outlook refreshed, scanner settings untouched (read-only)
     r2 = client.get("/api/market-mover/btc")
     assert r2.status_code == 200
     assert r2.json()["has_data"] is True
-    assert r2.json()["report"]["advisor"]["alignment"] == "SELARAS"
-    assert r2.json()["report"]["advisor"]["suggested_settings"]["diffs"] == []
+    assert r2.json()["report"]["advisor"]["strategies"]
+    assert client.get("/api/scanner/settings").json() == settings_before
 
 
 def test_evaluate_style_recognizes_hh_hl_and_lh_ll_structure():

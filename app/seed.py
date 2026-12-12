@@ -20,7 +20,7 @@ from .models import AIModel, AppSetting, Strategy
 DEFAULT_STRATEGY_META: dict[str, dict[str, object]] = {
     "TREND_PULLBACK": {
         "display_name": "Trend Pullback (Intraday)",
-        "description": "Intraday trend following & pullback ke EMA 21/50 / flip zone searah tren HTF (min R:R 1.8).",
+        "description": "Intraday 1H/15m: tren 1H EMA aligned (ADX>=20) + pullback terkendali ke EMA21/50, VWAP, atau flip zone; entry LIMIT di zona pullback. Pilih untuk pair trending searah BTC HTF. R:R 1.8-2.0.",
         "trade_style": "INTRADAY",
         "holding_period": "4 - 24 Jam (Intraday)",
         "suggested_htf": "Min60",
@@ -30,7 +30,8 @@ DEFAULT_STRATEGY_META: dict[str, dict[str, object]] = {
     },
     "BREAKOUT_MOMENTUM": {
         "display_name": "Breakout Momentum (Intraday / Short-Swing)",
-        "description": "Breakout konsolidasi level kunci dengan konfirmasi volume >= 1.5x MA20 (min R:R 2.0).",
+        "description": "Breakout momentum 1H/15m (entry dekat level tembus, volume >=1.5x). Tidak dipilih Router AI: routing breakout memakai INTRADAY_BREAKOUT_RETEST. Tetap dipakai di Pair Manual tanpa routing.",
+        "router_enabled": False,
         "trade_style": "INTRADAY_SWING",
         "holding_period": "4 - 48 Jam (1 - 2 Hari)",
         "suggested_htf": "Min60",
@@ -41,6 +42,7 @@ DEFAULT_STRATEGY_META: dict[str, dict[str, object]] = {
     "MEAN_REVERSION_SCALP": {
         "display_name": "Mean Reversion (Scalp)",
         "description": "Pantulan Support/Resistance + RSI ekstrem di Min15/Min60 saat market RANGING dengan buffer SL 1.2x-1.5x ATR dan filter BTC (min R:R 1.5).",
+        "router_enabled": False,
         "trade_style": "SCALP",
         "holding_period": "1 - 6 Jam (Scalp)",
         "suggested_htf": "Min60",
@@ -477,6 +479,7 @@ def seed_all(db: Session) -> None:
                     prompt_text=prompt_content,
                     min_rr=Decimal(str(STRATEGY_MIN_RR.get(strat_name, 1.5))),
                     is_active=strat_name in default_active_set,
+                    router_enabled=bool(meta.get("router_enabled", True)),
                     is_builtin=True,
                 )
             )

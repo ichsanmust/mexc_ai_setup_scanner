@@ -1143,7 +1143,7 @@ def test_move_sl_to_bep_preserves_status_and_initial_sl(api_client, db_session, 
 def test_scanner_pair_selection_mode_and_mexc_pairs_endpoint(api_client, monkeypatch):
     from app.web import dashboard
 
-    # Default mode is TOP_N with empty selected_pairs
+    # Default di test = mode internal TOP_N (lihat conftest); selected_pairs kosong
     init_cfg = api_client.get("/api/scanner/settings").json()
     assert init_cfg["pair_selection_mode"] == "TOP_N"
     assert init_cfg["selected_pairs"] == []
@@ -1168,14 +1168,18 @@ def test_scanner_pair_selection_mode_and_mexc_pairs_endpoint(api_client, monkeyp
     assert data["pair_selection_mode"] == "CUSTOM"
     assert data["selected_pairs"] == ["BTC_USDT", "ETH_USDT", "SOL_USDT"]
 
-    # Switch back to TOP_N preserves selected_pairs
+    # Switch to AI_AUTOPILOT preserves selected_pairs
     back_top = api_client.post(
         "/api/scanner/settings",
-        json={"pair_selection_mode": "TOP_N"},
+        json={"pair_selection_mode": "AI_AUTOPILOT"},
     )
     assert back_top.status_code == 200
-    assert back_top.json()["pair_selection_mode"] == "TOP_N"
+    assert back_top.json()["pair_selection_mode"] == "AI_AUTOPILOT"
     assert back_top.json()["selected_pairs"] == ["BTC_USDT", "ETH_USDT", "SOL_USDT"]
+
+    # Mode lama tidak lagi bisa dipilih lewat API
+    for legacy in ("TOP_N", "AUTO", "AI_EVENT_DRIVEN"):
+        assert api_client.post("/api/scanner/settings", json={"pair_selection_mode": legacy}).status_code == 422
 
     # /api/mexc/pairs returns sorted active USDT-M pairs
     async def fake_contracts(self):

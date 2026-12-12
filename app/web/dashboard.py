@@ -51,7 +51,7 @@ from ..core.order_sizing import (
     round_price_to_step,
 )
 from ..core.pipeline import scan_pipeline
-from ..core.runtime_settings import parse_selected_pairs, resolve_runtime_settings
+from ..core.runtime_settings import is_event_radar_active, parse_selected_pairs, resolve_runtime_settings
 from ..core.secrets_crypto import encrypt_secret
 from ..core.telegram_notifier import notify_btc_reversal, notify_mexc_position_closed, test_telegram_connection
 from ..core.tracker import check_open_setups, compute_mexc_position_pnl, ensure_created_history, tracker_sync_lock
@@ -488,10 +488,7 @@ async def _scheduler_scan_loop() -> None:
 
             interval_sec = max(60, scanner_cfg["scan_interval_minutes"] * 60)
             now_mono = time.monotonic()
-            is_auto_active = (
-                scanner_cfg.get("pair_selection_mode") != "AI_EVENT_DRIVEN"
-                and bool(scanner_cfg["auto_scan_enabled"])
-            )
+            is_auto_active = bool(scanner_cfg["auto_scan_enabled"])
             if is_auto_active and last_auto_scan_at > 0.0:
                 rem_sec = max(0.0, interval_sec - (now_mono - last_auto_scan_at))
                 agent_hub.set_next_run(
@@ -502,7 +499,6 @@ async def _scheduler_scan_loop() -> None:
             elif not is_auto_active:
                 agent_hub.set_next_run("autopilot", None, meta={"mode": scanner_cfg.get("pair_selection_mode")})
 
-            # Opsi B: when AI_EVENT_DRIVEN radar mode is active, interval auto-scan is paused
             if (
                 is_auto_active
                 and (last_auto_scan_at == 0.0 or (now_mono - last_auto_scan_at) >= interval_sec)
@@ -524,10 +520,7 @@ async def _scheduler_scan_loop() -> None:
                     await asyncio.sleep(10)
                     continue
                 last_auto_scan_at = time.monotonic()
-                if (
-                    scanner_cfg.get("pair_selection_mode") == "AI_AUTOPILOT"
-                    and bool(scanner_cfg.get("autopilot_event_radar_enabled", False))
-                ):
+                if is_event_radar_active(scanner_cfg):
                     # Only drop radar anomalies Autopilot actually analyzed; keep the rest queued.
                     analyzed_syms = [
                         str(r.get("symbol") or "")
@@ -573,13 +566,7 @@ async def _event_radar_loop() -> None:
                 db.close()
 
             poll_sec = max(10, min(120, int(rt_cfg.get("event_radar_poll_seconds", 20))))
-            is_radar_active = (
-                rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN"
-                or (
-                    rt_cfg.get("pair_selection_mode") == "AI_AUTOPILOT"
-                    and bool(rt_cfg.get("autopilot_event_radar_enabled", False))
-                )
-            )
+            is_radar_active = is_event_radar_active(rt_cfg)
             if is_radar_active:
                 # Pick smallest active LTF interval (capped at Min15=900s) for candle-close confirmation
                 ltf_candidates = [
@@ -1339,17 +1326,9 @@ def get_scanner_status(db: Session = Depends(get_db)):
         "progress": scan_pipeline.current_progress,
         "auto_start_scheduler": settings.auto_start_scheduler,
         "auto_scan_enabled": rt_cfg["auto_scan_enabled"],
-        "scan_mode": "EVENT_RADAR" if rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN" else rt_cfg["scan_mode"],
-        "pair_selection_mode": rt_cfg.get("pair_selection_mode", "TOP_N"),
-        "event_radar": event_radar.get_status(
-            active=(
-                rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN"
-                or (
-                    rt_cfg.get("pair_selection_mode") == "AI_AUTOPILOT"
-                    and bool(rt_cfg.get("autopilot_event_radar_enabled", False))
-                )
-            )
-        ),
+        "scan_mode": rt_cfg["scan_mode"],
+        "pair_selection_mode": rt_cfg.get("pair_selection_mode", "AI_AUTOPILOT"),
+        "event_radar": event_radar.get_status(active=is_event_radar_active(rt_cfg)),
         "scan_interval_minutes": rt_cfg["scan_interval_minutes"],
         "top_n_pairs": rt_cfg["top_n_pairs"],
         "tracker_mode": rt_cfg["tracker_mode"],
@@ -1601,6 +1580,8 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
             "autopilot_auto_adapt_btc",
             "true" if body.autopilot_auto_adapt_btc else "false",
         )
+    if body.manual_ai_routing is not None:
+        _upsert_setting(db, "manual_ai_routing", "true" if body.manual_ai_routing else "false")
     if body.autopilot_event_radar_enabled is not None:
         _upsert_setting(
             db,
@@ -4536,6 +4517,7 @@ def create_strategy(body: StrategyCreate, db: Session = Depends(get_db)):
         prompt_text=body.prompt_text.strip(),
         min_rr=Decimal(f"{body.min_rr:.2f}"),
         is_active=body.is_active,
+        router_enabled=body.router_enabled,
         is_builtin=False,
     )
     db.add(row)
@@ -4591,6 +4573,8 @@ def update_strategy(strategy_id: int, body: StrategyUpdate, db: Session = Depend
         row.min_rr = Decimal(f"{body.min_rr:.2f}")
     if body.is_active is not None:
         row.is_active = body.is_active
+    if body.router_enabled is not None:
+        row.router_enabled = body.router_enabled
 
     _sync_active_strategies_setting(db)
     db.commit()
@@ -4935,13 +4919,7 @@ def get_agents_live_state(db: Session = Depends(get_db)):
     pm_rout_model_label = _fmt_pm(pm_rout_llm.get("provider"), pm_rout_llm.get("model_id"))
 
     snap = agent_hub.snapshot()
-    radar_active = (
-        rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN"
-        or (
-            rt_cfg.get("pair_selection_mode") == "AI_AUTOPILOT"
-            and bool(rt_cfg.get("autopilot_event_radar_enabled", False))
-        )
-    )
+    radar_active = is_event_radar_active(rt_cfg)
     radar_status = event_radar.get_status(active=radar_active)
     btc_alert = get_active_btc_reversal_alert(
         max_age_seconds=float(rt_cfg.get("btc_reversal_alert_ttl_minutes", 45)) * 60.0
@@ -4966,27 +4944,14 @@ def get_agents_live_state(db: Session = Depends(get_db)):
                 ag["task"] = "Nonaktif (Mode tidak pakai Event Radar)"
             ag["meta"] = {**(ag.get("meta") or {}), **radar_status}
         elif aid == "autopilot":
-            pmode = str(rt_cfg.get("pair_selection_mode") or "TOP_N").upper()
-            is_hybrid = pmode == "AI_AUTOPILOT" and bool(rt_cfg.get("autopilot_event_radar_enabled", False))
-            if pmode == "TOP_N":
-                ag["name"] = "Top N Volume"
-                ag["role"] = f"Top {int(rt_cfg.get('top_n_pairs') or 10)} Pair Volume 24h"
-                ag["model"] = "System"
-            elif pmode == "AUTO":
-                ag["name"] = "Auto Opportunity"
-                ag["role"] = "Auto Pair Ranking & Opportunity"
-                ag["model"] = active_model_label if bool(rt_cfg.get("auto_use_ai_ranking", True)) else "System"
-            elif pmode == "CUSTOM":
+            pmode = str(rt_cfg.get("pair_selection_mode") or "AI_AUTOPILOT").upper()
+            is_hybrid = is_event_radar_active(rt_cfg)
+            if pmode == "CUSTOM":
                 sel_n = len(rt_cfg.get("selected_pairs") or [])
-                ag["name"] = "Custom Pairs"
-                ag["role"] = f"{sel_n} Pair Pilihan Manual"
-                ag["model"] = "System"
-            elif pmode == "AI_EVENT_DRIVEN":
-                ag["name"] = "Scheduled Scan"
-                ag["role"] = "Nonaktif (Mode Event Radar 24/7)"
-                ag["state"] = "OFF"
-                ag["task"] = "Pause — dikendalikan Event Radar"
-                ag["model"] = triage_model_label
+                routing_on = bool(rt_cfg.get("manual_ai_routing", True))
+                ag["name"] = "Pair Manual"
+                ag["role"] = f"{sel_n} Pair Pilihan" + (" • Routing AI 1 strategi/pair" if routing_on else " • Semua strategi aktif")
+                ag["model"] = triage_model_label if routing_on else "System"
             elif is_hybrid:
                 ag["name"] = "Autopilot Hybrid"
                 ag["role"] = "Stage 1/2 Triage + Hybrid Radar"
@@ -5116,10 +5081,7 @@ def get_agents_live_state(db: Session = Depends(get_db)):
         "phase6_live_locked": True,
         "kill_switch_active": bool(auto_cfg.kill_switch_active),
         "pair_selection_mode": rt_cfg.get("pair_selection_mode"),
-        "hybrid_radar_enabled": bool(
-            rt_cfg.get("pair_selection_mode") == "AI_AUTOPILOT"
-            and rt_cfg.get("autopilot_event_radar_enabled", False)
-        ),
+        "hybrid_radar_enabled": is_event_radar_active(rt_cfg),
         "auto_scan_enabled": bool(rt_cfg.get("auto_scan_enabled")),
         "scan_interval_minutes": int(rt_cfg.get("scan_interval_minutes") or 15),
         "open_positions_count": open_pos_count,

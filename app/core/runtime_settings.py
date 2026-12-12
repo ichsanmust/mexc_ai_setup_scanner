@@ -57,6 +57,7 @@ RUNTIME_SETTING_KEYS = [
     "autopilot_max_picks",
     "autopilot_auto_adapt_btc",
     "autopilot_event_radar_enabled",
+    "manual_ai_routing",
     "autopilot_triage_model_id",
     "event_radar_poll_seconds",
     "event_price_burst_pct",
@@ -74,7 +75,12 @@ RUNTIME_SETTING_KEYS = [
 ]
 
 BTC_ALIGNMENT_MODES = {"OFF", "SOFT", "STRICT"}
-PAIR_SELECTION_MODES = {"TOP_N", "CUSTOM", "AUTO", "AI_AUTOPILOT", "AI_EVENT_DRIVEN"}
+# Mode yang bisa dipilih user (UI/API): AI Hunter + Autopilot (+ Hybrid Event Radar) atau Pilih Pair Manual.
+PAIR_SELECTION_MODES = {"AI_AUTOPILOT", "CUSTOM"}
+# TOP_N tetap ada sebagai mode internal (CLI `--scan-once --top-n` & test), tidak bisa dipilih dari UI/API.
+INTERNAL_PAIR_SELECTION_MODES = {"TOP_N"}
+# Nilai lama di DB (sebelum Des 2026) dipetakan ke AI_AUTOPILOT. AI_EVENT_DRIVEN = Autopilot + Hybrid Radar.
+LEGACY_PAIR_SELECTION_MODES = {"TOP_N", "AUTO", "AI_EVENT_DRIVEN"}
 TRACKER_MODES = {"LIVE", "INTERVAL"}
 
 
@@ -116,12 +122,21 @@ def _parse_risk_profile(raw: Optional[str], default: str = "CONSERVATIVE") -> st
     return d if d in {"CONSERVATIVE", "MODERATE", "AGGRESSIVE"} else "CONSERVATIVE"
 
 
-def _parse_pair_selection_mode(raw: Optional[str], default: str = "TOP_N") -> str:
+def _parse_pair_selection_mode(raw: Optional[str], default: str = "AI_AUTOPILOT") -> str:
     val = str(raw or "").strip().upper()
     if val in PAIR_SELECTION_MODES:
         return val
-    d = str(default or "TOP_N").strip().upper()
-    return d if d in PAIR_SELECTION_MODES else "TOP_N"
+    if val in LEGACY_PAIR_SELECTION_MODES:
+        return "AI_AUTOPILOT"
+    d = str(default or "AI_AUTOPILOT").strip().upper()
+    return d if d in PAIR_SELECTION_MODES | INTERNAL_PAIR_SELECTION_MODES else "AI_AUTOPILOT"
+
+
+def is_event_radar_active(rt_cfg: dict[str, Any]) -> bool:
+    """Event Radar hanya berjalan sebagai Hybrid di atas AI Hunter + Autopilot."""
+    return rt_cfg.get("pair_selection_mode") == "AI_AUTOPILOT" and bool(
+        rt_cfg.get("autopilot_event_radar_enabled", False)
+    )
 
 
 def _parse_btc_alignment_mode(raw: Optional[str], default: str = "SOFT") -> str:
@@ -244,9 +259,12 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
         "autopilot_auto_adapt_btc": _parse_bool(
             rows.get("autopilot_auto_adapt_btc"), settings.autopilot_auto_adapt_btc
         ),
-        "autopilot_event_radar_enabled": _parse_bool(
+        "autopilot_event_radar_enabled": str(rows.get("pair_selection_mode") or "").strip().upper()
+        == "AI_EVENT_DRIVEN"
+        or _parse_bool(
             rows.get("autopilot_event_radar_enabled"), False
         ),
+        "manual_ai_routing": _parse_bool(rows.get("manual_ai_routing"), settings.manual_ai_routing),
         "autopilot_triage_model_id": (
             rows.get("autopilot_triage_model_id")
             if "autopilot_triage_model_id" in rows

@@ -87,79 +87,6 @@ class _FakeResp:
         return {"choices": [{"message": {"content": self._content}, "finish_reason": "stop"}]}
 
 
-class _FakeClient:
-    def __init__(self, content, status=200):
-        self.resp = _FakeResp(content, status)
-        self.calls = 0
-
-    async def post(self, url, headers=None, json=None):
-        self.calls += 1
-        return self.resp
-
-
-_LLM = {"provider": "commandcode", "base_url": "http://llm", "api_key": "k", "model_id": "m"}
-
-
-def _cands(*syms):
-    return [
-        {"symbol": s, "auto_score": 50.0, "ticker": _ticker(), "auto_reasons": []}
-        for s in syms
-    ]
-
-
-@pytest.mark.asyncio
-async def test_rank_pairs_with_ai_filters_hallucinated_and_duplicates():
-    from app.ai.analyzer import rank_pairs_with_ai
-
-    content = '```json\n{"picks":[{"symbol":"b_usdt","reason":"bagus"},{"symbol":"FAKE_USDT","reason":"x"},{"symbol":"B_USDT","reason":"dup"},{"symbol":"A_USDT","reason":"ok"}]}\n```'
-    picks, _ = await rank_pairs_with_ai(_cands("A_USDT", "B_USDT", "C_USDT"), 2, _LLM, client=_FakeClient(content))
-    assert [p["symbol"] for p in picks] == ["B_USDT", "A_USDT"]
-    assert picks[0]["reason"] == "bagus"
-
-
-@pytest.mark.asyncio
-async def test_rank_pairs_with_ai_raises_on_invalid_output():
-    from app.ai.analyzer import rank_pairs_with_ai
-
-    with pytest.raises(RuntimeError):
-        await rank_pairs_with_ai(_cands("A_USDT"), 1, _LLM, client=_FakeClient("bukan json"))
-    with pytest.raises(RuntimeError):
-        await rank_pairs_with_ai(_cands("A_USDT"), 1, _LLM, client=_FakeClient('{"picks":[{"symbol":"ZZZ"}]}'))
-    with pytest.raises(RuntimeError):
-        await rank_pairs_with_ai(_cands("A_USDT"), 1, {**_LLM, "api_key": ""}, client=_FakeClient("{}"))
-
-
-def test_btc_context_for_ranking_from_saved_report(db_session):
-    import json
-
-    from app.core.market_mover import LATEST_BTC_MOVER_KEY, load_btc_context_for_ranking
-    from app.models import AppSetting
-
-    db, _, _ = db_session
-    assert load_btc_context_for_ranking(db) is None
-
-    report = {
-        "btc": {
-            "overall_regime": "TRENDING_UP",
-            "overall_bias": "BULLISH",
-            "volatility_state": "NORMAL",
-            "funding_extreme": False,
-            "last_price": 90000,
-            "change_24h_pct": 1.2,
-            "scanned_at": "2026-11-28T00:00:00+00:00",
-            "styles": {"INTRADAY": {"regime": "TRENDING_UP", "bias": "BULLISH", "htf": {"big": "x"}}},
-        },
-        "advisor": {"suggested_settings": {"recommended_styles": ["INTRADAY"]}},
-    }
-    db.add(AppSetting(key=LATEST_BTC_MOVER_KEY, value=json.dumps(report)))
-    db.commit()
-
-    ctx = load_btc_context_for_ranking(db)
-    assert ctx["overall_regime"] == "TRENDING_UP"
-    assert ctx["styles"]["INTRADAY"] == {"regime": "TRENDING_UP", "bias": "BULLISH"}
-    assert ctx["suggested_styles"] == ["INTRADAY"]
-
-
 def test_is_crypto_contract_filters_tradfi_and_stocks():
     from app.scanner.mexc_public import is_crypto_contract
 
@@ -204,29 +131,3 @@ async def test_get_active_usdt_contracts_crypto_only(monkeypatch):
 
     all_active = await client.get_active_usdt_contracts(crypto_only=False)
     assert [c["symbol"] for c in all_active] == ["BTC_USDT", "NEW_USDT", "NVIDIA_USDT", "XAU_USDT", "EUR_USDT"]
-
-
-@pytest.mark.asyncio
-async def test_rank_pairs_with_ai_recovers_truncated_json_and_scales_max_tokens():
-    from app.ai.analyzer import rank_pairs_with_ai
-
-    captured_payloads: list[dict] = []
-
-    class _CapturingClient(_FakeClient):
-        async def post(self, url, headers=None, json=None):
-            captured_payloads.append(json or {})
-            return await super().post(url, headers=headers, json=json)
-
-    # Simulate output truncated mid-way through the 3rd pick (like finish_reason=length)
-    truncated = (
-        '{"picks":['
-        '{"symbol":"B_USDT","reason":"momentum kuat"},'
-        '{"symbol":"A_USDT","reason":"likuiditas tinggi"},'
-        '{"symbol":"C_USDT","reason":"terpotong di tengah'
-    )
-    cands = _cands(*[f"P{i}_USDT" for i in range(30)], "A_USDT", "B_USDT", "C_USDT")
-    client = _CapturingClient(truncated)
-    picks, _ = await rank_pairs_with_ai(cands, 30, _LLM, client=client, max_tokens=1500)
-
-    assert [p["symbol"] for p in picks] == ["B_USDT", "A_USDT"]
-    assert captured_payloads[0]["max_tokens"] >= 4624

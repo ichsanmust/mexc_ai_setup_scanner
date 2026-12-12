@@ -165,6 +165,8 @@ def _auto_pad_sl_around_sr(
 
 
 # Setup statuses that block a new setup on the same symbol (duplicate / conflict guard).
+# Strategi breakout: dikecualikan dari filter DSS F2 (diganti guard RSI exhaustion).
+BREAKOUT_STRATEGIES = {"BREAKOUT_MOMENTUM", "INTRADAY_BREAKOUT_RETEST"}
 ACTIVE_SETUP_STATUSES: tuple[str, ...] = ("OPEN", "ENTRY_HIT", "MANUAL_TAKEN", "EXTENDED")
 
 
@@ -238,9 +240,27 @@ def validate_and_guard_setup(
                 f"Hard filter F1: HTF ema_bias MIXED membutuhkan confidence > 85 (aktual {ai_decision.confidence})",
             )
 
-        # F2: LTF DSS directional filter (LONG banned when dss > 70, SHORT banned when dss < 30)
+        # F2: LTF DSS directional filter (LONG banned when dss > 70, SHORT banned when dss < 30).
+        # Breakout strategies are exempt: a real breakout naturally prints DSS > 70 (LONG) / < 30 (SHORT),
+        # so they get an RSI exhaustion guard instead (LONG rsi14 > 82 / SHORT rsi14 < 18 is rejected).
         ltf_dss_raw = snap_ltf.get("dss")
-        if ltf_dss_raw is not None:
+        if strat_key in BREAKOUT_STRATEGIES:
+            ltf_rsi_raw = snap_ltf.get("rsi14")
+            if ltf_rsi_raw is not None:
+                ltf_rsi = float(ltf_rsi_raw)
+                if ai_decision.decision == "LONG" and ltf_rsi > 82.0:
+                    return (
+                        False,
+                        _clear_execution_levels(ai_decision),
+                        f"Hard filter F2 (breakout): LONG dilarang saat LTF RSI ({ltf_rsi:.2f}) > 82 (exhaustion)",
+                    )
+                if ai_decision.decision == "SHORT" and ltf_rsi < 18.0:
+                    return (
+                        False,
+                        _clear_execution_levels(ai_decision),
+                        f"Hard filter F2 (breakout): SHORT dilarang saat LTF RSI ({ltf_rsi:.2f}) < 18 (exhaustion)",
+                    )
+        elif ltf_dss_raw is not None:
             ltf_dss = float(ltf_dss_raw)
             if ai_decision.decision == "LONG" and ltf_dss > 70.0:
                 return (

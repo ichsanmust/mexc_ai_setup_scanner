@@ -18,7 +18,6 @@ from ..ai.analyzer import (
     analyze_market_snapshot,
     critique_trade_setup,
     load_strategy_prompts_map,
-    rank_pairs_with_ai,
     resolve_active_llm_config,
     resolve_llm_config_for_model,
     triage_and_route_pairs_with_ai,
@@ -37,11 +36,9 @@ from ..scanner.features import (
 )
 from ..scanner.mexc_public import INTERVAL_SECONDS_MAP, MexcPublicClient
 from ..web.ws_manager import ws_manager
-from .event_radar import event_radar
 from .market_mover import (
     analyze_btc_market_mover,
-    build_btc_strategy_advisor,
-    load_btc_context_for_ranking,
+    build_btc_context_summary,
 )
 from .runtime_settings import resolve_runtime_settings
 from .agent_activity import emit_agent_event
@@ -82,8 +79,18 @@ def _resolve_strategy_profiles(
                 if (row is not None and row.trade_style)
                 else ("SCALP" if "SCALP" in key else "INTRADAY")
             ),
+            "router_enabled": bool(row.router_enabled) if (row is not None and row.router_enabled is not None) else True,
         }
     return profiles
+
+
+def _router_strategies(strategies: list[str], profiles: dict[str, dict[str, Any]]) -> list[str]:
+    """Strategi yang boleh dipilih Router AI (Autopilot / Hybrid Radar / Pair Manual + Routing).
+
+    Jika semua strategi aktif dikecualikan dari router, pakai semua agar scan tidak kosong.
+    """
+    allowed = [s for s in strategies if (profiles.get(s) or {}).get("router_enabled", True)]
+    return allowed or list(strategies)
 
 
 def resolve_scanner_settings(db: Session) -> dict[str, Any]:
@@ -590,40 +597,15 @@ class ScanPipeline:
             proxy_url=rt_cfg["mexc_proxy_url"],
             max_concurrency=rt_cfg["mexc_max_concurrency"],
         ) as mexc:
-            # ---- Stage 1: pair selection (TOP_N, AUTO, AI_AUTOPILOT, AI_EVENT_DRIVEN, or CUSTOM) ----
+            # ---- Stage 1: pair selection (Hybrid Radar trigger, AI_AUTOPILOT, CUSTOM; TOP_N = internal CLI/test) ----
             t = time.perf_counter()
-            if event_pairs is not None or rt_cfg.get("pair_selection_mode") == "AI_EVENT_DRIVEN":
-                # --- AI Event-Driven Radar: analyze only anomaly-triggered pairs with 1 best strategy/pair ---
+            if event_pairs is not None:
+                # --- Hybrid Event Radar trigger: analyze only anomaly-triggered pairs with 1 best strategy/pair ---
                 max_event_pairs = max(1, min(15, int(rt_cfg.get("event_max_pairs_per_trigger", settings.event_max_pairs_per_trigger))))
-                trigger_source = "AUTO_RADAR" if event_pairs is not None else "MANUAL_SCAN"
+                trigger_source = "AUTO_RADAR"
                 btc_shock_info = (event_meta or {}).get("btc_shock")
-                if event_pairs is not None:
-                    triggered_pairs = list(event_pairs)[:max_event_pairs]
-                    total_contracts = int((event_meta or {}).get("total_contracts") or len(triggered_pairs))
-                else:
-                    # Manual Scan Now in AI_EVENT_DRIVEN mode: run instant radar snapshot or fallback to top movers
-                    contracts, tickers = await asyncio.gather(
-                        mexc.get_active_usdt_contracts(),
-                        mexc.get_all_tickers(),
-                    )
-                    total_contracts = len(contracts)
-                    snap_eval = event_radar.evaluate_tickers(
-                        contracts,
-                        tickers,
-                        rt_cfg,
-                        ignore_cooldown=True,
-                    )
-                    btc_shock_info = snap_eval.get("btc_shock")
-                    triggered_pairs = list(snap_eval.get("triggered") or [])
-                    if not triggered_pairs:
-                        _, fallback_pairs = await mexc.get_auto_pairs(
-                            top_n=max_event_pairs,
-                            min_quote_volume=rt_cfg["auto_pair_min_volume"],
-                        )
-                        triggered_pairs = [
-                            {**p, "anomaly_score": p.get("auto_score", 0.0), "triggers": ["manual_radar_fallback"]}
-                            for p in fallback_pairs
-                        ]
+                triggered_pairs = list(event_pairs)[:max_event_pairs]
+                total_contracts = int((event_meta or {}).get("total_contracts") or len(triggered_pairs))
 
                 if not triggered_pairs:
                     raise ValueError("AI Event Radar tidak menemukan pair aktif yang memenuhi batas likuiditas saat ini.")
@@ -657,20 +639,7 @@ class ScanPipeline:
                 if btc_candles_by_iv:
                     try:
                         btc_analysis = analyze_btc_market_mover(btc_candles_by_iv, ticker=None)
-                        btc_advisor = build_btc_strategy_advisor(btc_analysis, rt_cfg, db_strats_ev)
-                        btc_market_mover_summary = {
-                            "last_price": btc_analysis.get("last_price"),
-                            "change_24h_pct": btc_analysis.get("change_24h_pct"),
-                            "overall_regime": btc_analysis.get("overall_regime"),
-                            "overall_bias": btc_analysis.get("overall_bias"),
-                            "volatility_state": btc_analysis.get("volatility_state"),
-                            "alignment": btc_advisor.get("alignment"),
-                            "current_conclusion": btc_advisor.get("current_summary", {}).get("conclusion"),
-                            "suggested_strategies": btc_advisor.get("suggested_settings", {}).get("active_strategies"),
-                            "suggested_risk_profile": btc_advisor.get("suggested_settings", {}).get("risk_profile"),
-                            "suggested_styles": btc_advisor.get("suggested_settings", {}).get("recommended_styles"),
-                            "headline": btc_advisor.get("suggested_settings", {}).get("headline"),
-                        }
+                        btc_market_mover_summary = build_btc_context_summary(btc_analysis)
                     except Exception as exc:
                         log.debug("Event Radar could not compute BTC Market Mover summary: %s", exc)
 
@@ -734,7 +703,7 @@ class ScanPipeline:
                         "ltf": profiles.get(s, {}).get("ltf", settings.ltf_interval),
                         "description": strat_desc_map.get(s.strip().upper(), ""),
                     }
-                    for s in strategies
+                    for s in _router_strategies(strategies, profiles)
                 ]
                 ev_triage_used_ai = False
                 ev_triage_error: str | None = None
@@ -768,7 +737,9 @@ class ScanPipeline:
                         except Exception as exc:
                             log.warning("Event Radar AI routing failed on scan #%s: %s", scan_run.id, exc)
                             ev_triage_error = str(exc)[:300]
-                            ev_routes = fallback_route_hunter_candidates(ev_profiles, strategies, len(ev_profiles))
+                            ev_routes = fallback_route_hunter_candidates(
+                                ev_profiles, _router_strategies(strategies, profiles), len(ev_profiles)
+                            )
 
                 ev_pair_by_sym = {p["symbol"]: p for p, _ in ev_scored}
                 top_pairs = []
@@ -814,7 +785,8 @@ class ScanPipeline:
                     [p["symbol"] for p in triggered_pairs],
                     [(r["symbol"], r["strategy"]) for r in ev_route_records],
                 )
-            elif rt_cfg.get("pair_selection_mode") == "CUSTOM":
+            elif rt_cfg.get("pair_selection_mode") == "CUSTOM" and not rt_cfg.get("manual_ai_routing", True):
+                # Pair Manual tanpa routing: setiap pair x setiap strategi aktif (NO_TRADE memo tetap berlaku)
                 selected_syms = rt_cfg.get("selected_pairs") or []
                 if not selected_syms:
                     raise ValueError("Mode Custom Pairs aktif, tetapi belum ada pair yang dipilih di Settings.")
@@ -828,8 +800,10 @@ class ScanPipeline:
                         "Semua pair custom tidak valid atau tidak aktif di MEXC: "
                         + ", ".join(i["symbol"] for i in invalid_custom)
                     )
-            elif rt_cfg.get("pair_selection_mode") == "AI_AUTOPILOT":
+            elif rt_cfg.get("pair_selection_mode") in {"AI_AUTOPILOT", "CUSTOM"}:
                 # --- AI Hunter (Wide Net) + AI Autopilot (Regime-Aware Strategy Router) ---
+                # Pair Manual + Routing AI memakai jalur yang sama, tapi pool = pair pilihan user (bukan sapuan market).
+                is_manual_routing = rt_cfg.get("pair_selection_mode") == "CUSTOM"
                 pool_size = max(10, min(100, int(rt_cfg.get("autopilot_pool_size", settings.autopilot_pool_size))))
                 max_picks = max(1, min(30, int(rt_cfg.get("autopilot_max_picks", settings.autopilot_max_picks))))
                 auto_adapt_btc = bool(rt_cfg.get("autopilot_auto_adapt_btc", True))
@@ -868,20 +842,7 @@ class ScanPipeline:
                 if btc_candles_by_iv:
                     try:
                         btc_analysis = analyze_btc_market_mover(btc_candles_by_iv, ticker=None)
-                        btc_advisor = build_btc_strategy_advisor(btc_analysis, rt_cfg, db_strats_all)
-                        btc_market_mover_summary = {
-                            "last_price": btc_analysis.get("last_price"),
-                            "change_24h_pct": btc_analysis.get("change_24h_pct"),
-                            "overall_regime": btc_analysis.get("overall_regime"),
-                            "overall_bias": btc_analysis.get("overall_bias"),
-                            "volatility_state": btc_analysis.get("volatility_state"),
-                            "alignment": btc_advisor.get("alignment"),
-                            "current_conclusion": btc_advisor.get("current_summary", {}).get("conclusion"),
-                            "suggested_strategies": btc_advisor.get("suggested_settings", {}).get("active_strategies"),
-                            "suggested_risk_profile": btc_advisor.get("suggested_settings", {}).get("risk_profile"),
-                            "suggested_styles": btc_advisor.get("suggested_settings", {}).get("recommended_styles"),
-                            "headline": btc_advisor.get("suggested_settings", {}).get("headline"),
-                        }
+                        btc_market_mover_summary = build_btc_context_summary(btc_analysis)
                     except Exception as exc:
                         log.debug("AI Autopilot could not compute BTC Market Mover summary: %s", exc)
 
@@ -889,18 +850,40 @@ class ScanPipeline:
                 self._set_progress(
                     scan_run.id,
                     stage="HUNTER_STAGE1",
-                    stage_label=f"AI Hunter Stage-1: sapu {pool_size} pair ({stage1_iv})",
+                    stage_label=(
+                        f"Pair Manual Stage-1: skor {len(rt_cfg.get('selected_pairs') or [])} pair pilihan ({stage1_iv})"
+                        if is_manual_routing
+                        else f"AI Hunter Stage-1: sapu {pool_size} pair ({stage1_iv})"
+                    ),
                     percent=14,
                     detail="Menghitung skor teknikal cepat (0 token AI)...",
                 )
-                total_contracts, pool_pairs = await mexc.get_auto_pairs(
-                    top_n=pool_size,
-                    min_quote_volume=rt_cfg["auto_pair_min_volume"],
-                )
-                if not pool_pairs:
-                    raise ValueError(
-                        "Mode AI Hunter + Autopilot tidak menemukan pair yang memenuhi batas likuiditas saat ini."
+                if is_manual_routing:
+                    selected_syms = rt_cfg.get("selected_pairs") or []
+                    if not selected_syms:
+                        raise ValueError("Mode Pilih Pair Manual aktif, tetapi belum ada pair yang dipilih di Settings.")
+                    total_contracts, pool_pairs, invalid_custom = await mexc.get_selected_pairs(selected_syms)
+                    if invalid_custom:
+                        names = ", ".join(i["symbol"] for i in invalid_custom)
+                        warnings.append(f"Pair custom dilewati (tidak valid/tidak aktif): {names}")
+                        log.warning("Custom pairs skipped on scan #%s: %s", scan_run.id, invalid_custom)
+                    if not pool_pairs:
+                        raise ValueError(
+                            "Semua pair custom tidak valid atau tidak aktif di MEXC: "
+                            + ", ".join(i["symbol"] for i in invalid_custom)
+                        )
+                    pool_size = len(pool_pairs)
+                    # Semua pair pilihan user boleh dirouting (maks 30); triage boleh melewati pair tanpa setup cocok.
+                    max_picks = min(30, len(pool_pairs))
+                else:
+                    total_contracts, pool_pairs = await mexc.get_auto_pairs(
+                        top_n=pool_size,
+                        min_quote_volume=rt_cfg["auto_pair_min_volume"],
                     )
+                    if not pool_pairs:
+                        raise ValueError(
+                            "Mode AI Hunter + Autopilot tidak menemukan pair yang memenuhi batas likuiditas saat ini."
+                        )
 
                 async def _score_one_stage1(pair_item: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
                     p_sym = pair_item["symbol"]
@@ -938,7 +921,7 @@ class ScanPipeline:
                 for _, comp in scored_pairs:
                     apply_btc_alignment_to_hunter(comp, btc_hunt_bias, align_mode)
                 scored_pairs.sort(key=lambda x: float(x[1].get("hunter_score") or 0.0), reverse=True)
-                triage_pool = scored_pairs[: min(25, len(scored_pairs))]
+                triage_pool = scored_pairs[: (min(30, len(scored_pairs)) if is_manual_routing else min(25, len(scored_pairs)))]
                 triage_profiles = [c for _, c in triage_pool]
 
                 # 1C. Stage-2 AI Batch Triage & Strategy Router (1 single compact LLM call)
@@ -959,7 +942,7 @@ class ScanPipeline:
                         "ltf": profiles.get(s, {}).get("ltf", settings.ltf_interval),
                         "description": strat_desc_map.get(s.strip().upper(), ""),
                     }
-                    for s in strategies
+                    for s in _router_strategies(strategies, profiles)
                 ]
                 triage_used_ai = False
                 triage_error: str | None = None
@@ -985,7 +968,9 @@ class ScanPipeline:
                         log.warning("AI Autopilot triage failed on scan #%s, using deterministic router: %s", scan_run.id, exc)
                         triage_error = str(exc)[:300]
                         warnings.append(f"Triage AI Autopilot gagal ({triage_error[:140]}); memakai router aturan otomatis.")
-                        routes = fallback_route_hunter_candidates(triage_profiles, strategies, max_picks)
+                        routes = fallback_route_hunter_candidates(
+                            triage_profiles, _router_strategies(strategies, profiles), max_picks
+                        )
 
                 pair_by_sym = {p["symbol"]: p for p, _ in scored_pairs}
                 score_by_sym = {c["symbol"]: c for _, c in scored_pairs}
@@ -1010,9 +995,33 @@ class ScanPipeline:
                         "tags": (score_by_sym.get(sym) or {}).get("tags") or [],
                     })
 
+                if is_manual_routing:
+                    # Catat pair manual yang tidak dipilih triage agar user tahu kenapa pair itu tidak dianalisa
+                    routed_syms = {r["symbol"] for r in route_records}
+                    for p_item in pool_pairs:
+                        p_sym = p_item["symbol"]
+                        if p_sym in routed_syms:
+                            continue
+                        comp = score_by_sym.get(p_sym)
+                        reason = (
+                            "[MANUAL ROUTER] Triage tidak menemukan strategi yang cocok saat ini"
+                            + (f" (hunter score {comp.get('hunter_score')}, BTC {comp.get('btc_alignment', '-')})" if comp else " (data candle Min15 kurang)")
+                        )
+                        db.add(
+                            ScanEvaluation(
+                                scan_run_id=scan_run.id,
+                                symbol=p_sym,
+                                strategy_used="ROUTER",
+                                raw_decision="SKIPPED",
+                                rejection_reason=reason[:255],
+                                confidence=None,
+                            )
+                        )
+
                 naive_calls = len(pool_pairs) * len(strategies)
                 routed_calls = len(route_records) + (1 if triage_used_ai else 0)
                 autopilot_record = {
+                    "source": "MANUAL_PAIRS" if is_manual_routing else "HUNTER_POOL",
                     "pool_requested": pool_size,
                     "pool_fetched": len(pool_pairs),
                     "stage1_scored": len(scored_pairs),
@@ -1045,64 +1054,6 @@ class ScanPipeline:
                     triage_llm_cfg["model_id"],
                     autopilot_record["estimated_calls_saved"],
                 )
-            elif rt_cfg.get("pair_selection_mode") == "AUTO":
-                btc_context_for_ranking = load_btc_context_for_ranking(db)
-                pool_size = max(top_n * 3, top_n) if rt_cfg["auto_use_ai_ranking"] else top_n
-                total_contracts, candidate_pairs = await mexc.get_auto_pairs(
-                    top_n=pool_size,
-                    min_quote_volume=rt_cfg["auto_pair_min_volume"],
-                )
-                if not candidate_pairs:
-                    raise ValueError(
-                        "Mode Auto Opportunity tidak menemukan pair yang memenuhi kriteria saat ini."
-                    )
-                auto_record: dict[str, Any] = {
-                    "ai_ranking_used": False,
-                    "ai_ranking_error": None,
-                    "btc_context": btc_context_for_ranking,
-                    "candidates": [
-                        {"symbol": p["symbol"], "score": p["auto_score"], "reasons": p["auto_reasons"]}
-                        for p in candidate_pairs
-                    ],
-                }
-                top_pairs = candidate_pairs[:top_n]
-                if rt_cfg["auto_use_ai_ranking"] and len(candidate_pairs) > top_n:
-                    try:
-                        picks, _raw = await rank_pairs_with_ai(
-                            candidate_pairs,
-                            pick_n=top_n,
-                            llm_config=llm_cfg,
-                            btc_context=btc_context_for_ranking,
-                            timeout_seconds=rt_cfg["llm_timeout_seconds"],
-                            max_tokens=rt_cfg["llm_max_tokens"],
-                        )
-                        by_sym = {p["symbol"]: p for p in candidate_pairs}
-                        ranked = []
-                        for pick in picks:
-                            item = dict(by_sym[pick["symbol"]])
-                            item["ai_reason"] = pick["reason"]
-                            ranked.append(item)
-                        top_pairs = ranked
-                        auto_record["ai_ranking_used"] = True
-                    except Exception as exc:
-                        log.warning("AI pair ranking failed on scan #%s, using rule score: %s", scan_run.id, exc)
-                        auto_record["ai_ranking_error"] = str(exc)[:300]
-                        warnings.append("Ranking AI gagal; memakai skor rumus untuk memilih pair.")
-                auto_preview = ", ".join(f"{p['symbol']}({p['auto_score']:.0f})" for p in top_pairs[:10])
-                log.info("Auto pairs scan #%s: %s", scan_run.id, auto_preview)
-                auto_record["selected"] = [
-                    {
-                        "symbol": p["symbol"],
-                        "score": p["auto_score"],
-                        "reasons": p["auto_reasons"],
-                        "ai_reason": p.get("ai_reason"),
-                    }
-                    for p in top_pairs
-                ]
-                scan_run.settings_snapshot = {
-                    **(scan_run.settings_snapshot or {}),
-                    "auto_selection": auto_record,
-                }
             else:
                 get_top_kwargs: dict[str, Any] = {
                     "top_n": top_n,
@@ -1143,21 +1094,7 @@ class ScanPipeline:
                 if btc_candles_by_iv:
                     try:
                         btc_analysis = analyze_btc_market_mover(btc_candles_by_iv, ticker=btc_ticker)
-                        db_strats = db.query(Strategy).order_by(Strategy.id.asc()).all()
-                        btc_advisor = build_btc_strategy_advisor(btc_analysis, rt_cfg, db_strats)
-                        btc_market_mover_summary = {
-                            "last_price": btc_analysis.get("last_price"),
-                            "change_24h_pct": btc_analysis.get("change_24h_pct"),
-                            "overall_regime": btc_analysis.get("overall_regime"),
-                            "overall_bias": btc_analysis.get("overall_bias"),
-                            "volatility_state": btc_analysis.get("volatility_state"),
-                            "alignment": btc_advisor.get("alignment"),
-                            "current_conclusion": btc_advisor.get("current_summary", {}).get("conclusion"),
-                            "suggested_strategies": btc_advisor.get("suggested_settings", {}).get("active_strategies"),
-                            "suggested_risk_profile": btc_advisor.get("suggested_settings", {}).get("risk_profile"),
-                            "suggested_styles": btc_advisor.get("suggested_settings", {}).get("recommended_styles"),
-                            "headline": btc_advisor.get("suggested_settings", {}).get("headline"),
-                        }
+                        btc_market_mover_summary = build_btc_context_summary(btc_analysis)
                     except Exception as exc:
                         log.debug("Could not compute BTC Market Mover summary: %s", exc)
             timings["btc_context_s"] = round(time.perf_counter() - t, 3)
@@ -1197,8 +1134,10 @@ class ScanPipeline:
             commit_batch_size = 10
             no_trade_memo_skipped = 0
             active_setup_skipped = 0
-            # NO_TRADE memo applies only to routed modes (1 strategy per pair: Autopilot / Event Radar)
-            memo_active = bool(getattr(settings, "no_trade_memo_enabled", True)) and bool(routed_strategies_by_symbol)
+            # NO_TRADE memo: routed modes + Pair Manual (pasangan symbol+strategi yang sama, candle LTF belum close)
+            memo_active = bool(getattr(settings, "no_trade_memo_enabled", True)) and (
+                bool(routed_strategies_by_symbol) or rt_cfg.get("pair_selection_mode") == "CUSTOM"
+            )
             memo_bucket_by_key: dict[tuple[str, str], tuple[str, int]] = {}
             if memo_active:
                 self._prune_no_trade_memo()

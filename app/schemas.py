@@ -444,7 +444,7 @@ class ScannerSettingsOut(BaseModel):
     mexc_max_leverage: int = 20
     auto_scan_enabled: bool
     scan_mode: Literal["AUTO", "MANUAL"]
-    pair_selection_mode: Literal["TOP_N", "CUSTOM", "AUTO", "AI_AUTOPILOT", "AI_EVENT_DRIVEN"] = "TOP_N"
+    pair_selection_mode: Literal["AI_AUTOPILOT", "CUSTOM", "TOP_N"] = "AI_AUTOPILOT"
     selected_pairs: list[str] = []
     top_n_pairs: int
     auto_pair_min_volume: float = 2_000_000.0
@@ -453,6 +453,7 @@ class ScannerSettingsOut(BaseModel):
     autopilot_max_picks: int = 8
     autopilot_auto_adapt_btc: bool = True
     autopilot_event_radar_enabled: bool = False
+    manual_ai_routing: bool = True
     autopilot_triage_model_id: str = ""
     event_radar_poll_seconds: int = 20
     event_price_burst_pct: float = 1.2
@@ -514,7 +515,7 @@ class ScannerSettingsUpdate(BaseModel):
     mexc_max_margin_usdt: Optional[float] = Field(default=None, ge=1.0, le=1000000.0)
     mexc_max_leverage: Optional[int] = Field(default=None, ge=1, le=200)
     auto_scan_enabled: Optional[bool] = None
-    pair_selection_mode: Optional[Literal["TOP_N", "CUSTOM", "AUTO", "AI_AUTOPILOT", "AI_EVENT_DRIVEN"]] = None
+    pair_selection_mode: Optional[Literal["AI_AUTOPILOT", "CUSTOM"]] = None
     selected_pairs: Optional[list[str]] = None
     auto_pair_min_volume: Optional[float] = Field(default=None, ge=0.0)
     auto_use_ai_ranking: Optional[bool] = None
@@ -522,6 +523,7 @@ class ScannerSettingsUpdate(BaseModel):
     autopilot_max_picks: Optional[int] = Field(default=None, ge=1, le=30)
     autopilot_auto_adapt_btc: Optional[bool] = None
     autopilot_event_radar_enabled: Optional[bool] = None
+    manual_ai_routing: Optional[bool] = None
     autopilot_triage_model_id: Optional[str] = Field(default=None, max_length=150)
     event_radar_poll_seconds: Optional[int] = Field(default=None, ge=10, le=120)
     event_price_burst_pct: Optional[float] = Field(default=None, ge=0.3, le=15.0)
@@ -594,6 +596,7 @@ class StrategyCreate(BaseModel):
     prompt_text: str = Field(..., min_length=10, max_length=20000)
     min_rr: float = Field(default=1.5, ge=0.5, le=20.0)
     is_active: bool = True
+    router_enabled: bool = True
 
     @field_validator("name")
     @classmethod
@@ -616,6 +619,7 @@ class StrategyUpdate(BaseModel):
     prompt_text: Optional[str] = Field(default=None, min_length=10, max_length=20000)
     min_rr: Optional[float] = Field(default=None, ge=0.5, le=20.0)
     is_active: Optional[bool] = None
+    router_enabled: Optional[bool] = None
 
     @field_validator("name")
     @classmethod
@@ -641,6 +645,7 @@ class StrategyOut(BaseModel):
     prompt_text: str
     min_rr: float
     is_active: bool
+    router_enabled: bool = True
     is_builtin: bool
     created_at: datetime
     updated_at: datetime

@@ -970,15 +970,6 @@ async def analyze_market_snapshot(
             await client.aclose()
 
 
-PAIR_RANKER_SYSTEM_PROMPT = (
-    "Kamu adalah analis crypto futures yang memilih pair paling layak dipindai untuk setup trading "
-    "intraday (LONG/SHORT) dari daftar kandidat MEXC Futures. Prioritaskan pair dengan peluang setup "
-    "jelas: likuiditas memadai, volatilitas sehat, momentum/struktur berarah, dan funding yang "
-    "mengindikasikan potensi squeeze/reversal. Hindari pair yang tampak sudah pump/dump ekstrem tanpa "
-    "pola, terlalu sempit range-nya, atau bergerak acak. Jawab HANYA JSON valid."
-)
-
-
 CRITIC_SYSTEM_PROMPT = (
     "Kamu adalah Senior Risk Reviewer yang OBJEKTIF dan SEIMBANG untuk Crypto Futures MEXC. "
     "Ingat: tidak ada setup trading yang 100% sempurna di pasar nyata. JANGAN mencari-cari alasan untuk menolak; "
@@ -1140,179 +1131,6 @@ async def critique_trade_setup(
             await client.aclose()
 
 
-def _compact_candidate(c: dict[str, Any]) -> dict[str, Any]:
-    t = c.get("ticker") or {}
-    last = float(t.get("lastPrice") or 0.0)
-    high = float(t.get("high24Price") or 0.0)
-    low = float(t.get("lower24Price") or 0.0)
-    span = high - low
-    return {
-        "symbol": c["symbol"],
-        "rule_score": c.get("auto_score"),
-        "price": last,
-        "change_24h_pct": round(float(t.get("riseFallRate") or 0.0) * 100.0, 2),
-        "range_24h_pct": round(span / last * 100.0, 2) if last > 0 else None,
-        "pos_in_range_pct": round((last - low) / span * 100.0, 1) if span > 0 else None,
-        "funding_rate_pct": round(float(t.get("fundingRate") or 0.0) * 100.0, 4),
-        "volume_24h_usdt_m": round(float(t.get("amount24") or 0.0) / 1e6, 1),
-    }
-
-
-def _recover_picks_from_truncated_json(text: str) -> list[dict[str, Any]]:
-    """Salvage complete `{"symbol": ..., "reason": ...}` objects from truncated JSON output."""
-    decoder = json.JSONDecoder()
-    recovered: list[dict[str, Any]] = []
-    idx = 0
-    n = len(text)
-    while idx < n:
-        pos = text.find("{", idx)
-        if pos == -1:
-            break
-        try:
-            obj, end = decoder.raw_decode(text, pos)
-        except ValueError:
-            idx = pos + 1
-            continue
-        if isinstance(obj, dict) and "symbol" in obj:
-            recovered.append(obj)
-            idx = end
-        else:
-            idx = pos + 1
-    return recovered
-
-
-async def rank_pairs_with_ai(
-    candidates: list[dict[str, Any]],
-    pick_n: int,
-    llm_config: dict[str, str],
-    btc_context: Optional[dict[str, Any]] = None,
-    client: Optional[httpx.AsyncClient] = None,
-    timeout_seconds: Optional[int] = None,
-    max_tokens: Optional[int] = None,
-) -> tuple[list[dict[str, str]], dict[str, Any]]:
-    """Ask the LLM to pick the best `pick_n` pairs among rule-scored candidates.
-
-    Returns ([{"symbol", "reason"}, ...] in ranked order, raw_response). Only symbols present in
-    `candidates` are kept (hallucinated symbols are dropped). Raises RuntimeError on config/API/parse
-    failure so callers can fall back to rule-based ranking.
-    """
-    api_key = llm_config.get("api_key", "").strip()
-    base_url = llm_config.get("base_url", "").strip()
-    model_id = llm_config.get("model_id", "").strip()
-    provider = llm_config.get("provider", "commandcode").strip()
-    api_format = llm_config.get("api_format")
-    if not api_key:
-        raise RuntimeError(f"API Key untuk provider '{provider}' belum diisi.")
-    if not base_url:
-        raise RuntimeError(f"Base URL untuk provider '{provider}' belum diisi.")
-    if not candidates:
-        return [], {}
-
-    allowed = {c["symbol"] for c in candidates}
-    pick_n = max(1, min(int(pick_n), len(candidates)))
-    if btc_context:
-        btc_section = (
-            f"Konteks BTC_USDT (hasil scan Market Mover terakhir, cek 'scanned_at' untuk umurnya): "
-            f"{json.dumps(btc_context, ensure_ascii=False)}\n"
-            f"Gunakan konteks BTC: saat BTC TRENDING utamakan altcoin yang bergerak searah bias BTC; "
-            f"saat RANGING utamakan pair dengan range jelas untuk mean reversion/scalp; saat volatilitas "
-            f"tinggi atau funding ekstrem utamakan pair paling likuid dan hindari yang sudah pump/dump ekstrem.\n"
-        )
-    else:
-        btc_section = "Konteks BTC_USDT tidak tersedia; nilai kandidat murni dari datanya sendiri.\n"
-    user_message = (
-        f"Pilih maksimal {pick_n} pair terbaik (urut dari paling menjanjikan) dari kandidat berikut.\n"
-        f"'rule_score' adalah skor peluang berbasis rumus (0-100) sebagai referensi, bukan keharusan.\n"
-        f"{btc_section}"
-        f"Kembalikan HANYA JSON kompak (tanpa komentar/markdown): "
-        f'{{"picks":[{{"symbol":"<SYMBOL dari kandidat>","reason":"<alasan singkat maks 100 karakter>"}}]}}\n\n'
-        f"KANDIDAT:\n{json.dumps([_compact_candidate(c) for c in candidates], ensure_ascii=False)}"
-    )
-    configured_max = int(max_tokens if max_tokens is not None else settings.llm_max_tokens)
-    needed_max = max(2048, pick_n * 120 + 1024)
-    effective_max_tokens = min(8192, max(configured_max, needed_max))
-    rank_messages = [
-        {"role": "system", "content": PAIR_RANKER_SYSTEM_PROMPT},
-        {"role": "user", "content": user_message},
-    ]
-    endpoint_url, headers, payload_plain, eff_fmt = _build_llm_request(
-        provider=provider,
-        base_url=base_url,
-        api_key=api_key,
-        model_id=model_id,
-        messages=rank_messages,
-        max_tokens=effective_max_tokens,
-        temperature=0.2,
-        api_format=api_format,
-        response_format=None,
-    )
-
-    own_client = False
-    if client is None:
-        client = httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds or settings.llm_timeout_seconds))
-        own_client = True
-    try:
-        if eff_fmt == "anthropic_messages":
-            resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
-        else:
-            _, _, payload_obj, _ = _build_llm_request(
-                provider=provider,
-                base_url=base_url,
-                api_key=api_key,
-                model_id=model_id,
-                messages=rank_messages,
-                max_tokens=effective_max_tokens,
-                temperature=0.2,
-                api_format=api_format,
-                response_format={"type": "json_object"},
-            )
-            resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_obj)
-            if resp.status_code in (400, 422):
-                resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
-        if resp.is_error:
-            raise RuntimeError(f"HTTP {resp.status_code} ({model_id}): {resp.text[:300]}")
-        raw = resp.json()
-        content, reasoning, _ = _extract_choice_fields(raw)
-        text = content or reasoning
-        if not text:
-            raise RuntimeError(f"Model '{model_id}' mengembalikan content kosong untuk ranking pair.")
-        try:
-            parsed = json.loads(_extract_json_content(text))
-        except ValueError as exc:
-            recovered = _recover_picks_from_truncated_json(text)
-            if recovered:
-                log.warning(
-                    "AI pair ranking JSON truncated (%s); recovered %s complete picks.",
-                    exc,
-                    len(recovered),
-                )
-                parsed = {"picks": recovered}
-            else:
-                raise RuntimeError(f"Ranking pair AI bukan JSON valid: {exc}") from exc
-    finally:
-        if own_client:
-            await client.aclose()
-
-    raw_picks = parsed.get("picks") if isinstance(parsed, dict) else parsed
-    if not isinstance(raw_picks, list):
-        raise RuntimeError("Ranking pair AI tidak memuat daftar 'picks'.")
-
-    picks: list[dict[str, str]] = []
-    seen: set[str] = set()
-    for item in raw_picks:
-        sym = str(item.get("symbol") if isinstance(item, dict) else item or "").strip().upper()
-        if sym not in allowed or sym in seen:
-            continue
-        seen.add(sym)
-        reason = str(item.get("reason") or "").strip()[:200] if isinstance(item, dict) else ""
-        picks.append({"symbol": sym, "reason": reason})
-        if len(picks) >= pick_n:
-            break
-    if not picks:
-        raise RuntimeError("Ranking pair AI tidak menghasilkan simbol valid dari kandidat.")
-    return picks, raw
-
-
 AI_AUTOPILOT_TRIAGE_SYSTEM_PROMPT = (
     "Anda adalah AI Hunter & Strategy Router untuk MEXC USDT-M Perpetual Futures.\n"
     "Tugas Anda dalam 1 tahap triage cepat:\n"
@@ -1321,9 +1139,13 @@ AI_AUTOPILOT_TRIAGE_SYSTEM_PROMPT = (
     "3. Petakan SETIAP pair terpilih ke TEPAT 1 strategi paling cocok dari daftar strategi yang tersedia "
     "(agar tidak boros token menjalankan semua strategi di setiap pair).\n"
     "Panduan Routing:\n"
-    "- Tren EMA selaras + ADX >= 20 + dekat EMA21/S&R -> utamakan strategi TREND/PULLBACK.\n"
+    "- Gunakan HANYA strategi yang ada di daftar (baca `desc` & `tf` tiap strategi). Jika pola pair tidak cocok dengan "
+    "strategi mana pun yang tersedia (mis. hanya sweep/range sementara strategi reversal tidak tersedia), LEWATI pair itu, "
+    "jangan dipaksakan ke strategi lain.\n"
+    "- Tren EMA selaras + ADX >= 20 + dekat EMA21/S&R -> utamakan strategi TREND/PULLBACK. Jika tren besar (4H) bersih "
+    "dan pair sedang koreksi ke EMA21-50 sementara 1H choppy, pilih strategi SWING (tf Hour4) bila tersedia.\n"
     "- Kompresi rendah (compression <= 0.55) DENGAN vol_ratio >= 1.0 atau volume spike >= 1.5x dekat S&R -> utamakan strategi BREAKOUT/MOMENTUM (jangan pilih BREAKOUT jika vol_ratio < 0.95).\n"
-    "- Liquidity sweep (swept_low/swept_high=true) atau market RANGING dekat S&R -> utamakan strategi SCALP/MEAN_REVERSION/SWEEP.\n"
+    "- Liquidity sweep (swept_low/swept_high=true) atau market RANGING dekat S&R -> strategi SCALP/MEAN_REVERSION/SWEEP hanya bila tersedia di daftar.\n"
     "- Selaraskan dengan konteks BTC: saat BTC trending kuat, utamakan pair searah bias BTC & RS searah; "
     "saat BTC sedang RANGING/MIXED/tenang, tetap pilih altcoin yang punya momentum/struktur bersih & RS kuat secara independen; "
     "hindari pair choppy (chop14 >= 64 tanpa sweep/squeeze) atau terlalu overextended.\n"
@@ -1397,7 +1219,7 @@ async def triage_and_route_pairs_with_ai(
             "name": str(s.get("name") or "").strip().upper(),
             "style": s.get("trade_style") or "INTRADAY",
             "tf": f"{s.get('htf', '-')}/{s.get('ltf', '-')}",
-            "desc": str(s.get("description") or "")[:120],
+            "desc": str(s.get("description") or "")[:255],
         }
         for s in strategies
         if s.get("name")

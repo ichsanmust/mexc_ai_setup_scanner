@@ -84,7 +84,7 @@ class Settings(BaseSettings):
     mexc_recv_window_ms: int = 10000
 
     # Scanner & Scheduler
-    pair_selection_mode: str = "TOP_N"
+    pair_selection_mode: str = "AI_AUTOPILOT"  # AI_AUTOPILOT (+ Hybrid Event Radar) | CUSTOM (TOP_N = internal CLI/test)
     selected_pairs: str = ""
     top_n_pairs: int = 30
     htf_interval: str = "Min60"
@@ -106,6 +106,8 @@ class Settings(BaseSettings):
     autopilot_pool_size: int = 40  # Stage-1 wide-net pool size for AI_AUTOPILOT mode
     autopilot_max_picks: int = 8  # Stage-2 max routed (pair -> 1 strategy) picks for deep AI analysis
     autopilot_auto_adapt_btc: bool = True  # adapt routing guidance to live BTC Market Mover regime
+    # Mode Pilih Pair Manual: Stage-1 skor (0 token) + 1x triage AI -> tiap pair dianalisa dengan 1 strategi terbaik
+    manual_ai_routing: bool = True
     autopilot_triage_model_id: str = ""  # optional lighter model for Stage-2 triage (empty = active model)
     # Event Radar (AI_EVENT_DRIVEN mode)
     event_radar_poll_seconds: int = 20

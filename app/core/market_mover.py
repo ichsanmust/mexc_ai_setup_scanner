@@ -281,7 +281,7 @@ def _evaluate_style(
         squeeze_note = " Ada kompresi range (potensi breakout)." if comp <= 0.48 else ""
         summary = (
             f"BTC bergerak sideways/ranging (slope {htf_slope:+.2f}%, RSI {ltf_rsi:.1f})."
-            f"{squeeze_note} Cocok untuk mean-reversion di area S/R."
+            f"{squeeze_note} Harga cenderung bolak-balik di antara S/R; breakout baru valid setelah keluar range."
         )
     else:
         summary = (
@@ -300,44 +300,6 @@ def _evaluate_style(
         "ltf": _compact_tf(exec_tf),
         "summary": summary,
     }
-
-
-def build_btc_context_for_ranking(report: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Compact BTC regime summary for AI pair ranking, from a persisted market mover report."""
-    if not isinstance(report, dict):
-        return None
-    btc = report.get("btc") or {}
-    if not btc or not btc.get("overall_regime"):
-        return None
-    advisor = report.get("advisor") or {}
-    suggested = advisor.get("suggested_settings") or {}
-    styles = btc.get("styles") or {}
-    return {
-        "scanned_at": btc.get("scanned_at"),
-        "last_price": btc.get("last_price"),
-        "change_24h_pct": btc.get("change_24h_pct"),
-        "overall_regime": btc.get("overall_regime"),
-        "overall_bias": btc.get("overall_bias"),
-        "volatility_state": btc.get("volatility_state"),
-        "funding_extreme": btc.get("funding_extreme"),
-        "styles": {
-            key: {"regime": (v or {}).get("regime"), "bias": (v or {}).get("bias")}
-            for key, v in styles.items()
-        },
-        "suggested_styles": suggested.get("recommended_styles"),
-    }
-
-
-def load_btc_context_for_ranking(db: Session) -> dict[str, Any] | None:
-    """Load the latest persisted BTC market mover scan (no network call) for AI pair ranking."""
-    row = db.query(AppSetting).filter(AppSetting.key == LATEST_BTC_MOVER_KEY).first()
-    if not row or not row.value:
-        return None
-    try:
-        report = json.loads(row.value)
-    except (ValueError, TypeError):
-        return None
-    return build_btc_context_for_ranking(report)
 
 
 def analyze_btc_market_mover(
@@ -427,272 +389,145 @@ def _classify_strategy_bucket(strat_name: str, trade_style: str | None) -> str:
     return "TREND"
 
 
+def _btc_regime_headline(regime: str, vol_state: str, funding_extreme: bool, comp_ratio: float) -> str:
+    """Factual BTC condition sentence (no strategy recommendation; strategy choice is the router's job)."""
+    if regime in {"TRENDING_UP", "TRENDING_DOWN"}:
+        side = "naik" if regime == "TRENDING_UP" else "turun"
+        text = f"BTC trending {side} ({regime}) — altcoin cenderung ikut arah BTC."
+    elif regime == "RANGING":
+        text = "BTC ranging / sideways" + (" dengan range menyempit (potensi squeeze breakout)." if comp_ratio <= 0.48 else ".")
+    elif regime == "HIGH_VOLATILITY":
+        text = "BTC sangat volatil — risiko spike & stop hunt tinggi."
+    else:
+        text = "BTC transisi / mixed antar timeframe — arah belum jelas."
+    extras = []
+    if vol_state in {"ELEVATED", "EXTREME"}:
+        extras.append(f"volatilitas {vol_state}")
+    if funding_extreme:
+        extras.append("funding ekstrem")
+    if extras:
+        text += f" Waspada: {', '.join(extras)}."
+    return text
+
+
+def build_btc_context_summary(btc_analysis: dict[str, Any]) -> dict[str, Any]:
+    """Compact, fact-only BTC Market Mover summary for scan snapshots and AI triage context."""
+    ltf_intraday = ((btc_analysis.get("styles") or {}).get("INTRADAY") or {}).get("ltf") or {}
+    comp_ratio = float(ltf_intraday.get("compression_ratio") or 0.6)
+    return {
+        "last_price": btc_analysis.get("last_price"),
+        "change_24h_pct": btc_analysis.get("change_24h_pct"),
+        "overall_regime": btc_analysis.get("overall_regime"),
+        "overall_bias": btc_analysis.get("overall_bias"),
+        "volatility_state": btc_analysis.get("volatility_state"),
+        "headline": _btc_regime_headline(
+            str(btc_analysis.get("overall_regime") or "UNKNOWN"),
+            str(btc_analysis.get("volatility_state") or "NORMAL"),
+            bool(btc_analysis.get("funding_extreme", False)),
+            comp_ratio,
+        ),
+    }
+
+
+def _router_fit(bucket: str, regime: str, comp_ratio: float, vol_ratio: float) -> tuple[str, str]:
+    """Estimate how often the router will find this strategy bucket in the current BTC regime (info only)."""
+    trending = regime in {"TRENDING_UP", "TRENDING_DOWN"}
+    squeeze = comp_ratio <= 0.62 or vol_ratio >= 1.2
+    if bucket == "TREND":
+        if trending:
+            return "COCOK", "Tren BTC jelas: pullback searah BTC paling sering muncul."
+        if regime == "RANGING":
+            return "JARANG", "BTC sideways: hanya pair dengan tren independen kuat yang lolos."
+        return "SELEKTIF", "Arah BTC belum jelas: hanya struktur tren paling bersih yang lolos."
+    if bucket == "BREAKOUT":
+        if squeeze or (regime == "RANGING" and comp_ratio <= 0.48):
+            return "COCOK", "Ada kompresi/volume: peluang breakout-retest meningkat."
+        return "SELEKTIF", "Belum ada kompresi berarti: breakout hanya muncul di pair dengan volume spike."
+    if regime == "RANGING":
+        return "SELEKTIF", "Pola range/sweep, tapi replay lama menunjukkan hasil buruk."
+    return "JARANG", "Melawan arus BTC: ditolak Filter Searah BTC."
+
+
 def build_btc_strategy_advisor(
     btc_analysis: dict[str, Any],
     runtime_settings: dict[str, Any],
     db_strategies: list[Strategy] | None = None,
 ) -> dict[str, Any]:
-    """Conclude current scan strategy settings and generate BTC-aligned setting suggestions."""
-    regime = btc_analysis.get("overall_regime", "UNKNOWN")
-    vol_state = btc_analysis.get("volatility_state", "NORMAL")
-    funding_extreme = bool(btc_analysis.get("funding_extreme", False))
-    styles = btc_analysis.get("styles") or {}
-    scalp_info = styles.get("SCALP") or {}
-    intraday_info = styles.get("INTRADAY") or {}
-    swing_info = styles.get("SWING") or {}
+    """Read-only BTC outlook for the Router AI.
 
-    ltf_intraday = intraday_info.get("ltf") or {}
+    Tidak lagi menyarankan/menimpa settingan scan: pemilihan strategi per pair dilakukan Router AI
+    (konteks BTC live + Filter Searah BTC di validator). Advisor hanya menjelaskan strategi mana yang
+    kemungkinan sering/jarang dipilih router pada kondisi BTC saat ini.
+    """
+    regime = str(btc_analysis.get("overall_regime") or "UNKNOWN")
+    vol_state = str(btc_analysis.get("volatility_state") or "NORMAL")
+    ltf_intraday = ((btc_analysis.get("styles") or {}).get("INTRADAY") or {}).get("ltf") or {}
     comp_ratio = float(ltf_intraday.get("compression_ratio") or 0.6)
     vol_ratio = float(ltf_intraday.get("volume_ratio") or 1.0)
-    intraday_atr = float(ltf_intraday.get("atr_pct") or 0.5)
+    headline = _btc_regime_headline(regime, vol_state, bool(btc_analysis.get("funding_extreme", False)), comp_ratio)
 
     active_list = [str(s).strip().upper() for s in (runtime_settings.get("active_strategies") or []) if str(s).strip()]
-    curr_risk = str(runtime_settings.get("risk_profile") or "CONSERVATIVE").upper()
-    curr_conf = int(runtime_settings.get("min_confidence") or 75)
-    curr_min_atr = float(runtime_settings.get("min_atr_pct") or 0.25)
-    curr_max_atr = float(runtime_settings.get("max_atr_pct") or 8.0)
-    curr_interval = int(runtime_settings.get("scan_interval_minutes") or 15)
-    curr_top_n = int(runtime_settings.get("top_n_pairs") or 30)
+    mode = str(runtime_settings.get("pair_selection_mode") or "AI_AUTOPILOT").upper()
+    manual_routing = bool(runtime_settings.get("manual_ai_routing", True))
+    uses_router = mode != "CUSTOM" or manual_routing
+    if mode == "CUSTOM":
+        mode_label = f"Pair Manual ({len(runtime_settings.get('selected_pairs') or [])} pair, Routing AI {'ON' if manual_routing else 'OFF'})"
+    else:
+        mode_label = "AI Hunter + Autopilot" + (" + Event Radar" if runtime_settings.get("autopilot_event_radar_enabled") else "")
 
-    # Determine ideal regime posture
-    recommended_buckets: set[str] = set()
-    recommended_styles: list[str] = []
-    suggested_risk = "CONSERVATIVE"
-    suggested_conf = 75
-    suggested_min_atr = 0.25
-    suggested_max_atr = 8.0
-    suggested_interval = curr_interval
+    strategies: list[dict[str, Any]] = []
+    router_names: list[str] = []
+    for row in db_strategies or []:
+        s_name = row.name.strip().upper()
+        active = s_name in active_list
+        router_flag = getattr(row, "router_enabled", None)
+        router_enabled = True if router_flag is None else bool(router_flag)
+        bucket = _classify_strategy_bucket(s_name, row.trade_style)
+        if not active:
+            fit, note = "NONAKTIF", "Tidak dicentang di Active Strategies."
+        elif not router_enabled:
+            fit, note = "NON_ROUTER", "Tidak dipilih Router AI; hanya jalan di Pair Manual tanpa routing."
+        else:
+            fit, note = _router_fit(bucket, regime, comp_ratio, vol_ratio)
+            router_names.append(s_name)
+        strategies.append(
+            {
+                "name": s_name,
+                "display_name": row.display_name,
+                "trade_style": row.trade_style or bucket,
+                "active": active,
+                "router_enabled": router_enabled,
+                "fit": fit,
+                "note": note,
+            }
+        )
 
-    if regime in {"TRENDING_UP", "TRENDING_DOWN"}:
-        recommended_buckets.add("TREND")
-        recommended_styles.append("INTRADAY")
-        if swing_info.get("regime") == regime:
-            recommended_styles.append("SWING")
-        if comp_ratio <= 0.62 or vol_ratio >= 1.2:
-            recommended_buckets.add("BREAKOUT")
-        suggested_risk = "MODERATE" if (vol_state == "NORMAL" and not funding_extreme) else "CONSERVATIVE"
-        suggested_conf = 75 if vol_state == "NORMAL" else 80
-        suggested_min_atr = 0.25
-        suggested_max_atr = 8.0
-        suggested_interval = 15
-        regime_headline = (
-            f"BTC sedang {regime.replace('_', ' ')} — market mover searah. "
-            "Strategi Trend Pullback & Breakout searah tren paling efektif."
-        )
-    elif regime == "RANGING":
-        recommended_buckets.add("SCALP")
-        recommended_styles.append("SCALP")
-        if comp_ratio <= 0.48:
-            recommended_buckets.add("BREAKOUT")
-            recommended_styles.append("INTRADAY")
-        suggested_risk = "CONSERVATIVE" if vol_state in {"ELEVATED", "EXTREME"} else "MODERATE"
-        suggested_conf = 78
-        suggested_min_atr = 0.20 if vol_state == "LOW" else 0.25
-        suggested_max_atr = 7.0
-        suggested_interval = 10 if curr_interval > 15 else curr_interval
-        regime_headline = (
-            "BTC sedang RANGING / sideways — peluang terbaik ada di Scalp / Mean Reversion pada area S/R"
-            + (" (waspadai squeeze breakout)." if comp_ratio <= 0.48 else ".")
-        )
-    elif regime == "HIGH_VOLATILITY" or vol_state == "EXTREME" or funding_extreme:
-        recommended_buckets.add("TREND")
-        recommended_styles.append("INTRADAY")
-        suggested_risk = "CONSERVATIVE"
-        suggested_conf = 82
-        suggested_min_atr = 0.35
-        suggested_max_atr = 10.0
-        suggested_interval = 15
-        regime_headline = (
-            "BTC dalam kondisi volatilitas tinggi / funding ekstrem — "
-            "gunakan mode CONSERVATIVE, Min Confidence tinggi, dan hindari over-trading."
+    if uses_router:
+        good = [s["name"] for s in strategies if s["fit"] == "COCOK"]
+        if good:
+            outlook = f"Router AI kemungkinan paling sering memilih: {', '.join(good)}."
+        elif router_names:
+            outlook = "Kondisi BTC kurang ideal untuk strategi router: wajar jika banyak pair di-skip dan setup sedikit."
+        else:
+            outlook = "Tidak ada strategi aktif yang boleh dipilih Router AI; router memakai semua strategi aktif."
+        conclusion = (
+            f"Mode {mode_label}. Strategi untuk Router AI: {', '.join(router_names) or '-'}. "
+            "Strategi dipilih otomatis per pair sesuai konteks BTC live; setup melawan BTC HTF ditolak validator. "
+            + outlook
         )
     else:
-        # MIXED / UNKNOWN
-        recommended_buckets.update({"TREND", "SCALP"})
-        recommended_styles.extend(["SCALP", "INTRADAY"])
-        suggested_risk = "CONSERVATIVE"
-        suggested_conf = 78
-        suggested_min_atr = 0.20 if vol_state == "LOW" else 0.25
-        suggested_max_atr = 8.0
-        suggested_interval = 15
-        regime_headline = (
-            "BTC sedang transisi / mixed antar timeframe — "
-            "gunakan filter CONSERVATIVE dan pilih setup dengan konfirmasi S/R & volume jelas."
+        conclusion = (
+            f"Mode {mode_label}: semua strategi aktif ({', '.join(active_list) or '-'}) dijalankan di setiap pair "
+            "tanpa routing. Gunakan untuk riset; kondisi BTC tetap disaring Filter Searah BTC di validator."
         )
-
-    if vol_state == "LOW" and intraday_atr > 0:
-        suggested_min_atr = min(suggested_min_atr, 0.18)
-
-    # Evaluate every strategy registered in DB (or fallback to active_list)
-    strat_recs: list[dict[str, Any]] = []
-    suggested_active_strategies: list[str] = []
-
-    if db_strategies:
-        for row in db_strategies:
-            s_name = row.name.strip().upper()
-            bucket = _classify_strategy_bucket(s_name, row.trade_style)
-            should_be_active = bucket in recommended_buckets
-            is_currently_active = s_name in active_list
-            if should_be_active:
-                suggested_active_strategies.append(s_name)
-
-            if should_be_active and is_currently_active:
-                action = "PERTAHANKAN"
-                reason = f"Selaras dengan kondisi BTC ({regime})."
-            elif should_be_active and not is_currently_active:
-                action = "AKTIFKAN"
-                reason = f"Direkomendasikan aktif karena BTC sedang {regime}."
-            elif not should_be_active and is_currently_active:
-                action = "NONAKTIFKAN_SEMENTARA"
-                reason = (
-                    f"Kurang ideal saat BTC {regime} "
-                    f"(risiko whipsaw/counter-trend untuk tipe {row.trade_style or bucket})."
-                )
-            else:
-                action = "TETAP_NONAKTIF"
-                reason = f"Belum diperlukan pada regime BTC {regime}."
-
-            strat_recs.append(
-                {
-                    "name": s_name,
-                    "display_name": row.display_name,
-                    "trade_style": row.trade_style or bucket,
-                    "holding_period": row.holding_period or "-",
-                    "currently_active": is_currently_active,
-                    "recommended_active": should_be_active,
-                    "action": action,
-                    "reason": reason,
-                }
-            )
-    else:
-        suggested_active_strategies = list(active_list)
-
-    # Guarantee at least 1 active strategy in suggestion
-    if not suggested_active_strategies and db_strategies:
-        first_name = db_strategies[0].name.strip().upper()
-        suggested_active_strategies = [first_name]
-        for rec in strat_recs:
-            if rec["name"] == first_name:
-                rec["recommended_active"] = True
-                rec["action"] = "PERTAHANKAN" if rec["currently_active"] else "AKTIFKAN"
-
-    # Build diffs between current settings and suggested settings
-    diffs: list[dict[str, Any]] = []
-    if set(active_list) != set(suggested_active_strategies):
-        diffs.append(
-            {
-                "field": "active_strategies",
-                "label": "Strategi Aktif",
-                "current": ", ".join(active_list) or "-",
-                "suggested": ", ".join(suggested_active_strategies),
-                "reason": regime_headline,
-            }
-        )
-    if curr_risk != suggested_risk:
-        diffs.append(
-            {
-                "field": "risk_profile",
-                "label": "Risk Profile",
-                "current": curr_risk,
-                "suggested": suggested_risk,
-                "reason": (
-                    "Lebih aman menghadapi volatilitas/transisi BTC."
-                    if suggested_risk == "CONSERVATIVE"
-                    else "Tren BTC cukup bersih untuk toleransi pullback moderat."
-                ),
-            }
-        )
-    if curr_conf != suggested_conf:
-        diffs.append(
-            {
-                "field": "min_confidence",
-                "label": "Min Confidence (%)",
-                "current": curr_conf,
-                "suggested": suggested_conf,
-                "reason": "Menjaga kualitas sinyal sesuai tingkat kejelasan struktur BTC.",
-            }
-        )
-    if round(curr_min_atr, 2) != round(suggested_min_atr, 2):
-        diffs.append(
-            {
-                "field": "min_atr_pct",
-                "label": "Min ATR (%)",
-                "current": curr_min_atr,
-                "suggested": suggested_min_atr,
-                "reason": (
-                    "Turunkan batas ATR agar pair likuid tetap lolos saat market sepi."
-                    if suggested_min_atr < curr_min_atr
-                    else "Naikkan batas ATR minimum untuk menghindari pair stagnan saat BTC volatil."
-                ),
-            }
-        )
-    if round(curr_max_atr, 2) != round(suggested_max_atr, 2):
-        diffs.append(
-            {
-                "field": "max_atr_pct",
-                "label": "Max ATR (%)",
-                "current": curr_max_atr,
-                "suggested": suggested_max_atr,
-                "reason": "Menyesuaikan toleransi volatilitas ekstrem.",
-            }
-        )
-    if curr_interval != suggested_interval:
-        diffs.append(
-            {
-                "field": "scan_interval_minutes",
-                "label": "Interval Scan (Menit)",
-                "current": curr_interval,
-                "suggested": suggested_interval,
-                "reason": "Menyesuaikan frekuensi scan dengan fokus Scalp/Intraday.",
-            }
-        )
-
-    alignment = "SELARAS" if not diffs else ("PERLU_PENYESUAIAN" if len(diffs) <= 2 else "KURANG_OPTIMAL")
-    current_conclusion = (
-        f"Run scan saat ini memakai strategi [{', '.join(active_list) or '-'}], "
-        f"Risk Profile {curr_risk}, Min Confidence {curr_conf}%, "
-        f"ATR {curr_min_atr}%–{curr_max_atr}%, Top {curr_top_n} pair (interval {curr_interval}m). "
-        + (
-            "Settingan sudah selaras dengan kondisi BTC_USDT saat ini."
-            if not diffs
-            else f"Terdapat {len(diffs)} penyesuaian yang disarankan agar selaras dengan kondisi BTC_USDT."
-        )
-    )
-
-    patch_payload: dict[str, Any] = {
-        "active_strategies": suggested_active_strategies,
-        "risk_profile": suggested_risk,
-        "min_confidence": suggested_conf,
-        "min_atr_pct": suggested_min_atr,
-        "max_atr_pct": suggested_max_atr,
-        "scan_interval_minutes": suggested_interval,
-    }
 
     return {
-        "alignment": alignment,
-        "current_summary": {
-            "active_strategies": active_list,
-            "risk_profile": curr_risk,
-            "min_confidence": curr_conf,
-            "min_atr_pct": curr_min_atr,
-            "max_atr_pct": curr_max_atr,
-            "top_n_pairs": curr_top_n,
-            "scan_interval_minutes": curr_interval,
-            "conclusion": current_conclusion,
-        },
-        "suggested_settings": {
-            "headline": regime_headline,
-            "recommended_styles": recommended_styles,
-            "active_strategies": suggested_active_strategies,
-            "risk_profile": suggested_risk,
-            "min_confidence": suggested_conf,
-            "min_atr_pct": suggested_min_atr,
-            "max_atr_pct": suggested_max_atr,
-            "scan_interval_minutes": suggested_interval,
-            "strategy_recommendations": strat_recs,
-            "diffs": diffs,
-            "patch_payload": patch_payload,
-        },
+        "headline": headline,
+        "uses_router": uses_router,
+        "mode_label": mode_label,
+        "conclusion": conclusion,
+        "router_strategies": router_names,
+        "strategies": strategies,
     }
 
 
@@ -707,14 +542,14 @@ def save_latest_btc_market_mover(db: Session, report: dict[str, Any]) -> None:
             AppSetting(
                 key=LATEST_BTC_MOVER_KEY,
                 value=raw,
-                description="Hasil scan BTC_USDT Market Mover & sugesti settingan terbaru",
+                description="Hasil scan BTC_USDT Market Mover & outlook Router AI terbaru",
             )
         )
     db.commit()
 
 
 def load_latest_btc_market_mover(db: Session) -> Optional[dict[str, Any]]:
-    """Load latest persisted BTC Market Mover report and refresh advisor against current settings."""
+    """Load latest persisted BTC Market Mover report and refresh the router outlook against current settings."""
     row = db.query(AppSetting).filter(AppSetting.key == LATEST_BTC_MOVER_KEY).first()
     if not row or not row.value:
         return None
@@ -735,7 +570,7 @@ async def scan_btc_market_mover(
     db: Session,
     rt_cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Fetch live BTC_USDT multi-timeframe data from MEXC and produce Market Mover + Advisor report."""
+    """Fetch live BTC_USDT multi-timeframe data from MEXC and produce Market Mover + Router outlook report."""
     cfg = rt_cfg or resolve_runtime_settings(db)
     async with MexcPublicClient(
         base_url=cfg["mexc_base_url"],

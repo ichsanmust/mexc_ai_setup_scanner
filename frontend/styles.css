@@ -3213,7 +3213,7 @@ tr.active-model-row { background: #f0fdf4; }
   line-height: 1.45;
   resize: vertical;
 }
-.strategy-active-check-wrap { padding-bottom: 7px; }
+.strategy-active-check-wrap { padding-bottom: 7px; display: flex; flex-direction: column; gap: 4px; }
 .strategy-form-actions {
   display: flex;
   justify-content: flex-end;
@@ -3408,6 +3408,14 @@ code {
   border-color: #fecaca;
   background: #fef2f2;
   color: #991b1b;
+}
+.btc-strat-chip.rec-mid {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+}
+.btc-strat-chip.rec-muted {
+  opacity: 0.65;
 }
 @media (max-width: 859px) {
   .btc-mover-styles-grid,
@@ -5007,6 +5015,11 @@ html[data-theme="dark"] .btc-strat-chip.rec-off {
   background: rgba(244, 63, 94, 0.14);
   border-color: rgba(244, 63, 94, 0.42);
   color: #fb7185;
+}
+html[data-theme="dark"] .btc-strat-chip.rec-mid {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: #fbbf24;
 }
 html[data-theme="dark"] .bep-suggest-banner {
   background: rgba(245, 158, 11, 0.14);
