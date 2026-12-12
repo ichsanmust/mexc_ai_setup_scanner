@@ -1,0 +1,12 @@
+{
+  "name": "SWING_TREND_PULLBACK",
+  "display_name": "Swing Trend Following Pullback",
+  "description": "Swing 4H/1H: tren 4H bersih (EMA aligned, ADX>=20, chop<58) + pullback sehat ke EMA21-50 4H dengan rejection 1H. Pilih untuk pair tren besar searah BTC yang sedang koreksi (bukan 1H choppy). R:R 2.5.",
+  "trade_style": "SWING",
+  "holding_period": "2 - 5 Hari",
+  "suggested_htf": "Hour4",
+  "suggested_ltf": "Min60",
+  "suggested_kline_limit": 250,
+  "suggested_expiry_hours": 24,
+  "min_rr": 2.5
+}

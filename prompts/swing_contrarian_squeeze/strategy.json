@@ -1,0 +1,12 @@
+{
+  "name": "SWING_CONTRARIAN_SQUEEZE",
+  "display_name": "Swing Contrarian Squeeze",
+  "description": "Swing contrarian menangkap short/long squeeze di area S/R utama saat funding rate ekstrem berlawanan arah, OI tinggi, dan muncul konfirmasi reversal LTF serta momentum RSI.",
+  "trade_style": "SWING",
+  "holding_period": "1 - 4 Hari",
+  "suggested_htf": "Hour4",
+  "suggested_ltf": "Min60",
+  "suggested_kline_limit": 250,
+  "suggested_expiry_hours": 24,
+  "min_rr": 2.5
+}

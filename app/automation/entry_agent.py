@@ -19,7 +19,7 @@ from ..ai.analyzer import (
     _is_llm_body_error,
     _post_llm_with_temp_fallback,
 )
-from ..config import PROMPTS_DIR
+from ..config import AI_AUTOMATION_PROMPTS_DIR
 from ..core.market_mover import LATEST_BTC_MOVER_KEY
 from ..core.agent_activity import emit_agent_event
 from ..core.runtime_settings import resolve_runtime_settings
@@ -37,13 +37,13 @@ from .setup_sync import sync_setup_skipped_by_ai
 
 log = logging.getLogger(__name__)
 
-ENTRY_APPROVAL_PROMPT_FILE = PROMPTS_DIR / "automation_entry_approval.txt"
+ENTRY_APPROVAL_PROMPT_FILE = AI_AUTOMATION_PROMPTS_DIR / "entry_approval.txt"
 
 _FALLBACK_SYSTEM_PROMPT = (
     "You are a disciplined crypto futures Entry Approval Agent. "
     "Evaluate the setup against macro BTC context, active portfolio exposure, and recent trades. "
-    'Return strict JSON only: {"decision":"OPEN_ORDER|SKIP","confidence":0-100,'
-    '"position_size_multiplier":0.5-1.0,"reasoning":"...","key_risks":["..."]}.'
+    'Return strict JSON only: {"decision":"OPEN_ORDER|SKIP","entry_type":"LIMIT|MARKET","confidence":0-100,'
+    '"reasoning":"...","key_risks":["..."]}.'
 )
 
 
@@ -77,7 +77,7 @@ class EntryAgentDecision:
 
 
 def load_entry_approval_prompt() -> str:
-    """Load system prompt from prompts/automation_entry_approval.txt with safe fallback."""
+    """Load system prompt from prompts/ai_automation/entry_approval.txt with safe fallback."""
     try:
         if ENTRY_APPROVAL_PROMPT_FILE.exists():
             txt = ENTRY_APPROVAL_PROMPT_FILE.read_text(encoding="utf-8").strip()
@@ -101,7 +101,6 @@ def _build_entry_agent_response_format() -> dict[str, Any]:
                     "decision": {"type": "string", "enum": ["OPEN_ORDER", "SKIP"]},
                     "entry_type": {"type": "string", "enum": ["LIMIT", "MARKET"]},
                     "confidence": {"type": "number"},
-                    "position_size_multiplier": {"type": "number"},
                     "reasoning": {"type": "string"},
                     "key_risks": {
                         "type": "array",
@@ -112,12 +111,66 @@ def _build_entry_agent_response_format() -> dict[str, Any]:
                     "decision",
                     "entry_type",
                     "confidence",
-                    "position_size_multiplier",
                     "reasoning",
                     "key_risks",
                 ],
             },
         },
+    }
+
+
+def deterministic_entry_size_multiplier(consecutive_losses: int, reduce_after: int, streak_mult: float) -> float:
+    """Position size multiplier decided by code only (the LLM no longer sizes positions).
+
+    Losing-streak reduction applies only when the user-configured threshold is reached; otherwise full size (1.0).
+    Paper data (34 closed approvals): LLM multipliers had no correlation with outcome (r ≈ 0.01).
+    """
+    reduce_after = max(0, int(reduce_after or 0))
+    mult = round(max(0.5, min(1.0, float(streak_mult))), 2)
+    if reduce_after > 0 and mult < 1.0 and int(consecutive_losses or 0) >= reduce_after:
+        return clamp_position_size_multiplier(mult)
+    return 1.0
+
+
+def _collect_strategy_track_record(db: Session, strategy: str, direction: str, limit: int = 200) -> dict[str, Any]:
+    """Closed paper results for this strategy (all directions and same direction), as context for the agent."""
+    rows = (
+        db.query(PaperPosition, TradeSetup.strategy_used)
+        .join(TradeSetup, TradeSetup.id == PaperPosition.setup_id)
+        .filter(PaperPosition.status == "CLOSED", TradeSetup.strategy_used == strategy)
+        .order_by(PaperPosition.closed_at.desc(), PaperPosition.id.desc())
+        .limit(max(1, int(limit)))
+        .all()
+    )
+
+    def _stats(items: list[PaperPosition]) -> dict[str, Any]:
+        n = len(items)
+        if n == 0:
+            return {"closed_trades": 0, "win_rate_pct": None, "avg_r": None}
+        wins = 0
+        r_sum = 0.0
+        r_count = 0
+        for p in items:
+            pnl = float(p.realized_pnl_usdt or 0.0)
+            if pnl > 0:
+                wins += 1
+            risk = float(p.risk_usdt or 0.0)
+            if risk > 0:
+                r_sum += pnl / risk
+                r_count += 1
+        return {
+            "closed_trades": n,
+            "win_rate_pct": round(100.0 * wins / n, 1),
+            "avg_r": round(r_sum / r_count, 3) if r_count else None,
+        }
+
+    dir_u = str(direction or "").upper()
+    all_items = [r[0] for r in rows]
+    same_items = [p for p in all_items if str(p.direction or "").upper() == dir_u]
+    return {
+        "strategy": strategy,
+        **_stats(all_items),
+        "same_direction": {"direction": dir_u, **_stats(same_items)},
     }
 
 
@@ -219,6 +272,7 @@ def _build_entry_input_snapshot(
     *,
     losing_streak_reduce_after: int = 3,
     losing_streak_size_multiplier: float = 0.60,
+    track_record: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     direction = str(setup_payload.get("direction") or "LONG").upper()
     same_dir_used = portfolio.long_count if direction == "LONG" else portfolio.short_count
@@ -254,6 +308,7 @@ def _build_entry_input_snapshot(
         "setup": setup_payload,
         "macro_context": macro_context,
         "portfolio": pf_dict,
+        "strategy_track_record": track_record or {},
         "recent_trades": recent_trades,
     }
 
@@ -361,6 +416,9 @@ async def evaluate_entry_with_ai(
     eff_trades = recent_trades if recent_trades is not None else _collect_recent_trades(db, eff_cfg.mode)
     streak_reduce_after = get_losing_streak_reduce_after(db)
     streak_size_mult = get_losing_streak_size_multiplier(db)
+    track_record = _collect_strategy_track_record(
+        db, str(setup_payload.get("strategy_used") or ""), str(setup_payload.get("direction") or "")
+    )
     input_snapshot = _build_entry_input_snapshot(
         setup_payload,
         portfolio,
@@ -369,6 +427,7 @@ async def evaluate_entry_with_ai(
         eff_trades,
         losing_streak_reduce_after=streak_reduce_after,
         losing_streak_size_multiplier=streak_size_mult,
+        track_record=track_record,
     )
 
     api_key = (llm_cfg.get("api_key") or "").strip()
@@ -488,15 +547,10 @@ async def evaluate_entry_with_ai(
             model_used=model_id,
             input_snapshot=input_snapshot,
         )
-        # Enforce user-configured losing-streak size multiplier deterministically when active
-        if (
-            dec.decision == "OPEN_ORDER"
-            and streak_reduce_after > 0
-            and streak_size_mult < 1.0
-            and int(portfolio.consecutive_losses or 0) >= streak_reduce_after
-            and dec.position_size_multiplier > streak_size_mult
-        ):
-            dec.position_size_multiplier = clamp_position_size_multiplier(streak_size_mult)
+        # Size is decided by code (the LLM no longer returns position_size_multiplier).
+        dec.position_size_multiplier = deterministic_entry_size_multiplier(
+            portfolio.consecutive_losses, streak_reduce_after, streak_size_mult
+        )
         return dec
     except Exception as exc:
         err_str = str(exc)[:250]

@@ -121,14 +121,14 @@ def test_router_strategies_falls_back_to_all_when_everything_disabled():
 
 
 # ---------------- P7: prompt files ----------------
-def _prompt(fn: str) -> str:
-    p = ROOT / "prompts" / fn
-    return json.loads(p.read_text())["prompt_text"] if fn.endswith(".json") else p.read_text()
+def _prompt(folder: str) -> str:
+    """Prompt text of prompts/<strategy>/prompt.txt (folder = lowercase strategy name)."""
+    return (ROOT / "prompts" / folder / "prompt.txt").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(
     "fn",
-    ["trend_pullback.txt", "breakout_momentum.txt", "intraday_breakout_retest.json", "swing_trend_pullback.json"],
+    ["trend_pullback", "breakout_momentum", "intraday_breakout_retest", "swing_trend_pullback"],
 )
 def test_router_prompts_contain_system_rules(fn):
     text = _prompt(fn)
@@ -136,7 +136,7 @@ def test_router_prompts_contain_system_rules(fn):
     assert "Filter Searah BTC" in text and "Batas TP" in text
 
 
-@pytest.mark.parametrize("fn", ["breakout_momentum.txt", "intraday_breakout_retest.json"])
+@pytest.mark.parametrize("fn", ["breakout_momentum", "intraday_breakout_retest"])
 def test_breakout_prompts_use_rsi_exhaustion_not_dss(fn):
     text = _prompt(fn)
     assert "ltf_15m.dss > 70" not in text
@@ -147,10 +147,10 @@ def test_init_sql_strategy_prompts_match_prompt_files():
     """init_database.sql harus sinkron dengan prompts/ (fresh install = prompt terbaru)."""
     sql = (ROOT / "init_database.sql").read_text()
     files = {
-        "TREND_PULLBACK": "trend_pullback.txt",
-        "BREAKOUT_MOMENTUM": "breakout_momentum.txt",
-        "INTRADAY_BREAKOUT_RETEST": "intraday_breakout_retest.json",
-        "SWING_TREND_PULLBACK": "swing_trend_pullback.json",
+        "TREND_PULLBACK": "trend_pullback",
+        "BREAKOUT_MOMENTUM": "breakout_momentum",
+        "INTRADAY_BREAKOUT_RETEST": "intraday_breakout_retest",
+        "SWING_TREND_PULLBACK": "swing_trend_pullback",
     }
     for name, fn in files.items():
         expected = _prompt(fn).rstrip("\n").replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n")

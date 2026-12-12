@@ -1,0 +1,12 @@
+{
+  "name": "SCALP_LIQUIDITY_SWEEP_REVERSAL",
+  "display_name": "Scalping Liquidity Sweep (With-Trend)",
+  "description": "Scalping liquidity sweep di Min15/Min60 searah tren HTF (atau range datar) dengan wick >= 45%, volume >= 1.35x, buffer SL 1.2x-1.5x ATR, selaras bias BTC, dan min R:R 1.8.",
+  "trade_style": "SCALP",
+  "holding_period": "1 - 4 Jam (Scalp)",
+  "suggested_htf": "Min60",
+  "suggested_ltf": "Min15",
+  "suggested_kline_limit": 250,
+  "suggested_expiry_hours": 6,
+  "min_rr": 1.8
+}

@@ -113,7 +113,9 @@ def _make_setup(db, now: datetime, symbol="SOL_USDT", decision="LONG") -> TradeS
 def test_load_entry_approval_prompt_reads_file():
     prompt = load_entry_approval_prompt()
     assert "OPEN_ORDER" in prompt
-    assert "position_size_multiplier" in prompt
+    # Size is decided by code now: the prompt must not ask the LLM for position_size_multiplier
+    assert "position_size_multiplier" not in prompt
+    assert "strategy_track_record" in prompt
 
 
 @pytest.mark.asyncio
@@ -240,7 +242,8 @@ async def test_approve_and_route_setup_skip_open_and_risk_reject(db_session):
     assert out_ok.paper_position_id is not None
     pos = db.get(PaperPosition, out_ok.paper_position_id)
     assert pos is not None
-    assert float(pos.risk_usdt) == pytest.approx(7.0)  # 1% of 1000 * 0.7 multiplier
+    # LLM multiplier (0.7) is ignored; without losing-streak reduction the size is full (1% of 1000)
+    assert float(pos.risk_usdt) == pytest.approx(10.0)
 
     # 3. AI returns OPEN_ORDER while Kill Switch is active -> HardRiskEngine MUST reject!
     set_kill_switch(db, active=True, reason="Manual emergency pause")

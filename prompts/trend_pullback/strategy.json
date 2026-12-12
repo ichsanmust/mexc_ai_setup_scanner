@@ -1,0 +1,13 @@
+{
+  "name": "TREND_PULLBACK",
+  "display_name": "Trend Pullback (Intraday)",
+  "description": "Intraday 1H/15m: tren 1H EMA aligned (ADX>=20) + pullback terkendali ke EMA21/50, VWAP, atau flip zone; entry LIMIT di zona pullback. Pilih untuk pair trending searah BTC HTF. R:R 1.8-2.0.",
+  "trade_style": "INTRADAY",
+  "holding_period": "4 - 24 Jam (Intraday)",
+  "suggested_htf": "Min60",
+  "suggested_ltf": "Min15",
+  "suggested_kline_limit": 250,
+  "suggested_expiry_hours": 12,
+  "min_rr": 1.8,
+  "seed_on_startup": true
+}

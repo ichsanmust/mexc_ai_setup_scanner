@@ -498,7 +498,8 @@ async def test_profit_anti_over_partial_guardrail_protects_upside_without_btc_sh
         now=now - timedelta(minutes=60),
     )
 
-    # 1. Early PARTIAL_CLOSE at +30% TP (1.03) without BTC_SHOCK -> downgraded to MOVE_SL to BEP (size stays 100%!)
+    # 1. Early PARTIAL_CLOSE at +30% TP (1.03) without BTC_SHOCK -> HOLD (size stays 100%, SL stays at the
+    #    initial level: no SL->BEP redirect any more, replay shows BEP lowers results)
     res_early = await manage_paper_position(
         db,
         pos.id,
@@ -521,10 +522,10 @@ async def test_profit_anti_over_partial_guardrail_protects_upside_without_btc_sh
         now=now,
     )
     db.refresh(pos)
-    assert res_early["decision"]["action"] == "MOVE_SL"
+    assert res_early["decision"]["action"] == "HOLD"
     assert "Guardrail Anti-Over-Partial" in res_early["decision"]["reasoning"]
     assert float(pos.remaining_qty) == pytest.approx(float(pos.initial_qty))
-    assert float(pos.stop_loss) == pytest.approx(round(float(pos.avg_entry_price) * 1.001, 8))
+    assert float(pos.stop_loss) == pytest.approx(0.95)
 
     # 2. At +60% TP (1.06), oversized PARTIAL_CLOSE 70% without BTC_SHOCK -> clamped to 50%
     res_clamped = await manage_paper_position(

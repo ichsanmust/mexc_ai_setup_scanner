@@ -21,11 +21,23 @@ STRATEGY_MIN_RR: dict[str, float] = {
     "MEAN_REVERSION_SCALP": 1.5,
 }
 
-STRATEGY_PROMPT_FILES: dict[str, str] = {
-    "TREND_PULLBACK": "trend_pullback.txt",
-    "BREAKOUT_MOMENTUM": "breakout_momentum.txt",
-    "MEAN_REVERSION_SCALP": "mean_reversion_scalp.txt",
-}
+# Prompt layout (see prompts/README.md):
+#   prompts/<strategy_lower>/strategy.json  -> metadata (name, display_name, trade_style, min_rr, ...)
+#   prompts/<strategy_lower>/prompt.txt     -> system prompt text
+#   prompts/ai_automation/entry_approval.txt, position_manager.txt -> automation agent prompts
+AI_AUTOMATION_PROMPTS_DIR = PROMPTS_DIR / "ai_automation"
+STRATEGY_META_FILENAME = "strategy.json"
+STRATEGY_PROMPT_FILENAME = "prompt.txt"
+
+
+def strategy_prompt_dir(name: str) -> Path:
+    """Folder holding a strategy's metadata and prompt (folder name = lowercase strategy name)."""
+    return PROMPTS_DIR / str(name or "").strip().lower()
+
+
+def iter_strategy_prompt_dirs() -> list[Path]:
+    """All strategy folders under prompts/ that contain a strategy.json, sorted by folder name."""
+    return sorted(p.parent for p in PROMPTS_DIR.glob(f"*/{STRATEGY_META_FILENAME}"))
 
 DEFAULT_COMMANDCODE_BASE_URL = "https://api.commandcode.ai/provider/v1/chat/completions"
 DEFAULT_COMMANDCODE_MESSAGES_URL = "https://api.commandcode.ai/provider/v1/messages"

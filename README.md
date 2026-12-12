@@ -11,7 +11,7 @@ Aplikasi lokal berbasis Python untuk memindai peluang trading **Crypto Futures d
 - **Per-Strategy Timeframe, Candles & Expiry:** Setiap strategi aktif (baik 1 maupun multi-strategi) otomatis memakai `suggested_htf`, `suggested_ltf`, `suggested_kline_limit`, dan `suggested_expiry_hours` masing-masing dari tabel `strategies` (penarikan kline MEXC terdeduplikasi per `(symbol, interval)` agar hemat request). Pre-filter `Min/Max ATR (%)` memakai baseline `Min15` yang otomatis diskalakan `√(interval/15m)` sesuai LTF strategi.
 - **Strategy Registry di MySQL (`strategies`):**
   - Menyimpan nama/kode strategi (bisa diedit mis. akhiran `_SWING`, `_INTRADAY`, `_SCALP`), tipe trading (`trade_style`), estimasi lama trade (`holding_period`), konfigurasi scan per strategi (`suggested_htf`, `suggested_ltf`, `suggested_kline_limit`, `suggested_expiry_hours`), minimum R:R (`min_rr`), toggle aktif/nonaktif (`is_active`), dan isi `prompt_text` (dapat disinkronkan aman dari `prompts/` lewat `POST /api/strategies/sync-prompts` tanpa menimpa kustomisasi kecuali `?force=true`).
-  - Bawaan awal (auto-seeded dari `prompts/*.txt`):
+  - Bawaan awal (auto-seeded dari `prompts/<strategy>/strategy.json` yang ber-flag `seed_on_startup`):
     - `TREND_PULLBACK` (`INTRADAY`, 4–24 Jam, HTF `Min60` / LTF `Min15`, min R:R `1.8`)
     - `BREAKOUT_MOMENTUM` (`INTRADAY_SWING`, 4–48 Jam, HTF `Min60` / LTF `Min15`, min R:R `2.0`)
     - `MEAN_REVERSION_SCALP` (`SCALP`, 1–6 Jam, HTF `Min30` / LTF `Min5`, min R:R `1.5`)
@@ -111,11 +111,11 @@ Semua peran berikut default memakai **Active Model**, atau dapat di-override **b
 
 | No | Peran AI | Tugas Utama | Output / Aksi | Kapan Dipanggil |
 | :---: | :--- | :--- | :--- | :--- |
-| **1** | **Entry Approval Agent** (`entry_agent.py`) | Memutuskan *"Ambil setup ini atau skip?"* dengan konteks **setup scanner + makro BTC + portfolio aktif + histori trade terakhir**. | `OPEN_ORDER` (`size_multiplier` 0.5–1.0) atau `SKIP` | Setiap ada setup baru lolos Scanner *(0 token jika pair sudah `OPEN`/`PENDING`/`PENDING_APPROVAL`)* |
-| **2** | **Position Manager — Rutin** (`position_manager_routine`) | Evaluasi posisi aktif pada kondisi normal/profit: ambil partial TP, geser SL ke BEP, trailing stop maju, atau perpanjang/lepas TP (*Trailing Runner*). | `HOLD`, `MOVE_SL` (+ opsional `new_take_profit` / `remove_take_profit`), `PARTIAL_CLOSE` (+ `move_sl_to_bep`), `CLOSE_NOW`, `CANCEL_ORDER` | Event-driven saat **Milestone Profit** (+50% / +75% ke TP), **Candle Close**, atau **Order Pending basi** (*0 token saat sepi*) |
+| **1** | **Entry Approval Agent** (`entry_agent.py`) | Memutuskan *"Ambil setup ini atau skip?"* dengan konteks **setup scanner + makro BTC + portfolio aktif + histori trade terakhir**. | `OPEN_ORDER` (ukuran posisi ditentukan kode) atau `SKIP` | Setiap ada setup baru lolos Scanner *(0 token jika pair sudah `OPEN`/`PENDING`/`PENDING_APPROVAL`)* |
+| **2** | **Position Manager — Rutin** (`position_manager_routine`) | Evaluasi posisi aktif pada kondisi normal/profit: ambil partial TP (≥ +50% ke TP), trailing stop kunci profit (> +0.25R), atau perpanjang/lepas TP (*Trailing Runner*). SL **tidak** dipindah ke BEP pada pemicu rutin (*Guardrail Anti-BEP*, lihat §9). | `HOLD`, `MOVE_SL` (+ opsional `new_take_profit` / `remove_take_profit`), `PARTIAL_CLOSE` (+ `move_sl_to_bep`), `CLOSE_NOW`, `CANCEL_ORDER` | Event-driven saat **Milestone Profit** (+50% / +75% ke TP) atau **Order Pending basi** (*0 token saat sepi*) |
 | **3** | **Position Manager — Kritikal** (`position_manager`) | Model ber-reasoning tinggi khusus kondisi darurat untuk memutuskan bertahan, perketat SL, batalkan pending limit, atau cut loss dini (*early close*). | Sama seperti di atas (termasuk `CLOSE_NOW` dengan `severe_invalidation: true` yang boleh melewati *Min Hold Anti-Panik*) | Event-driven saat **BTC Shock / Reversal**, **Harga mendekati SL**, atau **Invalidation Signal** |
 
-> **Lapisan Non-AI (Deterministic / 0 Token):** Seluruh keputusan AI di atas selalu divalidasi oleh **Hard Risk Engine (`risk_engine.py`)** sebelum dieksekusi (*Daily Loss Limit*, *Max Open Positions*, *Max Same Direction*, *Duplicate Symbol*, *Losing Streak*, *Symbol SL Cooldown*, *Min Confidence*, *Spread Guard*, *Available Balance / Margin Guard*, *SL Tightening-Only*, *TP Runner Wajib SL BEP/Profit*, *Min Hold Anti-Panik*, *Action Cooldown*, & *Kill Switch*). AI tidak pernah bisa melewati lapisan ini.
+> **Lapisan Non-AI (Deterministic / 0 Token):** Seluruh keputusan AI di atas selalu divalidasi oleh **Hard Risk Engine (`risk_engine.py`)** sebelum dieksekusi (*Daily Loss Limit*, *Max Open Positions*, *Max Same Direction*, *Duplicate Symbol*, *Losing Streak*, *Symbol SL Cooldown*, *Min Confidence*, *Spread Guard*, *Available Balance / Margin Guard*, *SL Tightening-Only*, *TP Runner Wajib SL BEP/Profit*, *Min Hold Anti-Panik*, *Anti-BEP*, *Action Cooldown*, & *Kill Switch*). AI tidak pernah bisa melewati lapisan ini.
 
 ---
 
@@ -303,7 +303,7 @@ Background tracker ([app/core/tracker.py](app/core/tracker.py)) mendukung 2 mode
 
 ## 5. Daftar Strategi Bawaan & Isi Prompt Aturannya
 
-Strategi bawaan otomatis di-seed ke tabel MySQL `strategies` dari folder `prompts/` saat startup pertama, dan dapat langsung diedit, diganti namanya (mis. `_SWING`/`_SCALP`), atau dinonaktifkan lewat Dashboard UI.
+Strategi bawaan otomatis di-seed ke tabel MySQL `strategies` dari folder `prompts/<strategy>/` saat startup pertama, dan dapat langsung diedit, diganti namanya (mis. `_SWING`/`_SCALP`), atau dinonaktifkan lewat Dashboard UI.
 
 **Optimasi Router (migrasi `update_database/20261212_strategy_router_optimization.sql`, hasil replay data VPS 4–12 Des 2026):**
 
@@ -322,7 +322,7 @@ Strategi bawaan otomatis di-seed ke tabel MySQL `strategies` dari folder `prompt
 Isi aturan ringkas strategi bawaan:
 
 ### 1) `TREND_PULLBACK` (`INTRADAY` • Estimasi: 4–24 Jam • HTF `Min60` / LTF `Min15` • Min R:R `1.8`)
-Sumber awal: [prompts/trend_pullback.txt](prompts/trend_pullback.txt)
+Sumber awal: [prompts/trend_pullback/](prompts/trend_pullback/)
 ```text
 Anda adalah analis kuantitatif Crypto Futures profesional yang sangat disiplin pada manajemen risiko.
 Strategi Anda saat ini adalah: TREND_PULLBACK (Intraday Trend Following & Pullback ke EMA / Flip Zone).
@@ -350,7 +350,7 @@ ATURAN EVALUASI KETAT:
 ```
 
 ### 2) `BREAKOUT_MOMENTUM` (`INTRADAY_SWING` • Estimasi: 4–48 Jam • HTF `Min60` / LTF `Min15` • Min R:R `2.0`)
-Sumber awal: [prompts/breakout_momentum.txt](prompts/breakout_momentum.txt)
+Sumber awal: [prompts/breakout_momentum/](prompts/breakout_momentum/)
 ```text
 Anda adalah analis kuantitatif Crypto Futures profesional yang spesialis membaca ekspansi volatilitas dan volume.
 Strategi Anda saat ini adalah: BREAKOUT_MOMENTUM (Breakout Konsolidasi dengan Konfirmasi Volume >= 1.5x).
@@ -375,7 +375,7 @@ ATURAN EVALUASI KETAT:
 ```
 
 ### 3) `MEAN_REVERSION_SCALP` (`SCALP` • Estimasi: 1–6 Jam • HTF `Min30` / LTF `Min5` • Min R:R `1.5`)
-Sumber awal: [prompts/mean_reversion_scalp.txt](prompts/mean_reversion_scalp.txt)
+Sumber awal: [prompts/mean_reversion_scalp/](prompts/mean_reversion_scalp/)
 ```text
 Anda adalah analis kuantitatif Crypto Futures profesional yang berfokus pada perdagangan range dan ekstrem momentum.
 Strategi Anda saat ini adalah: MEAN_REVERSION_SCALP (Pantulan Support/Resistance saat Kondisi Ranging).
@@ -604,7 +604,15 @@ Diukur dengan candle **MEXC** (`contract.mexc.fm`, dicek silang dengan Gate.io �
 
 Untuk trading manual, **Auto Cek Invalidasi** (`invalidation_check_enabled`) sebaiknya **aktif**: peringatan BTC Reversal pada setup/posisi hanya muncul jika checker ini berjalan. Pesan peringatan kini memberi aksi jelas: posisi ENTRY → *pertimbangkan tutup/kecilkan risiko*, setup OPEN → *pertimbangkan batalkan order*. Sampel masih ±1 minggu; ulangi replay setelah data baru terkumpul.
 
-### Penghematan Panggilan Position Manager (Call-Budget Guard)
+### ### Perubahan Prompt & Keputusan AI Automation (2026-12-12)
+
+- **Ukuran posisi Entry Agent ditentukan kode, bukan LLM.** Field `position_size_multiplier` dihapus dari schema dan prompt. Multiplier = 1.0 kecuali pengurangan losing streak aktif (`automation_losing_streak_reduce_after` tercapai → `automation_losing_streak_size_multiplier`). Dasar: di paper, multiplier LLM tidak berkorelasi dengan hasil (r ≈ 0.01), dan 7 kasus mengecilkan size walau pengurangan belum aktif. Dampak: posisi paper rata-rata lebih besar dari sebelumnya; batas risiko Risk Engine tetap berlaku. Nilai asli LLM tidak lagi dicatat.
+- **Konteks `strategy_track_record`** (win rate & avg R strategi, total dan arah yang sama, dari posisi CLOSED) ditambahkan ke input Entry Agent. Sampel < 10 harus diperlakukan sebagai belum meyakinkan (dinyatakan di prompt).
+- **Prompt Position Manager dipangkas** (~9,6 KB → ~3,4 KB). Aturan yang sudah dijaga kode (guardrail anti-panik & anti-over-partial) dirangkum menjadi prinsip, tanpa daftar angka berlapis. Enum aksi dan schema JSON tidak berubah.
+- **Skrip kalibrasi** `scripts/analyze_ai_calibration.py` (read-only): win rate dan avg R per rentang confidence Entry Agent, serta korelasi confidence–R.
+- **Tidak diubah:** field `confidence` Entry Agent tetap dipakai Risk Engine (`min_entry_confidence`). Belum ada pengganti yang terbukti lebih baik; dengan 34 sampel, korelasinya tidak bermakna. Aturan SL Position Manager (MOVE_SL di zona rugi) juga tetap, karena bukti sebelum/sesudah guardrail belum cukup untuk mengubahnya.
+
+Penghematan Panggilan Position Manager (Call-Budget Guard)
 
 Audit paper 4–12 Des 2026 (809 keputusan PM untuk 65 posisi): pemicu `CANDLE_CLOSE` menghasilkan 489 panggilan LLM, 483 di antaranya `HOLD`, dan hanya 6 aksi (semuanya `CANCEL_ORDER`). Sebanyak 45 panggilan lain menghasilkan `MOVE_SL`/`PARTIAL_CLOSE` yang langsung ditolak karena *Action cooldown*. Scheduler kini menerapkan dua penjaga, tanpa mengubah setting dan tanpa migrasi:
 
@@ -612,6 +620,40 @@ Audit paper 4–12 Des 2026 (809 keputusan PM untuk 65 posisi): pemicu `CANDLE_C
 - **Saat *action cooldown* (`position_action_cooldown_minutes`) masih aktif, pemicu non-kritis dilewati tanpa memanggil LLM.** Pemicu kritis (`CRITICAL_TRIGGERS`: `BTC_SHOCK`, `INVALIDATION_SIGNAL`, `MANUAL_TRIGGER`, `PRICE_RAN_AWAY`, `SL_BREACHED_BEFORE_FILL`, `SETUP_EXPIRED`) tidak pernah dilewati. Sinyal yang dilewati tidak dicatat sebagai terpicu, sehingga dievaluasi ulang setelah cooldown selesai.
 
 Ringkasan siklus mencatat `skipped_candle_close_active` dan `skipped_action_cooldown`. Yang belum dicakup: validasi SL (`MOVE_SL` melewati harga pasar / tidak lebih ketat) masih terjadi setelah LLM menjawab, karena nilai SL baru hanya ada di keputusan AI.
+
+### Analisa AI Automation (Paper 7–11 Des 2026) & Skrip Audit (`scripts/analyze_automation.py`)
+
+Skrip read-only untuk menilai apakah Entry Agent dan Position Manager menambah nilai di atas scanner. Skrip memutar ulang setup dan posisi paper di candle 5m asli (MEXC, atau Gate.io sebagai cek silang). R dihitung tanpa fee: R aktual ditambah kembali fee-nya supaya sebanding dengan baseline *hold sampai SL/TP awal*.
+
+```bash
+.venv/bin/python -m scripts.analyze_automation --start 2026-12-12              # periode paper baru (aturan scanner sekarang)
+.venv/bin/python -m scripts.analyze_automation --start 2026-12-07 --end 2026-12-12 --source gate
+```
+
+Output: (1) Entry Agent APPROVE vs SKIP vs ditolak Risk Engine, untuk semua setup dan subset yang lolos aturan scanner sekarang (strategi Router + Filter BTC SOFT + BTC Intraday Gate); (2) aksi Position Manager vs hold; (3) pantauan order yang dibatalkan per pemicu dan BTC_SHOCK pada posisi terbuka; (4) Go/No-Go (50+ trade closed dan PF dalam R > 1.2).
+
+**Hasil paper 7–11 Des 2026** (61 posisi, 34 closed; sebelum aturan scanner 12 Des; model LLM berganti beberapa kali; TP baseline dibatasi 2R):
+
+| Pertanyaan | Temuan (MEXC / Gate.io) | Keputusan |
+|---|---|---|
+| Entry Agent menambah nilai? | Semua setup: APPROVE avgR −0.09 / −0.11, SKIP −0.08 / +0.05 (tidak berbeda). SKIP hanya membantu pada setup yang kini sudah diblokir scanner (19/20 alasan SKIP menyebut BTC/makro). Pada setup yang lolos aturan sekarang, SKIP justru membuang trade bagus (5 terisi: 4 TP di MEXC, 4/4 TP di Gate; 12/20 SKIP beralasan "B-grade") | Prompt Entry Agent: label grade dan alasan makro BTC yang sudah dicek validator bukan alasan SKIP |
+| MOVE_SL ke BEP (≤ +0.25R) tanpa partial | −2.63R (5 trade) / −0.62R (4 trade) vs hold; definisi BEP ketat (±0.25% harga): −3.46R / −1.46R. Sama dengan temuan scanner | Guardrail **Anti-BEP**, milestone +25% dihapus, redirect BEP di anti-over-partial dihapus, prompt PM tidak lagi menyuruh "kunci BEP" |
+| MOVE_SL kunci profit (> +0.25R) | −0.50R / −0.50R (6 trade) | tetap diizinkan (sampel kecil) |
+| PARTIAL_CLOSE ≥ 50% ke TP (+ BEP) | +1.86R / +1.86R (9 trade) | tidak diubah |
+| CLOSE_NOW oleh PM | +3.13R / +0.13R (5 trade) | tidak diubah |
+| CANCEL karena PRICE_RAN_AWAY / CANDLE_CLOSE | membatalkan lebih baik: +4.3R / +2.3R dan +2.0R / +2.8R | tidak diubah |
+| CANCEL karena BTC_SHOCK | 3 dari 4 order akan TP (−5.2R di kedua sumber) | **dipantau** lewat skrip (sampel terlalu kecil) |
+| BTC_SHOCK pada posisi terbuka | tutup di harga pemicu −1.60R vs hold −2.00R (5 trade), searah dengan temuan alarm scanner | **dipantau** |
+| Risk per trade | Replay setup APPROVE (57 trade): max drawdown 15% pada risk 1% vs 40% pada risk 3% | `max_risk_per_trade_pct` 3 → **1** |
+| Daily loss / losing streak | Hari terburuk ±−1.3% (batas 20% tidak pernah tersentuh); streak terpanjang 6 (batas 7) | `max_daily_loss_pct` 20 → **5**; streak tidak diubah |
+| Cooldown SL simbol | Scanner sudah 120 menit (setup ulang < 4 jam PF 0.47–0.55) | `symbol_sl_cooldown_minutes` 60 → **120** |
+| Go/No-Go | 34 trade closed, PF dalam R 0.90 (PF USDT 1.27 hanya efek ukuran risk yang berubah-ubah) | **NO-GO**; hitung ulang mulai 12 Des sebagai periode paper baru (±12–14 hari untuk 50 trade) |
+
+**Guardrail Anti-BEP (`position_manager.py`, `BEP_ZONE_MAX_LOCK_R = 0.25`):** pada pemicu non-kritis (`PNL_MILESTONE`, `CANDLE_CLOSE`) dan setup yang belum `INVALIDATED`, `MOVE_SL` yang mengunci ≤ +0.25R (zona BEP atau rugi) diubah menjadi `HOLD`. Perpanjangan atau pelepasan TP di keputusan yang sama ikut dibatalkan. Pemicu kritis (`BTC_SHOCK`, `INVALIDATION_SIGNAL`, `MANUAL_TRIGGER`, …) tidak dibatasi. `PARTIAL_CLOSE` di bawah +50% kini selalu menjadi `HOLD` (SL awal tetap). Milestone profit kini hanya +50% dan +75% (paper: milestone +25% = 112 panggilan LLM, 91 HOLD, sisanya umumnya SL→BEP).
+
+**Duplikasi & biaya:** konteks makro BTC di Entry Agent mengulang F6/Gate; losing streak diatur di prompt Entry Agent, pengurangan size, dan circuit breaker; cooldown SL di scanner dan automation. AI Critic tetap OFF saat automation aktif. Estimasi dari panjang teks (token belum dicatat di DB): ±41k token input per posisi sebelum call-budget guard dan prompt baru, ±10k sesudahnya; penghapusan milestone +25% memangkas ±14% panggilan PM lagi.
+
+Migrasi setting: `update_database/20261212_automation_risk_tuning.sql` (hanya menimpa 3 nilai `automation_config`; mode, kill switch, dan kunci LIVE tidak disentuh).
 
 ---
 

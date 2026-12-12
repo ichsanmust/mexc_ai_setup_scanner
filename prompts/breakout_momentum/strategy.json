@@ -1,0 +1,14 @@
+{
+  "name": "BREAKOUT_MOMENTUM",
+  "display_name": "Breakout Momentum (Intraday / Short-Swing)",
+  "description": "Breakout momentum 1H/15m (entry dekat level tembus, volume >=1.5x). Tidak dipilih Router AI: routing breakout memakai INTRADAY_BREAKOUT_RETEST. Tetap dipakai di Pair Manual tanpa routing.",
+  "router_enabled": false,
+  "trade_style": "INTRADAY_SWING",
+  "holding_period": "4 - 48 Jam (1 - 2 Hari)",
+  "suggested_htf": "Min60",
+  "suggested_ltf": "Min15",
+  "suggested_kline_limit": 250,
+  "suggested_expiry_hours": 24,
+  "min_rr": 2.0,
+  "seed_on_startup": true
+}

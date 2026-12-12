@@ -137,7 +137,7 @@ async def test_non_critical_trigger_skipped_during_action_cooldown_then_fires(db
         entry_price=2000.0, stop_loss=1900.0, take_profit=2200.0, risk_usdt=10.0,
         current_price=2000.0, now=now - timedelta(minutes=30),
     )
-    PaperBroker.evaluate_price_tick(db, cfg, "ETH_USDT", 2060.0, now=now)  # ~+30% -> PNL_MILESTONE +25 (non-critical); slippage keeps it above 25
+    PaperBroker.evaluate_price_tick(db, cfg, "ETH_USDT", 2120.0, now=now)  # ~+60% -> PNL_MILESTONE +50 (non-critical)
     pos = db.get(PaperPosition, pos.id)
     pos.last_action_at = now - timedelta(minutes=2)  # action 2 min ago -> cooldown (10 min) active
     db.commit()

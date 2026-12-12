@@ -16,8 +16,8 @@ from ..config import (
     DEFAULT_COMMANDCODE_API_FORMAT,
     DEFAULT_COMMANDCODE_BASE_URL,
     DEFAULT_OPENROUTER_BASE_URL,
-    PROMPTS_DIR,
-    STRATEGY_PROMPT_FILES,
+    STRATEGY_PROMPT_FILENAME,
+    strategy_prompt_dir,
     settings,
 )
 from ..models import AIModel, AppSetting, Strategy
@@ -211,10 +211,9 @@ def load_strategy_prompt(strategy: str, db: Session | None = None) -> str:
         if row and row.prompt_text and row.prompt_text.strip():
             return row.prompt_text
 
-    filename = STRATEGY_PROMPT_FILES.get(strat_key)
-    if not filename:
+    path = strategy_prompt_dir(strat_key) / STRATEGY_PROMPT_FILENAME
+    if not path.exists():
         raise ValueError(f"Unsupported strategy: {strategy}")
-    path = PROMPTS_DIR / filename
     return path.read_text(encoding="utf-8")
 
 

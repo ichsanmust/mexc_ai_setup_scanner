@@ -103,8 +103,10 @@ app/
 │   ├── mexc_ws_public.py        # (Sudah Ada) WebSocket publik MEXC Futures (kline & ticker)
 │   └── mexc_ws_private.py       # (Sudah Ada) WebSocket privat MEXC Futures (order, position, asset)
 prompts/
-├── automation_entry_approval.txt        # System prompt untuk Entry Agent
-└── automation_position_manager.txt      # System prompt untuk Position Manager Agent
+├── ai_automation/
+│   ├── entry_approval.txt               # System prompt untuk Entry Agent
+│   └── position_manager.txt             # System prompt untuk Position Manager Agent
+└── <strategy>/                          # satu folder per strategi (lihat prompts/README.md)
 ```
 
 ---
@@ -136,7 +138,7 @@ Menggantikan keputusan manusia saat posisi sedang berjalan: *"Tahan sampai TP fu
 
 * **Kapan Dipicu (Event-Driven, Bukan Setiap Detik):**
   1. Setiap penutupan candle timeframe eksekusi (misal 15m atau 1h).
-  2. Saat PnL menyentuh milestone tertentu (misal +25%, +50%, +75%, atau -50% dari jarak SL).
+  2. Saat PnL menyentuh milestone tertentu (+50% / +75% ke TP, atau -75% dari jarak SL). Milestone +25% dihapus 2026-12-12 (paper: hampir semua HOLD atau SL→BEP; BEP menurunkan hasil — lihat README §9).
   3. Saat `invalidation_checker.py` mendeteksi potensi patah struktur / sinyal bahaya.
   4. Saat terjadi pergerakan drastis BTC dalam waktu singkat (misal ±1.5% dalam 15 menit).
 * **Aksi yang Diizinkan (Strict Enum / Tool Calling):**
@@ -236,12 +238,12 @@ Tambahan tabel yang perlu disiapkan di `app/models.py` dan `init_database.sql`:
 - [x] Integrasikan dengan hasil scanner eksisting agar sistem bisa jalan otomatis penuh di mode `PAPER`.
 
 ### Phase 3: Entry Approval Agent
-- [x] Buat prompt `prompts/automation_entry_approval.txt` dengan output JSON ketat.
+- [x] Buat prompt `prompts/ai_automation/entry_approval.txt` dengan output JSON ketat.
 - [x] Implementasikan `entry_agent.py` (menggabungkan setup scanner + konteks BTC + konteks portfolio aktif).
 - [x] Jalankan di mode `PAPER` dan audit keputusan AI lewat `ai_decision_logs`.
 
 ### Phase 4: AI Position Manager Agent
-- [x] Buat prompt `prompts/automation_position_manager.txt` dengan strict actions (`HOLD`, `PARTIAL_CLOSE`, `MOVE_SL`, `CLOSE_NOW`).
+- [x] Buat prompt `prompts/ai_automation/position_manager.txt` dengan strict actions (`HOLD`, `PARTIAL_CLOSE`, `MOVE_SL`, `CLOSE_NOW`).
 - [x] Implementasikan `position_manager.py` lengkap dengan trigger event (candle close, PnL milestone, invalidation) & aturan anti-panik.
 - [x] Implementasikan background scheduler event-driven (`app/automation/scheduler.py`) terpasang di lifespan FastAPI untuk mengelola posisi Paper/Semi-Auto secara otomatis 24/7 (dengan deduplikasi anti-spam & 2-tier model routing).
 - [x] Uji perbandingan performa di Paper Mode: apakah manajemen aktif AI menghasilkan PnL & drawdown lebih baik dibanding rule statis (TP 50% + SL to BE).

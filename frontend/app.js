@@ -7985,7 +7985,7 @@ function renderConfirmBtcSection(activeStrats = []) {
 
   if (metaEl) {
     metaEl.innerHTML = btc
-      ? `<span class="badge ${_btcRegimeBadgeClass(btc.overall_regime)}">${escapeHtml(btc.overall_regime)} &bull; ${escapeHtml(btc.overall_bias)}</span> <span class="badge badge-neutral">Volatilitas ${escapeHtml(btc.volatility_state || "-")}</span> <span class="subtitle-sm">Scan: ${escapeHtml(btc.scanned_at ? formatJakartaDateTime(btc.scanned_at) : "-")}</span>`
+      ? `<span class="subtitle-sm">Scan terakhir: ${escapeHtml(btc.scanned_at ? formatJakartaDateTime(btc.scanned_at) : "-")}</span>`
       : `<span class="subtitle-sm">Belum discan. Klik Scan BTC_USDT untuk membaca kondisi terbaru.</span>`;
   }
   if (headlineEl) headlineEl.textContent = btc ? adv.headline || "-" : "Belum ada data kondisi BTC.";

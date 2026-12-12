@@ -1,0 +1,12 @@
+{
+  "name": "INTRADAY_BREAKOUT_RETEST",
+  "display_name": "Intraday Breakout & Retest",
+  "description": "Intraday 1H/15m: kompresi lalu breakout/breakdown level kunci (high/low 24h, S/R teruji) dengan volume >=1.25x; entry LIMIT di retest level tembus. Pilih untuk pair kompresi/volume spike searah BTC HTF. R:R 2.0.",
+  "trade_style": "INTRADAY",
+  "holding_period": "2 - 12 Jam",
+  "suggested_htf": "Min60",
+  "suggested_ltf": "Min15",
+  "suggested_kline_limit": 250,
+  "suggested_expiry_hours": 12,
+  "min_rr": 2.0
+}

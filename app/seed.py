@@ -9,48 +9,14 @@ from sqlalchemy.orm import Session
 from .config import (
     DEFAULT_COMMANDCODE_BASE_URL,
     DEFAULT_OPENROUTER_BASE_URL,
-    PROMPTS_DIR,
+    STRATEGY_META_FILENAME,
     STRATEGY_MIN_RR,
-    STRATEGY_PROMPT_FILES,
+    STRATEGY_PROMPT_FILENAME,
+    iter_strategy_prompt_dirs,
     settings,
 )
 from .core.auth import get_or_create_jwt_secret
 from .models import AIModel, AppSetting, Strategy
-
-DEFAULT_STRATEGY_META: dict[str, dict[str, object]] = {
-    "TREND_PULLBACK": {
-        "display_name": "Trend Pullback (Intraday)",
-        "description": "Intraday 1H/15m: tren 1H EMA aligned (ADX>=20) + pullback terkendali ke EMA21/50, VWAP, atau flip zone; entry LIMIT di zona pullback. Pilih untuk pair trending searah BTC HTF. R:R 1.8-2.0.",
-        "trade_style": "INTRADAY",
-        "holding_period": "4 - 24 Jam (Intraday)",
-        "suggested_htf": "Min60",
-        "suggested_ltf": "Min15",
-        "suggested_kline_limit": 250,
-        "suggested_expiry_hours": 12,
-    },
-    "BREAKOUT_MOMENTUM": {
-        "display_name": "Breakout Momentum (Intraday / Short-Swing)",
-        "description": "Breakout momentum 1H/15m (entry dekat level tembus, volume >=1.5x). Tidak dipilih Router AI: routing breakout memakai INTRADAY_BREAKOUT_RETEST. Tetap dipakai di Pair Manual tanpa routing.",
-        "router_enabled": False,
-        "trade_style": "INTRADAY_SWING",
-        "holding_period": "4 - 48 Jam (1 - 2 Hari)",
-        "suggested_htf": "Min60",
-        "suggested_ltf": "Min15",
-        "suggested_kline_limit": 250,
-        "suggested_expiry_hours": 24,
-    },
-    "MEAN_REVERSION_SCALP": {
-        "display_name": "Mean Reversion (Scalp)",
-        "description": "Pantulan Support/Resistance + RSI ekstrem di Min15/Min60 saat market RANGING dengan buffer SL 1.2x-1.5x ATR dan filter BTC (min R:R 1.5).",
-        "router_enabled": False,
-        "trade_style": "SCALP",
-        "holding_period": "1 - 6 Jam (Scalp)",
-        "suggested_htf": "Min60",
-        "suggested_ltf": "Min15",
-        "suggested_kline_limit": 250,
-        "suggested_expiry_hours": 6,
-    },
-}
 
 log = logging.getLogger(__name__)
 
@@ -459,11 +425,15 @@ def seed_all(db: Session) -> None:
     )
     default_active_set = {s.strip().upper() for s in raw_active.split(",") if s.strip()}
 
-    for strat_name, filename in STRATEGY_PROMPT_FILES.items():
+    # Seed built-in strategies (strategy.json with "seed_on_startup": true) if missing in strategies table
+    for folder in iter_strategy_prompt_dirs():
+        meta = json.loads((folder / STRATEGY_META_FILENAME).read_text(encoding="utf-8"))
+        if not meta.get("seed_on_startup"):
+            continue
+        strat_name = str(meta["name"]).strip().upper()
         exists = db.query(Strategy).filter(Strategy.name == strat_name).first()
-        meta = DEFAULT_STRATEGY_META.get(strat_name, {})
         if not exists:
-            prompt_path = PROMPTS_DIR / filename
+            prompt_path = folder / STRATEGY_PROMPT_FILENAME
             prompt_content = prompt_path.read_text(encoding="utf-8") if prompt_path.exists() else ""
             db.add(
                 Strategy(
@@ -477,7 +447,7 @@ def seed_all(db: Session) -> None:
                     suggested_kline_limit=int(meta.get("suggested_kline_limit", 250)),
                     suggested_expiry_hours=int(meta.get("suggested_expiry_hours", 12)),
                     prompt_text=prompt_content,
-                    min_rr=Decimal(str(STRATEGY_MIN_RR.get(strat_name, 1.5))),
+                    min_rr=Decimal(str(meta.get("min_rr", STRATEGY_MIN_RR.get(strat_name, 1.5)))),
                     is_active=strat_name in default_active_set,
                     router_enabled=bool(meta.get("router_enabled", True)),
                     is_builtin=True,
@@ -509,26 +479,22 @@ _LEGACY_PROMPT_MARKERS = ("ambang min_confidence Risk Guard", "ambang Risk Guard
 
 
 def sync_builtin_prompts(db: Session, force: bool = False) -> dict[str, list[str]]:
-    """Sync strategy prompt_text from prompts/ (.txt & .json) without overwriting customized prompts.
+    """Sync strategy prompt_text from prompts/<strategy>/prompt.txt without overwriting customized prompts.
 
     When force=False, only updates strategies whose prompt_text is empty or still contains
     legacy Risk Guard threshold phrasing.
     """
     source_prompts: dict[str, str] = {}
-    for strat_name, filename in STRATEGY_PROMPT_FILES.items():
-        path = PROMPTS_DIR / filename
-        if path.exists():
-            source_prompts[strat_name.upper()] = path.read_text(encoding="utf-8")
-
-    for json_path in sorted(PROMPTS_DIR.glob("*.json")):
+    for folder in iter_strategy_prompt_dirs():
         try:
-            payload = json.loads(json_path.read_text(encoding="utf-8"))
-            name = str(payload.get("name") or "").strip().upper()
-            text = str(payload.get("prompt_text") or "").strip()
+            meta = json.loads((folder / STRATEGY_META_FILENAME).read_text(encoding="utf-8"))
+            name = str(meta.get("name") or "").strip().upper()
+            prompt_path = folder / STRATEGY_PROMPT_FILENAME
+            text = prompt_path.read_text(encoding="utf-8").strip() if prompt_path.exists() else ""
             if name and text:
                 source_prompts[name] = text
         except Exception as exc:
-            log.warning("Skipping invalid preset %s during prompt sync: %s", json_path.name, exc)
+            log.warning("Skipping invalid strategy preset %s during prompt sync: %s", folder.name, exc)
 
     updated: list[str] = []
     skipped: list[str] = []
