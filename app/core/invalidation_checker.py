@@ -108,7 +108,8 @@ def evaluate_setup_invalidation_deterministic(
         return (
             "WARNING",
             f"Waspada: harga ({_fmt_price_str(ref_price)}) sudah bergerak {pct}% menuju Stop Loss "
-            f"({_fmt_price_str(sl)}). Gunakan Cek Validitas (AI) untuk evaluasi struktur terbaru.",
+            f"({_fmt_price_str(sl)}). Biarkan SL bekerja — jangan geser SL menjauh; cut manual di sini "
+            "secara historis tidak lebih baik dari menunggu SL.",
         )
 
     # Rule 3 (Warning): HTF trend opposing setup + LTF broke EMA 50 while price is already adverse
@@ -146,16 +147,23 @@ def evaluate_setup_invalidation_deterministic(
         and btc_reversal.get("direction") in ("UP", "DOWN")
     ):
         rev_dir = str(btc_reversal["direction"]).upper()
+        # Replay 4-12 Des 2026: posisi yang kena peringatan ini rata-rata lebih baik ditutup di harga saat itu
+        # daripada ditahan sampai SL/TP (+8.7R pada 22 trade searah BTC HTF, ambang 1.5%).
+        btc_hint = (
+            "Setup masih OPEN — pertimbangkan batalkan order entry."
+            if setup.status in ("OPEN", "EXTENDED")
+            else "Posisi sudah ENTRY — pertimbangkan tutup posisi / kecilkan risiko sekarang, jangan tunggu SL."
+        )
         rev_reason = str(btc_reversal.get("reason") or f"{float(btc_reversal.get('move_pct') or 0.0):+.2f}%")
         if not is_long and rev_dir == "UP":
             return (
                 "WARNING",
-                f"Waspada BTC Reversal UP ({rev_reason}): BTC_USDT berbalik naik kuat melawan setup SHORT. {stage_hint}",
+                f"Waspada BTC Reversal UP ({rev_reason}): BTC_USDT berbalik naik kuat melawan setup SHORT. {btc_hint}",
             )
         if is_long and rev_dir == "DOWN":
             return (
                 "WARNING",
-                f"Waspada BTC Reversal DOWN ({rev_reason}): BTC_USDT berbalik turun kuat melawan setup LONG. {stage_hint}",
+                f"Waspada BTC Reversal DOWN ({rev_reason}): BTC_USDT berbalik turun kuat melawan setup LONG. {btc_hint}",
             )
 
     return (
@@ -217,7 +225,7 @@ async def check_setups_invalidation(
                     btc_ltf_sum,
                     btc_htf_sum,
                     live_price=ticker_cache.get("BTC_USDT"),
-                    pct_threshold=float(rt_cfg.get("btc_reversal_pct_threshold", 1.0)),
+                    pct_threshold=float(rt_cfg.get("btc_reversal_pct_threshold", 1.5)),
                 )
         except Exception as exc:
             log.debug("Invalidation checker BTC context fetch failed (continuing without BTC check): %s", exc)
@@ -370,7 +378,7 @@ async def evaluate_setup_invalidation_with_ai(
                     btc_ltf_sum,
                     btc_htf_sum,
                     live_price=btc_live_price,
-                    pct_threshold=float(rt_cfg.get("btc_reversal_pct_threshold", 1.0)),
+                    pct_threshold=float(rt_cfg.get("btc_reversal_pct_threshold", 1.5)),
                 )
                 btc_context_payload = {
                     "symbol": "BTC_USDT",

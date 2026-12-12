@@ -136,7 +136,9 @@ class Settings(BaseSettings):
     max_active_same_direction: int = 5
     ai_critic_enabled: bool = False
     btc_reversal_guard_enabled: bool = True
-    btc_reversal_pct_threshold: float = 1.0
+    btc_reversal_pct_threshold: float = 1.5
+    # Gate setup baru (validator) lebih sensitif dari alarm posisi berjalan (replay 4-12 Des 2026).
+    btc_reversal_gate_pct_threshold: float = 1.0
     btc_reversal_alert_ttl_minutes: int = 45
     btc_reversal_cooldown_minutes: int = 30
     btc_mover_auto_interval_minutes: int = 15

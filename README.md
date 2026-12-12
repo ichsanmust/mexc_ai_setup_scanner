@@ -587,6 +587,23 @@ Catatan: sampel ±1 minggu saat BTC bearish (belum ada sampel LONG saat BTC bull
 
 Temuan lain dari replay yang sama: confidence AI tidak berkorelasi dengan hasil (band 65 justru terbaik, jadi menaikkan `min_confidence` bukan solusi akurasi); `SWING_CONTRARIAN_SQUEEZE` 0 TP dari 11 trade terisi; mode `AI_EVENT_DRIVEN` 0 TP dari 17; detektor BTC Intraday Reversal **tidak** memprediksi arah BTC 1–4 jam berikutnya (±48% benar dalam replay 60 hari) — gunakan sebagai alarm risiko, bukan pemicu entry.
 
+### Replay Manajemen Posisi (Invalidasi, BTC Reversal, SL→BEP) — data VPS 4–12 Des 2026
+
+Diukur dengan candle **MEXC** (`contract.mexc.fm`, dicek silang dengan Gate.io — selisih harga BTC median 0.006%) pada 114 setup terisi (TP dibatasi 2R) dan subset yang lolos Filter Searah BTC SOFT (57 trade, PF 1.64). Hanya kesimpulan yang sama di kedua sumber data yang dijadikan setting:
+
+| Aturan | Temuan | Keputusan |
+|---|---|---|
+| **BTC Reversal sebagai alarm** posisi berjalan (melawan arah posisi) | Ambang 1.5–2.0%: tutup di harga saat peringatan **±+8.9R** lebih baik daripada ditahan (22 trade). Ambang 1.0% justru lebih buruk (menutup posisi bagus) | `btc_reversal_pct_threshold` = **1.5** |
+| **BTC Reversal sebagai gate** setup baru | Setup yang dibuat saat BTC baru berbalik melawan (ambang 1.0%): PF 0.25–0.60 (13 trade, −6.8R); sisanya PF 2.30. Ambang 1.5–2.0% hanya menangkap sepertiganya | setting baru `btc_reversal_gate_pct_threshold` = **1.0** |
+| BTC Reversal sebelum entry terisi (batalkan order) | Tidak konsisten antar ambang & sumber data | tidak dijadikan aturan |
+| Peringatan "harga ≥ 75% menuju SL" | 49 dari 54 berakhir SL, tetapi cut manual di titik itu **lebih buruk** (−44.1R vs −40.4R) | tetap WARNING, pesan diganti: *biarkan SL bekerja* |
+| Saran SL→BEP | Pada setup yang lolos aturan sekarang, memindah SL ke BEP **selalu menurunkan hasil** di semua trigger 0.5–1.75R (+19.2R → +6.5 s/d +15.2R), di kedua sumber data: winner yang sempat retrace ikut ter-BEP | `bep_suggest_tp_pct` = **0** (saran dimatikan; tahan sampai SL/TP) |
+| Min/Max ATR, Min Confidence, Risk Profile | Setelah Filter Searah BTC, tidak ada pola yang konsisten | tidak diubah |
+| Banyak setup searah sekaligus | >12 setup searah dalam 12 jam: 0 TP (0/6 MEXC, 0/4 Gate); 8–12 tidak konsisten | `max_active_same_direction` = **12** |
+| Setup ulang di simbol yang sama < 4 jam | PF 0.47–0.55 (8–9 trade) | `sl_cooldown_minutes` = **120** |
+
+Untuk trading manual, **Auto Cek Invalidasi** (`invalidation_check_enabled`) sebaiknya **aktif**: peringatan BTC Reversal pada setup/posisi hanya muncul jika checker ini berjalan. Pesan peringatan kini memberi aksi jelas: posisi ENTRY → *pertimbangkan tutup/kecilkan risiko*, setup OPEN → *pertimbangkan batalkan order*. Sampel masih ±1 minggu; ulangi replay setelah data baru terkumpul.
+
 ---
 
 ## 10. AI Critic (Tahap 2) & Perbandingan Risk Profile

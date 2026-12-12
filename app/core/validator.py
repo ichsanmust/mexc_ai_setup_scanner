@@ -320,10 +320,12 @@ def validate_and_guard_setup(
             and (ai_decision.symbol or "").strip().upper() != "BTC_USDT"
             and strat_key not in {"SWING_CONTRARIAN_SQUEEZE", "SCALP_LIQUIDITY_SWEEP_REVERSAL", "MEAN_REVERSION_SCALP"}
         ):
+            # Gate memakai ambang tersendiri (default 1.0%): replay 4-12 Des 2026, setup searah BTC HTF yang dibuat
+            # saat BTC baru berbalik melawan (ambang 1.0%) PF 0.29-0.62 vs PF 2.31 sisanya.
             btc_thr = float(
-                rt_cfg.get("btc_reversal_pct_threshold", settings.btc_reversal_pct_threshold)
+                rt_cfg.get("btc_reversal_gate_pct_threshold", settings.btc_reversal_gate_pct_threshold)
                 if rt_cfg is not None
-                else settings.btc_reversal_pct_threshold
+                else settings.btc_reversal_gate_pct_threshold
             )
             btc_rev = detect_btc_intraday_reversal(
                 snap_btc.get("ltf"),

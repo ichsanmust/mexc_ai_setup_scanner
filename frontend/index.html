@@ -115,6 +115,7 @@
         <button type="button" class="nav-tab active" data-view-tab="scanner" data-nav-item role="tab" aria-selected="true">Scanner</button>
         <button type="button" class="nav-tab" data-view-tab="dashboard" data-nav-item role="tab" aria-selected="false">Dashboard</button>
         <button type="button" class="nav-tab" data-view-tab="runs" data-nav-item role="tab" aria-selected="false">Riwayat Scan</button>
+        <button type="button" class="nav-tab" data-view-tab="settings" data-nav-item role="tab" aria-selected="false">Settings</button>
         <div class="nav-dropdown hidden" id="nav-overflow-dropdown">
           <button type="button" class="nav-tab nav-dropdown-toggle" id="btn-nav-more" aria-expanded="false">Lainnya &#9662;</button>
           <div class="nav-dropdown-menu hidden" id="nav-overflow-menu" role="menu"></div>
@@ -146,13 +147,6 @@
           </div>
           <div class="topbar-menu-sep" role="separator"></div>
           <div class="topbar-menu-group-label">Konfigurasi &amp; Referensi</div>
-          <button type="button" class="topbar-menu-item" data-view-tab="settings" role="menuitem" aria-selected="false">
-            <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3"></circle>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
-            <span class="topbar-menu-item-label">Settings &amp; AI</span>
-          </button>
           <a href="/spot" target="_blank" rel="noopener noreferrer" class="topbar-menu-item" role="menuitem" title="Buka halaman terpisah: Spot Portfolio &amp; DCA Tracker (Indodax IDR)">
             <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="9"></circle>
@@ -1240,9 +1234,16 @@
                   <div>
                     <label for="cfg-btc-reversal-pct-threshold">
                       Ambang Balik Arah BTC (%)
-                      <button type="button" class="info-btn" data-info-title="Ambang Balik Arah BTC (%)" data-info="Besar pergerakan cepat BTC_USDT dalam 15m–1H (0.3–5.0%, default 1.0%) yang memicu peringatan BTC Intraday Reversal dan BTC Intraday Gate.">i</button>
+                      <button type="button" class="info-btn" data-info-title="Ambang Balik Arah BTC (%)" data-info="Besar pergerakan cepat BTC_USDT dalam 15m–1H (0.3–5.0%, default 1.5%) yang memicu ALARM: Telegram + banner dan tanda WARNING pada setup/posisi yang berlawanan dengan BTC.">i</button>
                     </label>
-                    <input id="cfg-btc-reversal-pct-threshold" type="number" step="0.1" min="0.3" max="5" value="1.0" />
+                    <input id="cfg-btc-reversal-pct-threshold" type="number" step="0.1" min="0.3" max="5" value="1.5" />
+                  </div>
+                  <div>
+                    <label for="cfg-btc-reversal-gate-pct-threshold">
+                      Ambang Gate Setup Baru (%)
+                      <button type="button" class="info-btn" data-info-title="Ambang Gate Setup Baru (%)" data-info="Ambang balik arah BTC untuk MENAHAN setup trend/pullback/breakout baru yang melawan arus balik BTC (0.3–5.0%, default 1.0%). Dibuat lebih sensitif dari alarm: replay menunjukkan setup yang dibuat tepat saat BTC baru berbalik hasilnya jelek, sementara alarm yang terlalu sensitif membuat posisi bagus ditutup terlalu cepat.">i</button>
+                    </label>
+                    <input id="cfg-btc-reversal-gate-pct-threshold" type="number" step="0.1" min="0.3" max="5" value="1.0" />
                   </div>
                   <div>
                     <label for="cfg-btc-mover-auto-interval">
@@ -1780,6 +1781,10 @@
             <input id="edit-take-profit" type="text" placeholder="mis. 108.0" />
           </div>
         </div>
+        <p id="edit-mexc-note" class="subtitle-sm" style="margin: 0;">
+          Mengubah Entry, SL, atau TP hanya mengubah data di aplikasi ini. Order asli di MEXC <strong>tidak ikut berubah</strong>, jadi sesuaikan manual di MEXC bila perlu.
+          Pengecualian: status <strong>Pindah SL ke BEP</strong> akan menyinkronkan stop order MEXC jika posisi sudah terbuka dan Mexc trading aktif.
+        </p>
         <div id="edit-close-price-wrap" class="hidden">
           <label id="edit-close-price-label" for="edit-close-price">Harga Close (TP / CL)</label>
           <input id="edit-close-price" type="text" placeholder="Masukkan harga close..." />
@@ -2103,6 +2108,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261212b"></script>
+  <script src="/static/app.js?v=20261212c"></script>
 </body>
 </html>

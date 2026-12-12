@@ -314,7 +314,7 @@ async def _btc_radar_and_mover_loop() -> None:
                 db.close()
 
             guard_enabled = bool(rt_cfg.get("btc_reversal_guard_enabled", True))
-            pct_thr = float(rt_cfg.get("btc_reversal_pct_threshold", 1.0))
+            pct_thr = float(rt_cfg.get("btc_reversal_pct_threshold", 1.5))
             mover_interval_min = int(rt_cfg.get("btc_mover_auto_interval_minutes", 15))
             now_mono = time.monotonic()
 
@@ -1714,6 +1714,8 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
         )
     if body.btc_reversal_pct_threshold is not None:
         _upsert_setting(db, "btc_reversal_pct_threshold", str(body.btc_reversal_pct_threshold))
+    if body.btc_reversal_gate_pct_threshold is not None:
+        _upsert_setting(db, "btc_reversal_gate_pct_threshold", str(body.btc_reversal_gate_pct_threshold))
     if body.btc_reversal_alert_ttl_minutes is not None:
         _upsert_setting(db, "btc_reversal_alert_ttl_minutes", str(body.btc_reversal_alert_ttl_minutes))
     if body.btc_reversal_cooldown_minutes is not None:

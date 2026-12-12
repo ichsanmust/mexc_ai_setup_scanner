@@ -487,7 +487,8 @@ class ScannerSettingsOut(BaseModel):
     max_active_same_direction: int = 5
     ai_critic_enabled: bool = False
     btc_reversal_guard_enabled: bool = True
-    btc_reversal_pct_threshold: float = 1.0
+    btc_reversal_pct_threshold: float = 1.5
+    btc_reversal_gate_pct_threshold: float = 1.0
     btc_reversal_alert_ttl_minutes: int = 45
     btc_reversal_cooldown_minutes: int = 30
     btc_mover_auto_interval_minutes: int = 15
@@ -559,6 +560,7 @@ class ScannerSettingsUpdate(BaseModel):
     ai_critic_enabled: Optional[bool] = None
     btc_reversal_guard_enabled: Optional[bool] = None
     btc_reversal_pct_threshold: Optional[float] = Field(default=None, ge=0.3, le=5.0)
+    btc_reversal_gate_pct_threshold: Optional[float] = Field(default=None, ge=0.3, le=5.0)
     btc_reversal_alert_ttl_minutes: Optional[int] = Field(default=None, ge=5, le=240)
     btc_reversal_cooldown_minutes: Optional[int] = Field(default=None, ge=5, le=240)
     btc_mover_auto_interval_minutes: Optional[int] = Field(default=None, ge=0, le=240)
