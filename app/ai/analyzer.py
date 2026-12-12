@@ -1066,32 +1066,24 @@ async def critique_trade_setup(
         f"KANDIDAT SETUP:\n{json.dumps(candidate_plan, ensure_ascii=False)}\n\n"
         f"RINGKASAN MARKET:\n{json.dumps(compact_snap, ensure_ascii=False)}"
     )
-    eff_max_tokens = min(1024, max(512, int(max_tokens if max_tokens is not None else settings.llm_max_tokens)))
+    # Reasoning models spend part of the budget before the JSON; 512-1024 truncated ~30% of verdicts on VPS.
+    base_tokens = int(max_tokens if max_tokens is not None else settings.llm_max_tokens)
+    token_plan = [max(CRITIC_MIN_TOKENS, min(CRITIC_MAX_TOKENS, base_tokens))]
+    if token_plan[0] < CRITIC_MAX_TOKENS:
+        token_plan.append(min(CRITIC_MAX_TOKENS, token_plan[0] * 2))
     critic_messages = [
         {"role": "system", "content": CRITIC_SYSTEM_PROMPT},
         {"role": "user", "content": user_msg},
     ]
-    endpoint_url, headers, payload_plain, eff_fmt = _build_llm_request(
-        provider=provider,
-        base_url=base_url,
-        api_key=api_key,
-        model_id=model_id,
-        messages=critic_messages,
-        max_tokens=eff_max_tokens,
-        temperature=0.0,
-        api_format=api_format,
-        response_format=None,
-    )
 
     own_client = False
     if client is None:
         client = httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds or settings.llm_timeout_seconds))
         own_client = True
+    last_problem = "Critic response kosong"
     try:
-        if eff_fmt == "anthropic_messages":
-            resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
-        else:
-            _, _, payload_obj, _ = _build_llm_request(
+        for attempt, eff_max_tokens in enumerate(token_plan, start=1):
+            endpoint_url, headers, payload_plain, eff_fmt = _build_llm_request(
                 provider=provider,
                 base_url=base_url,
                 api_key=api_key,
@@ -1100,35 +1092,93 @@ async def critique_trade_setup(
                 max_tokens=eff_max_tokens,
                 temperature=0.0,
                 api_format=api_format,
-                response_format={"type": "json_object"},
+                response_format=None,
             )
-            resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_obj)
-            if resp.status_code in (400, 422):
+            if eff_fmt == "anthropic_messages":
                 resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
-        if resp.is_error:
-            log.warning("AI Critic HTTP %s on %s; fail-open APPROVE", resp.status_code, snapshot.get("symbol"))
-            return {"verdict": "APPROVE", "risk_flags": [], "reason": f"Critic error HTTP {resp.status_code}", "skipped": True}
-        raw = resp.json()
-        content, reasoning, _ = _extract_choice_fields(raw)
-        text = content or reasoning
-        if not text:
-            return {"verdict": "APPROVE", "risk_flags": [], "reason": "Critic response kosong", "skipped": True}
-        parsed = json.loads(_extract_json_content(text))
-        if not isinstance(parsed, dict):
-            return {"verdict": "APPROVE", "risk_flags": [], "reason": "Critic JSON bukan object", "skipped": True}
-        verdict = str(parsed.get("verdict") or "APPROVE").strip().upper()
-        if verdict not in {"APPROVE", "REJECT"}:
-            verdict = "APPROVE"
-        flags_raw = parsed.get("risk_flags")
-        flags = [str(f).strip()[:120] for f in flags_raw[:4]] if isinstance(flags_raw, list) else []
-        reason = str(parsed.get("reason") or "").strip()[:240]
-        return {"verdict": verdict, "risk_flags": flags, "reason": reason, "skipped": False}
+            else:
+                _, _, payload_obj, _ = _build_llm_request(
+                    provider=provider,
+                    base_url=base_url,
+                    api_key=api_key,
+                    model_id=model_id,
+                    messages=critic_messages,
+                    max_tokens=eff_max_tokens,
+                    temperature=0.0,
+                    api_format=api_format,
+                    response_format={"type": "json_object"},
+                )
+                resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_obj)
+                if resp.status_code in (400, 422):
+                    resp = await _post_llm_with_temp_fallback(client, endpoint_url, headers, payload_plain)
+            if resp.is_error:
+                log.warning("AI Critic HTTP %s on %s; fail-open APPROVE", resp.status_code, snapshot.get("symbol"))
+                return {"verdict": "APPROVE", "risk_flags": [], "reason": f"Critic error HTTP {resp.status_code}", "skipped": True}
+            content, reasoning, _ = _extract_choice_fields(resp.json())
+            result = parse_critic_response(content, reasoning)
+            if result is not None:
+                if attempt > 1:
+                    result["attempts"] = attempt
+                return result
+            last_problem = "Critic response kosong" if not (content or reasoning) else "Critic JSON terpotong / tidak valid"
+            log.info("AI Critic attempt %s on %s unusable (%s)", attempt, snapshot.get("symbol"), last_problem)
+        return {"verdict": "APPROVE", "risk_flags": [], "reason": last_problem, "skipped": True}
     except Exception as exc:
         log.warning("AI Critic failed on %s (%s); fail-open APPROVE", snapshot.get("symbol"), exc)
         return {"verdict": "APPROVE", "risk_flags": [], "reason": f"Critic error: {str(exc)[:120]}", "skipped": True}
     finally:
         if own_client:
             await client.aclose()
+
+
+CRITIC_MIN_TOKENS = 1536
+CRITIC_MAX_TOKENS = 4096
+_CRITIC_VERDICT_RE = re.compile(r'"verdict"\s*:\s*"(APPROVE|REJECT)"', re.I)
+_CRITIC_REASON_RE = re.compile(r'"reason"\s*:\s*"((?:[^"\\]|\\.)*)', re.S)
+_CRITIC_FLAG_RE = re.compile(r'"((?:[^"\\]|\\.){3,120})"')
+
+
+def parse_critic_response(content: Optional[str], reasoning: Optional[str] = None) -> Optional[dict[str, Any]]:
+    """Parse a critic reply into {verdict, risk_flags, reason, skipped=False}; None when no verdict is recoverable.
+
+    Prefers the answer content over reasoning text. A truncated JSON keeps its verdict when the
+    `"verdict": "..."` pair itself arrived intact (marked `partial`).
+    """
+    for text in (content, reasoning):
+        if not text:
+            continue
+        try:
+            parsed = json.loads(_extract_json_content(text))
+        except Exception:  # noqa: BLE001
+            parsed = None
+        if isinstance(parsed, dict) and str(parsed.get("verdict") or "").strip().upper() in {"APPROVE", "REJECT"}:
+            flags_raw = parsed.get("risk_flags")
+            flags = [str(f).strip()[:120] for f in flags_raw[:4]] if isinstance(flags_raw, list) else []
+            return {
+                "verdict": str(parsed["verdict"]).strip().upper(),
+                "risk_flags": flags,
+                "reason": str(parsed.get("reason") or "").strip()[:240],
+                "skipped": False,
+            }
+    if content:
+        m = _CRITIC_VERDICT_RE.search(content)
+        if m:
+            reason_m = _CRITIC_REASON_RE.search(content)
+            flags: list[str] = []
+            flags_at = content.find('"risk_flags"')
+            if flags_at >= 0:
+                seg = content[flags_at + len('"risk_flags"'):]
+                seg = seg[: seg.find("]")] if "]" in seg else seg
+                seg = seg.split('"reason"')[0]
+                flags = [f.strip()[:120] for f in _CRITIC_FLAG_RE.findall(seg)[:4]]
+            return {
+                "verdict": m.group(1).upper(),
+                "risk_flags": flags,
+                "reason": (reason_m.group(1).strip()[:240] if reason_m else ""),
+                "skipped": False,
+                "partial": True,
+            }
+    return None
 
 
 AI_AUTOPILOT_TRIAGE_SYSTEM_PROMPT = (

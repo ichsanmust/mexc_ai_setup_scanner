@@ -1216,7 +1216,7 @@ function buildScanSettingsHtml(cfg, fallbackStrategy) {
             cfg.ai_critic_enabled == null
               ? "-"
               : cfg.ai_critic_enabled
-                ? `<b style="color: var(--success, #22c55e);">Aktif (ON)</b>`
+                ? `<b style="color: var(--success, #22c55e);">Aktif (${cfg.ai_critic_mode === "BLOCK" ? "BLOKIR" : "SARAN"})</b>`
                 : "Nonaktif (OFF)"
           )}
           ${item("MEXC Base URL", `<code>${escapeHtml(cfg.mexc_base_url || "-")}</code>`)}
@@ -2609,6 +2609,12 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
             <strong>${escapeHtml(s.strategy_used)}</strong>
             ${holdHtml}
             ${tfLine}
+            ${(() => {
+              const ci = criticInfo(s);
+              if (!ci || ci.kind === "ok") return "";
+              const cls = ci.kind === "warn" ? "badge-inv-warn" : "badge-muted";
+              return `<div class="inv-row-alert" title="${escapeHtml(ci.tip)}"><span class="badge ${cls}">${ci.kind === "warn" ? "&#9888; " : ""}${escapeHtml(ci.label)}</span></div>`;
+            })()}
           </td>
           <td>
             <div>E: ${fmtPrice(s.entry_price)}</div>
@@ -3861,7 +3867,10 @@ function selectSetup(setup) {
         : "";
       reasonBox.innerHTML = `${htfTxt ? `<h4>HTF Analysis</h4><p>${escapeHtml(htfTxt)}</p>` : ""}${
         ltfTxt ? `<h4>LTF Trigger Analysis</h4><p>${escapeHtml(ltfTxt)}</p>` : ""
-      }${chkHtml ? `<h4>Checklist Konfluensi</h4>${chkHtml}` : ""}`;
+      }${chkHtml ? `<h4>Checklist Konfluensi</h4>${chkHtml}` : ""}${criticDetailHtml(setup)}`;
+      reasonBox.classList.remove("hidden");
+    } else if (criticInfo(setup)) {
+      reasonBox.innerHTML = criticDetailHtml(setup);
       reasonBox.classList.remove("hidden");
     } else {
       reasonBox.innerHTML = "";
@@ -4003,6 +4012,37 @@ async function triggerSelectedSetupInvalidationAI() {
       aiBtn.textContent = origLabel;
     }
   }
+}
+
+function criticDetailHtml(setup) {
+  const ci = criticInfo(setup);
+  if (!ci) return "";
+  const head =
+    ci.kind === "warn"
+      ? `<span class="badge badge-inv-warn">&#9888; ${escapeHtml(ci.label)}</span>`
+      : ci.kind === "skip"
+        ? `<span class="badge badge-muted">${escapeHtml(ci.label)}</span>`
+        : `<span class="badge badge-hit-tp">&#10003; ${escapeHtml(ci.label)}</span>`;
+  const flags = ci.flags.length
+    ? `<ul style="margin:6px 0 0 18px;">${ci.flags.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul>`
+    : "";
+  const note =
+    ci.kind === "warn"
+      ? `<div class="subtitle-sm" style="margin-top:4px;">Mode SARAN: setup tetap ditampilkan — putuskan sendiri sebelum entry manual.</div>`
+      : "";
+  return `<h4>AI Critic (Tahap 2)</h4><div>${head}</div>${ci.reason ? `<p>${escapeHtml(ci.reason)}</p>` : ""}${flags}${note}`;
+}
+
+function criticInfo(setup) {
+  const c = (setup && setup.ai_payload && setup.ai_payload.ai_critic) || null;
+  if (!c || typeof c !== "object") return null;
+  const flags = Array.isArray(c.risk_flags) ? c.risk_flags.filter(Boolean) : [];
+  const reason = String(c.reason || "").trim();
+  if (c.skipped) return { kind: "skip", label: "Critic gagal", tip: reason || "Critic tidak memberi jawaban (fail-open)", flags, reason };
+  if (c.verdict === "REJECT") {
+    return { kind: "warn", label: "Critic: berisiko", tip: [reason, ...flags].filter(Boolean).join(" • "), flags, reason };
+  }
+  return { kind: "ok", label: "Critic: OK", tip: reason || "Tidak ada cacat fatal", flags, reason };
 }
 
 function renderSetupHistory(setup) {
@@ -5015,6 +5055,8 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   if (tpMaxRrEl) tpMaxRrEl.value = scannerCfg.tp_max_rr ?? 2.0;
   const aiCriticEl = document.getElementById("cfg-ai-critic-enabled");
   if (aiCriticEl) aiCriticEl.checked = Boolean(scannerCfg.ai_critic_enabled);
+  const aiCriticModeEl = document.getElementById("cfg-ai-critic-mode");
+  if (aiCriticModeEl) aiCriticModeEl.value = scannerCfg.ai_critic_mode || "ADVISORY";
   const btcGuardEl = document.getElementById("cfg-btc-reversal-guard-enabled");
   if (btcGuardEl) btcGuardEl.checked = scannerCfg.btc_reversal_guard_enabled !== false;
   const btcThrEl = document.getElementById("cfg-btc-reversal-pct-threshold");
@@ -5644,6 +5686,7 @@ async function saveScannerSettings() {
     btc_alignment_neutral_min_confidence: parseNumField("cfg-btc-alignment-neutral-conf"),
     tp_max_rr: parseNumField("cfg-tp-max-rr"),
     ai_critic_enabled: document.getElementById("cfg-ai-critic-enabled")?.checked ?? false,
+    ai_critic_mode: document.getElementById("cfg-ai-critic-mode")?.value || "ADVISORY",
     btc_reversal_guard_enabled: document.getElementById("cfg-btc-reversal-guard-enabled")?.checked ?? true,
     btc_reversal_pct_threshold: parseNumField("cfg-btc-reversal-pct-threshold"),
     btc_reversal_gate_pct_threshold: parseNumField("cfg-btc-reversal-gate-pct-threshold"),

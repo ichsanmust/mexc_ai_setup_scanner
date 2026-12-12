@@ -16,7 +16,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261212b" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261212c" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -1213,10 +1213,17 @@
                   <input id="cfg-ai-critic-enabled" type="checkbox" />
                   <span>
                     <strong>AI Second-Opinion / Critic (Tahap 2)</strong>
-                    <button type="button" class="info-btn" data-info-title="AI Second-Opinion / Critic" data-info="Menjalankan verifikasi AI tahap ke-2 (Devil's Advocate) khusus pada kandidat yang sudah lolos LONG/SHORT untuk menyaring cacat fatal (dekat S/R makro, choppy, spread lebar, atau funding/OI berlawanan) sebelum disimpan.">i</button>
+                    <button type="button" class="info-btn" data-info-title="AI Second-Opinion / Critic" data-info="Verifikasi AI tahap ke-2 (Devil's Advocate) yang hanya dijalankan pada setup yang sudah LOLOS validator, memakai level final (TP cap & buffer SL). Mencari cacat fatal: entry menabrak S/R makro, choppy, spread lebar, funding/OI berlawanan. Mode SARAN: setup tetap disimpan dengan label &#9888; risiko (untuk trading manual). Mode BLOKIR: setup ditolak bila Critic REJECT. Replay VPS: 65% penolakan Critic lama sudah tercakup Filter Searah BTC, jadi default SARAN sampai datanya terbukti.">i</button>
                     <span class="auto-hint-pill is-suggest-off auto-active-only hidden" title="Entry Approval Agent di /automation sudah mengevaluasi kualitas setup + BTC + portfolio.">Saran OFF saat AI Aktif</span>
                   </span>
                 </label>
+                <div class="field" style="margin-top: 6px; max-width: 320px;">
+                  <label for="cfg-ai-critic-mode">Mode Critic</label>
+                  <select id="cfg-ai-critic-mode">
+                    <option value="ADVISORY">SARAN — setup tetap muncul + label &#9888; risiko</option>
+                    <option value="BLOCK">BLOKIR — setup ditolak bila Critic REJECT</option>
+                  </select>
+                </div>
                 <small class="auto-field-hint auto-active-only hidden">
                   Entry Approval Agent di <code>/automation</code> sudah menjadi gerbang verifikasi ke-2. Matikan Critic jika ingin menghemat token AI.
                 </small>
@@ -2108,6 +2115,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261212c"></script>
+  <script src="/static/app.js?v=20261212d"></script>
 </body>
 </html>

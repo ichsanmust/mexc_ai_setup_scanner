@@ -486,6 +486,7 @@ class ScannerSettingsOut(BaseModel):
     sl_sr_buffer_atr: float = 0.4
     max_active_same_direction: int = 5
     ai_critic_enabled: bool = False
+    ai_critic_mode: Literal["ADVISORY", "BLOCK"] = "ADVISORY"
     btc_reversal_guard_enabled: bool = True
     btc_reversal_pct_threshold: float = 1.5
     btc_reversal_gate_pct_threshold: float = 1.0
@@ -558,6 +559,7 @@ class ScannerSettingsUpdate(BaseModel):
     sl_sr_buffer_atr: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     max_active_same_direction: Optional[int] = Field(default=None, ge=0, le=50)
     ai_critic_enabled: Optional[bool] = None
+    ai_critic_mode: Optional[Literal["ADVISORY", "BLOCK"]] = None
     btc_reversal_guard_enabled: Optional[bool] = None
     btc_reversal_pct_threshold: Optional[float] = Field(default=None, ge=0.3, le=5.0)
     btc_reversal_gate_pct_threshold: Optional[float] = Field(default=None, ge=0.3, le=5.0)

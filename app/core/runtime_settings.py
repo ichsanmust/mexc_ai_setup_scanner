@@ -43,6 +43,7 @@ RUNTIME_SETTING_KEYS = [
     "sl_sr_buffer_atr",
     "max_active_same_direction",
     "ai_critic_enabled",
+    "ai_critic_mode",
     "btc_reversal_guard_enabled",
     "btc_reversal_pct_threshold",
     "btc_reversal_gate_pct_threshold",
@@ -76,6 +77,7 @@ RUNTIME_SETTING_KEYS = [
 ]
 
 BTC_ALIGNMENT_MODES = {"OFF", "SOFT", "STRICT"}
+AI_CRITIC_MODES = {"ADVISORY", "BLOCK"}
 # Mode yang bisa dipilih user (UI/API): AI Hunter + Autopilot (+ Hybrid Event Radar) atau Pilih Pair Manual.
 PAIR_SELECTION_MODES = {"AI_AUTOPILOT", "CUSTOM"}
 # TOP_N tetap ada sebagai mode internal (CLI `--scan-once --top-n` & test), tidak bisa dipilih dari UI/API.
@@ -143,6 +145,11 @@ def is_event_radar_active(rt_cfg: dict[str, Any]) -> bool:
 def _parse_btc_alignment_mode(raw: Optional[str], default: str = "SOFT") -> str:
     val = (raw if raw is not None else default or "SOFT").strip().upper()
     return val if val in BTC_ALIGNMENT_MODES else "SOFT"
+
+
+def _parse_ai_critic_mode(raw: Optional[str], default: str = "ADVISORY") -> str:
+    val = str(raw if raw is not None else default or "ADVISORY").strip().upper()
+    return val if val in AI_CRITIC_MODES else "ADVISORY"
 
 
 def _parse_tracker_mode(raw: Optional[str], default: str = "LIVE") -> str:
@@ -322,6 +329,7 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
             rows.get("max_active_same_direction"), settings.max_active_same_direction, 0, 50
         ),
         "ai_critic_enabled": _parse_bool(rows.get("ai_critic_enabled"), settings.ai_critic_enabled),
+        "ai_critic_mode": _parse_ai_critic_mode(rows.get("ai_critic_mode"), settings.ai_critic_mode),
         "btc_reversal_guard_enabled": _parse_bool(
             rows.get("btc_reversal_guard_enabled"), settings.btc_reversal_guard_enabled
         ),

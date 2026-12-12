@@ -178,9 +178,17 @@ def validate_and_guard_setup(
     risk_profile: Optional[str] = None,
     min_rr_override: Optional[float] = None,
     sl_sr_buffer_atr_override: Optional[float] = None,
+    runtime_cfg: Optional[dict] = None,
 ) -> tuple[bool, AISetupDecision, str]:
-    """Validate confidence, price geometry, ATR/direction bounds, R:R ratio, and OPEN conflicts."""
-    rt_cfg = resolve_runtime_settings(db) if db is not None else None
+    """Validate confidence, price geometry, ATR/direction bounds, R:R ratio, and OPEN conflicts.
+
+    `runtime_cfg` (an already-resolved runtime settings dict) lets callers run the stateless checks and
+    normalization with live settings but without a DB session (no OPEN-conflict / cooldown / concurrency checks).
+    """
+    if runtime_cfg is not None:
+        rt_cfg = runtime_cfg
+    else:
+        rt_cfg = resolve_runtime_settings(db) if db is not None else None
     eff_risk_profile = (
         (risk_profile or (rt_cfg["risk_profile"] if rt_cfg is not None else settings.risk_profile))
         .strip()

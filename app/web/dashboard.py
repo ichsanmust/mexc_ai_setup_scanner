@@ -1708,6 +1708,8 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
         _upsert_setting(db, "max_active_same_direction", str(body.max_active_same_direction))
     if body.ai_critic_enabled is not None:
         _upsert_setting(db, "ai_critic_enabled", "true" if body.ai_critic_enabled else "false")
+    if body.ai_critic_mode is not None:
+        _upsert_setting(db, "ai_critic_mode", body.ai_critic_mode)
     if body.btc_reversal_guard_enabled is not None:
         _upsert_setting(
             db, "btc_reversal_guard_enabled", "true" if body.btc_reversal_guard_enabled else "false"
@@ -4203,6 +4205,7 @@ SETUP_EXPORT_CSV_COLUMNS: list[str] = [
     "scan_sl_cooldown_minutes",
     "scan_max_active_same_direction",
     "scan_ai_critic_enabled",
+    "scan_ai_critic_mode",
     "scan_prescreen_enabled",
     "scan_autopilot_pool_size",
     "scan_autopilot_max_picks",
@@ -4395,6 +4398,7 @@ def _build_setup_export_row(s: TradeSetup, tz_offset_minutes: int) -> dict[str, 
         "scan_sl_cooldown_minutes": "" if snap.get("sl_cooldown_minutes") is None else snap.get("sl_cooldown_minutes"),
         "scan_max_active_same_direction": "" if snap.get("max_active_same_direction") is None else snap.get("max_active_same_direction"),
         "scan_ai_critic_enabled": "" if snap.get("ai_critic_enabled") is None else str(bool(snap.get("ai_critic_enabled"))).lower(),
+        "scan_ai_critic_mode": snap.get("ai_critic_mode") or "",
         "scan_prescreen_enabled": "" if snap.get("prescreen_enabled") is None else str(bool(snap.get("prescreen_enabled"))).lower(),
         "scan_autopilot_pool_size": "" if snap.get("autopilot_pool_size") is None else snap.get("autopilot_pool_size"),
         "scan_autopilot_max_picks": "" if snap.get("autopilot_max_picks") is None else snap.get("autopilot_max_picks"),

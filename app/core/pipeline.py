@@ -365,6 +365,7 @@ class ScanPipeline:
                     "sl_cooldown_minutes": rt_cfg["sl_cooldown_minutes"],
                     "max_active_same_direction": rt_cfg["max_active_same_direction"],
                     "ai_critic_enabled": rt_cfg["ai_critic_enabled"],
+                    "ai_critic_mode": rt_cfg.get("ai_critic_mode", settings.ai_critic_mode),
                     "prescreen_enabled": bool(settings.prescreen_enabled),
                     "mexc_base_url": rt_cfg["mexc_base_url"],
                     "llm_provider": llm_cfg["provider"],
@@ -1198,7 +1199,12 @@ class ScanPipeline:
                         risk_profile=rt_cfg["risk_profile"],
                         min_rr_override=profiles.get(strat, {}).get("min_rr"),
                     )
-                    if is_valid and critic_result and critic_result.get("verdict") == "REJECT":
+                    if (
+                        is_valid
+                        and critic_result
+                        and critic_result.get("verdict") == "REJECT"
+                        and critic_result.get("mode") == "BLOCK"
+                    ):
                         is_valid = False
                         flags_txt = "; ".join(critic_result.get("risk_flags") or [])
                         critic_reason = critic_result.get("reason") or flags_txt or "Ditolak oleh AI Critic"
@@ -1315,6 +1321,7 @@ class ScanPipeline:
                                     "confidence": normalized.confidence,
                                     "rationale": normalized.rationale,
                                     "pair_selection_mode": rt_cfg.get("pair_selection_mode"),
+                                    "ai_critic": critic_result,
                                     "event_triggers": event_triggers_by_symbol.get(
                                         normalized.symbol or snap.get("symbol") or "", []
                                     ),
@@ -1368,15 +1375,27 @@ class ScanPipeline:
                         and decision.decision in ("LONG", "SHORT")
                         and decision.confidence >= rt_cfg["min_confidence"]
                     ):
-                        critic_result = await critique_trade_setup(
-                            snap,
+                        # Critic runs only on setups the deterministic validator would keep, and judges the
+                        # FINAL levels (TP cap / SL buffer applied). DB-dependent checks happen at persist time.
+                        pre_ok, pre_norm, _pre_reason = validate_and_guard_setup(
                             decision,
-                            llm_cfg,
-                            client=llm_client,
-                            timeout_seconds=rt_cfg["llm_timeout_seconds"],
-                            max_tokens=rt_cfg["llm_max_tokens"],
+                            min_confidence=rt_cfg["min_confidence"],
+                            snapshot=snap,
                             risk_profile=rt_cfg["risk_profile"],
+                            min_rr_override=profiles.get(strat, {}).get("min_rr"),
+                            runtime_cfg=rt_cfg,
                         )
+                        if pre_ok:
+                            critic_result = await critique_trade_setup(
+                                snap,
+                                pre_norm,
+                                llm_cfg,
+                                client=llm_client,
+                                timeout_seconds=rt_cfg["llm_timeout_seconds"],
+                                max_tokens=rt_cfg["llm_max_tokens"],
+                                risk_profile=rt_cfg["risk_profile"],
+                            )
+                            critic_result["mode"] = rt_cfg.get("ai_critic_mode", settings.ai_critic_mode)
                 except Exception as exc:
                     decision, ai_exc = None, exc
 

@@ -132,6 +132,10 @@ async def notify_new_setup(
         f"SL: <code>{_fmt_price(setup_info.get('stop_loss'))}</code> | TP: <code>{_fmt_price(setup_info.get('take_profit'))}</code>",
         f"R:R: <b>{float(rr):.2f}</b> | Confidence: <b>{conf}%</b>" if rr is not None else f"Confidence: <b>{conf}%</b>",
     ]
+    critic = setup_info.get("ai_critic") or {}
+    if critic.get("verdict") == "REJECT":
+        crit_txt = html_escape(str(critic.get("reason") or "; ".join(critic.get("risk_flags") or []) or "-")[:200])
+        lines.append(f"⚠️ <b>Critic: berisiko</b> — {crit_txt}")
     if triggers:
         lines.append(f"Radar Trigger: <code>{html_escape(', '.join(str(t) for t in triggers[:4]))}</code>")
     if rationale:

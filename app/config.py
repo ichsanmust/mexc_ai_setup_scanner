@@ -135,6 +135,8 @@ class Settings(BaseSettings):
     sl_sr_buffer_atr: float = 0.4
     max_active_same_direction: int = 5
     ai_critic_enabled: bool = False
+    # ADVISORY = setup tetap disimpan + label risiko Critic; BLOCK = setup ditolak bila Critic REJECT
+    ai_critic_mode: str = "ADVISORY"
     btc_reversal_guard_enabled: bool = True
     btc_reversal_pct_threshold: float = 1.5
     # Gate setup baru (validator) lebih sensitif dari alarm posisi berjalan (replay 4-12 Des 2026).

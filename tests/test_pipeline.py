@@ -486,6 +486,9 @@ async def test_pipeline_ai_critic_rejects_and_approves_stage2(db_session, monkey
     key_row = db.query(AppSetting).filter(AppSetting.key == "commandcode_api_key").first()
     key_row.value = "test-cmd-key"
     db.add(AppSetting(key="ai_critic_enabled", value="true", description="enable stage 2 critic"))
+    db.add(AppSetting(key="ai_critic_mode", value="BLOCK", description="critic blocks REJECT"))
+    # Sample candles look like a BTC intraday drop; this test is about the critic, not the BTC gate.
+    db.add(AppSetting(key="btc_reversal_guard_enabled", value="false", description="off for critic test"))
     db.commit()
 
     monkeypatch.setattr(pipeline_mod, "SessionLocal", TestingSessionLocal)
