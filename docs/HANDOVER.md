@@ -1,7 +1,7 @@
 # HANDOVER — MEXC AI Setup Scanner & AI Automation
 
 > Dokumen onboarding untuk AI agent / developer baru. Baca file ini **pertama**, lalu rujuk dokumen lain sesuai kebutuhan.
-> Terakhir diperbarui: 2026-12-12 • Basis commit: `951881d` (optimasi AI Automation dari replay paper: Guardrail Anti-BEP, setting risk, `analyze_automation.py`). Setelahnya (belum di-commit saat ditulis): metrik & realisme paper shadow (§2 *Kesiapan Paper Shadow*). Ringkasan perubahan terbaru ada di §7. Cek `git log --oneline -10` untuk commit terkini.
+> Terakhir diperbarui: 2026-12-13 • Basis commit: `d4c7307` (kesiapan paper shadow: clamp leverage paper anti-likuidasi, tick realtime SEMI_AUTO, panel 🚦 Go/No-Go dalam R + epoch paper, approval SEMI_AUTO, token LLM; perbaikan panel /automation). Periode paper baru sejak 2026-12-12 20:32:42 WIB. Ringkasan perubahan terbaru ada di §7. Cek `git log --oneline -10` untuk commit terkini.
 > Fokus berikutnya: kumpulkan periode paper baru mulai 2026-12-12 (aturan scanner + Guardrail Anti-BEP + setting risk baru) sampai 50+ trade, pantau di panel **🚦 Kesiapan Paper Shadow** di `/automation` (PF dalam R, Go/No-Go, approval SEMI_AUTO, token LLM) dan `scripts/analyze_automation.py` (README §9). Setelah 50 trade PAPER, jalankan satu periode `SEMI_AUTO` untuk mengumpulkan approval rate (syarat > 80% dari 20+ usulan). Go/No-Go per 2026-12-12: **NO-GO** (34 trade, PF dalam R 0.90). Phase 6 (live) tetap terkunci.
 
 ---
