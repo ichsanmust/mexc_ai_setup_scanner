@@ -53,7 +53,18 @@ const officeState = {
   frameTick: 0,
   lastRenderMs: 0,
   rafId: null,
+  clearedSeq: 0, // event server dengan seq <= ini disembunyikan (tombol Bersihkan tetap berlaku setelah refresh)
+  demoEvents: [], // log demo lokal, digabung dengan log server
+  snapshotQueued: false, // snapshot yang ditunda selama demo berjalan
+  authFailed: false,
+  wsEverOpened: false,
+  countdownStart: new Map(), // agentId -> { target, startMs } untuk progress bar countdown
+  cardsSignature: "",
+  canvasVisible: true,
 };
+
+const CANVAS_W = 1060;
+const CANVAS_H = 475;
 
 function getToken() {
   return localStorage.getItem(AUTH_TOKEN_KEY) || "";
@@ -102,6 +113,33 @@ function fmtCountdown(isoStr) {
   }
   if (m > 0) return `${m}m ${String(s).padStart(2, "0")}d`;
   return `${s}d`;
+}
+
+const QUIET_LABELS = {
+  auto_pair_min_volume: "Volume min pool",
+  min_atr_pct: "Min ATR%",
+  min_confidence: "Min confidence",
+  event_price_burst_pct: "Radar price burst",
+  event_oi_spike_pct: "Radar OI spike",
+  event_btc_shock_pct: "Radar BTC shock",
+  autopilot_pool_size: "Pool Stage-1",
+  autopilot_max_picks: "Maks kandidat",
+};
+
+function quietTooltip(sys) {
+  const ov = sys?.quiet_market_overrides || {};
+  const lines = ["Mode Market Sepi aktif: aturan scan dilonggarkan (tidak pernah diperketat)."];
+  Object.entries(ov).forEach(([k, v]) => {
+    if (k === "active_strategies") {
+      const added = (v?.to || []).filter((s) => !(v?.from || []).includes(s));
+      if (added.length) lines.push(`• Strategi + ${added.join(", ")}`);
+      return;
+    }
+    lines.push(`• ${QUIET_LABELS[k] || k}: ${v?.from} → ${v?.to}`);
+  });
+  lines.push("• Range 24h min 0,5%, penalti ATR kecil/choppy Stage-1 off, R:R min −0,2");
+  lines.push("• Router AI ikut memakai Mean Reversion & Contrarian Squeeze");
+  return lines.join("\n");
 }
 
 function getDeskById(id) {
@@ -160,7 +198,7 @@ function getDynamicAgentName(agentId, fallbackName) {
     const pmode = String(officeState.system?.pair_selection_mode || "").toUpperCase();
     if (pmode === "TOP_N") return "Top N Volume";
     if (pmode === "AUTO") return "Auto Opportunity";
-    if (pmode === "CUSTOM") return "Custom Pairs";
+    if (pmode === "CUSTOM") return "Pair Manual";
     if (pmode === "AI_EVENT_DRIVEN") return "Scheduled Scan";
     if (pmode === "AI_AUTOPILOT") {
       return officeState.system?.hybrid_radar_enabled ? "Autopilot Hybrid" : "Autopilot Hunter";
@@ -213,13 +251,33 @@ function applyAgentUpdate(ag, { isInitialSnapshot = false, isStatusTickOnly = fa
   }
 }
 
-async function fetchLiveSnapshot() {
+function showAuthGate() {
+  officeState.authFailed = true;
+  clearTimeout(officeState.wsReconnectTimer);
+  document.getElementById("officeApp").style.display = "none";
+  document.getElementById("officeAuthGate").style.display = "block";
+  setWsStatus("err", "Sesi login habis");
+}
+
+// Log yang tampil = log server (kecuali yang sudah dibersihkan) + log demo lokal, urut terbaru.
+function getVisibleEvents() {
+  const server = officeState.events.filter((e) => !(Number(e.seq) > 0 && Number(e.seq) <= officeState.clearedSeq));
+  if (!officeState.demoEvents.length) return server;
+  return [...officeState.demoEvents, ...server].sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0));
+}
+
+async function fetchLiveSnapshot({ force = false } = {}) {
+  if (officeState.authFailed) return null;
+  if (officeState.demoRunning && !force) {
+    // Jangan timpa animasi demo; sinkron sekali setelah demo selesai.
+    officeState.snapshotQueued = true;
+    return null;
+  }
   const token = getToken();
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const resp = await fetch("/api/agents/live-state", { headers });
   if (resp.status === 401) {
-    document.getElementById("officeApp").style.display = "none";
-    document.getElementById("officeAuthGate").style.display = "block";
+    showAuthGate();
     return null;
   }
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -237,6 +295,7 @@ async function fetchLiveSnapshot() {
 }
 
 function connectWebSocket() {
+  if (officeState.authFailed) return;
   const token = getToken();
   if (!token) {
     setWsStatus("warn", "Mode Tanpa Token");
@@ -252,13 +311,19 @@ function connectWebSocket() {
   const ws = new WebSocket(wsUrl);
   officeState.ws = ws;
 
-  ws.onopen = () => setWsStatus("ok", "Live WebSocket");
+  ws.onopen = () => {
+    setWsStatus("ok", "Live WebSocket");
+    // Setelah reconnect, sinkron ulang supaya event yang terlewat saat putus tidak membuat status basi.
+    if (officeState.wsEverOpened) fetchLiveSnapshot().catch(() => {});
+    officeState.wsEverOpened = true;
+  };
   ws.onmessage = (ev) => {
     try {
       const msg = JSON.parse(ev.data);
       const evtType = msg.type || msg.event;
       const payload = msg.data || msg.payload || {};
       if (evtType === "agent_activity") {
+        if (officeState.demoRunning) return; // demo memakai papan lokal; snapshot disinkron setelah demo
         if (payload.agent && payload.agent.id) {
           applyAgentUpdate(payload.agent, { isStatusTickOnly: !payload.event });
         }
@@ -281,7 +346,12 @@ function connectWebSocket() {
       }
     } catch (_) {}
   };
-  ws.onclose = () => {
+  ws.onclose = (ev) => {
+    if (officeState.ws !== ws) return; // socket lama yang sudah diganti
+    if (ev && ev.code === 4401) {
+      showAuthGate(); // token tidak valid: berhenti reconnect tiap 4 detik
+      return;
+    }
     setWsStatus("warn", "Reconnecting...");
     clearTimeout(officeState.wsReconnectTimer);
     officeState.wsReconnectTimer = setTimeout(connectWebSocket, 4000);
@@ -348,10 +418,41 @@ function renderSystemSummary() {
     }
   }
 
+  const quietOn = Boolean(sys.quiet_market_mode_enabled);
   const scanEl = document.getElementById("sumScanMode");
   if (scanEl) {
     scanEl.textContent = `Scan: ${getScanModeLabel(sys)}`;
   }
+  const quietPill = document.getElementById("officeQuietPill");
+  if (quietPill) {
+    quietPill.style.display = quietOn ? "" : "none";
+    quietPill.title = quietOn ? quietTooltip(sys) : "";
+  }
+  const setTxt = (id, txt, title) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = txt;
+    if (title !== undefined) el.title = title;
+  };
+  const scanLabel = getScanModeLabel(sys);
+  const [scanBase, scanSched] = scanLabel.split(" • ");
+  setTxt("kpiScanMode", `${quietOn ? "🌙 " : ""}${scanBase}`, scanLabel);
+  setTxt("kpiScanSub", `${scanSched || "-"}${quietOn ? " • Mode Market Sepi" : ""}`, quietOn ? quietTooltip(sys) : "");
+  setTxt("kpiAutoMode", modeLabel, modeLabel);
+  setTxt(
+    "kpiAutoSub",
+    sys.kill_switch_active
+      ? "🔴 Kill switch aktif"
+      : isSemiAuto
+        ? `Pending approval: ${Number(sys.pending_approvals_count || 0)}`
+        : `Venue: ${isLive ? "MEXC LIVE (terkunci)" : "Paper"}`,
+  );
+  setTxt("kpiPositions", `${sys.open_positions_count || 0} aktif`);
+  setTxt("kpiPositionsSub", `${sys.pending_orders_count || 0} order LIMIT pending`);
+  const btcAg = officeState.agents.get("btc_radar") || {};
+  const btcAlert = String(btcAg.state || "").toUpperCase() === "ALERT";
+  setTxt("kpiBtc", btcAlert ? `⚠️ ${btcAg.task || "BTC Reversal"}` : btcAg.meta?.guard_enabled === false ? "Radar OFF" : "Normal");
+  setTxt("kpiBtcSub", btcAlert ? "Position Manager memicu BTC_SHOCK" : "Tidak ada reversal aktif");
   const autoEl = document.getElementById("sumAutoMode");
   if (autoEl) autoEl.textContent = `Mode AI: ${modeLabel}`;
   const openEl = document.getElementById("sumOpenPos");
@@ -391,55 +492,103 @@ function statePillClass(st) {
   return "";
 }
 
+function countdownProgress(agentId, isoStr) {
+  const target = Date.parse(isoStr || "");
+  if (!Number.isFinite(target)) {
+    officeState.countdownStart.delete(agentId);
+    return null;
+  }
+  let rec = officeState.countdownStart.get(agentId);
+  if (!rec || rec.target !== target) {
+    rec = { target, startMs: Date.now() };
+    officeState.countdownStart.set(agentId, rec);
+  }
+  const span = rec.target - rec.startMs;
+  if (span <= 0) return 100;
+  return Math.max(0, Math.min(100, ((Date.now() - rec.startMs) / span) * 100));
+}
+
+function agentForDesk(desk) {
+  return officeState.agents.get(desk.id) || { id: desk.id, name: desk.name, role: desk.role, state: "IDLE", task: "Standby" };
+}
+
+function cardRole(ag) {
+  if (ag.id === "autopilot" && officeState.system?.quiet_market_mode_enabled) return `${ag.role || ""} • 🌙 Mode Sepi`;
+  return ag.role || "";
+}
+
+// Render ulang kartu hanya saat isinya berubah; countdown & progress diperbarui tiap detik tanpa membangun ulang DOM.
 function renderAgentCards() {
   const grid = document.getElementById("officeAgentsGrid");
   if (!grid) return;
-  grid.innerHTML = DESK_LAYOUT.map((desk) => {
-    const ag = officeState.agents.get(desk.id) || {
-      id: desk.id,
-      name: desk.name,
-      role: desk.role,
-      state: "IDLE",
-      task: "Standby",
-    };
-    const st = String(ag.state || "IDLE").toUpperCase();
-    const cd = fmtCountdown(ag.next_run_at);
-    const cdHtml = cd ? `<span style="color:#38bdf8;font-weight:600;">⏱ ${esc(cd)}</span>` : `<span>${esc(fmtWibTime(ag.updated_at))}</span>`;
-    const cls = [
-      "agent-card",
-      st === "WORKING" ? "is-working" : "",
-      st === "ALERT" ? "is-alert" : "",
-      officeState.selectedAgentId === ag.id ? "is-selected" : "",
-    ].filter(Boolean).join(" ");
-    const modelLabel = ag.model || "System";
-    return `
-      <div class="${cls}" data-agent-card="${esc(ag.id)}">
-        <div class="agent-card-top">
-          <div>
-            <div class="agent-card-name">${esc(ag.name)}</div>
-            <div class="agent-card-role">${esc(ag.role)}</div>
+  const sig = JSON.stringify([
+    officeState.selectedAgentId,
+    officeState.system?.quiet_market_mode_enabled,
+    DESK_LAYOUT.map((d) => {
+      const ag = agentForDesk(d);
+      return [ag.name, ag.role, ag.state, ag.task, ag.symbol, ag.model, ag.next_run_at ? 1 : 0, ag.next_run_at ? "" : ag.updated_at];
+    }),
+  ]);
+  if (sig !== officeState.cardsSignature) {
+    officeState.cardsSignature = sig;
+    grid.innerHTML = DESK_LAYOUT.map((desk) => {
+      const ag = agentForDesk(desk);
+      const st = String(ag.state || "IDLE").toUpperCase();
+      const cls = [
+        "agent-card",
+        st === "WORKING" ? "is-working" : "",
+        st === "ALERT" ? "is-alert" : "",
+        st === "OFF" ? "is-off" : "",
+        officeState.selectedAgentId === ag.id ? "is-selected" : "",
+      ].filter(Boolean).join(" ");
+      const modelLabel = ag.model || "System";
+      const role = cardRole(ag);
+      return `
+        <div class="${cls}" data-agent-card="${esc(ag.id)}" style="--accent:${desk.accent};" role="button" tabindex="0" aria-pressed="${officeState.selectedAgentId === ag.id}">
+          <div class="agent-card-top">
+            <div class="agent-avatar">${esc(desk.icon)}</div>
+            <div class="agent-card-head">
+              <div class="agent-card-name">${esc(ag.name)}</div>
+              <div class="agent-card-role" title="${esc(role)}">${esc(role)}</div>
+            </div>
+            <span class="office-pill ${statePillClass(st)}">${esc(st)}</span>
           </div>
-          <span class="office-pill ${statePillClass(st)}">${esc(st)}</span>
+          <div class="agent-card-task" title="${esc(ag.detail || ag.task || "")}">${ag.symbol ? `<strong>${esc(ag.symbol)}</strong> — ` : ""}${esc(ag.task || "Standby")}</div>
+          <div class="agent-progress" data-progress-for="${esc(ag.id)}" style="${ag.next_run_at ? "" : "visibility:hidden;"}"><span></span></div>
+          <div class="agent-card-meta">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:68%;" title="${esc(modelLabel)}">${esc(modelLabel)}</span>
+            <span data-cd-for="${esc(ag.id)}"></span>
+          </div>
         </div>
-        <div class="agent-card-task">${ag.symbol ? `<strong>${esc(ag.symbol)}</strong> — ` : ""}${esc(ag.task || "Standby")}</div>
-        <div class="agent-card-meta">
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:74%;" title="${esc(modelLabel)}">${esc(modelLabel)}</span>
-          ${cdHtml}
-        </div>
-      </div>
-    `;
-  }).join("");
+      `;
+    }).join("");
+  }
+  updateCardCountdowns();
+}
 
-  grid.querySelectorAll("[data-agent-card]").forEach((el) => {
-    el.addEventListener("click", () => {
-      const id = el.getAttribute("data-agent-card");
-      officeState.selectedAgentId = officeState.selectedAgentId === id ? "ALL" : id;
-      const sel = document.getElementById("officeLogFilter");
-      if (sel) sel.value = officeState.selectedAgentId;
-      renderAgentCards();
-      renderLogs();
-    });
+function updateCardCountdowns() {
+  DESK_LAYOUT.forEach((desk) => {
+    const ag = agentForDesk(desk);
+    const cdEl = document.querySelector(`[data-cd-for="${desk.id}"]`);
+    if (cdEl) {
+      const cd = fmtCountdown(ag.next_run_at);
+      const html = cd ? `<span class="cd">⏱ ${esc(cd)}</span>` : `<span>${esc(fmtWibTime(ag.updated_at))}</span>`;
+      if (cdEl.innerHTML !== html) cdEl.innerHTML = html;
+    }
+    const bar = document.querySelector(`[data-progress-for="${desk.id}"] > span`);
+    if (bar) {
+      const pct = countdownProgress(desk.id, ag.next_run_at);
+      bar.style.width = pct === null ? "0%" : `${pct.toFixed(1)}%`;
+    }
   });
+}
+
+function selectAgent(id) {
+  officeState.selectedAgentId = officeState.selectedAgentId === id ? "ALL" : id;
+  const sel = document.getElementById("officeLogFilter");
+  if (sel) sel.value = officeState.selectedAgentId;
+  renderAgentCards();
+  renderLogs();
 }
 
 function renderLogFilterOptions() {
@@ -461,9 +610,8 @@ function renderLogs() {
   const box = document.getElementById("officeLogList");
   if (!box) return;
   const filter = officeState.selectedAgentId;
-  const rows = filter === "ALL"
-    ? officeState.events
-    : officeState.events.filter((e) => e.agent_id === filter);
+  const all = getVisibleEvents();
+  const rows = filter === "ALL" ? all : all.filter((e) => e.agent_id === filter);
 
   if (!rows.length) {
     box.innerHTML = `<div style="color:var(--office-muted);padding:10px;">Belum ada aktivitas tercatat${filter !== "ALL" ? " untuk agen ini" : ""}. Klik <strong>▶ Demo Simulasi</strong> untuk melihat animasi alur kerja.</div>`;
@@ -475,10 +623,10 @@ function renderLogs() {
     const symTxt = ev.symbol ? `[${ev.symbol}] ` : "";
     const detailTxt = ev.detail ? ` — <span style="color:var(--office-muted);">${esc(ev.detail)}</span>` : "";
     return `
-      <div class="office-log-row">
+      <div class="office-log-row${ev.is_demo ? " is-demo" : ""}" style="--row-color:${color};">
         <span style="color:var(--office-muted);">${esc(fmtWibTime(ev.at))}</span>
-        <strong style="color:#e2e8f0;">${esc(getDynamicAgentName(ev.agent_id, ev.agent_name))}</strong>
-        <span style="color:${color};font-weight:700;">${esc(st)}</span>
+        <strong>${esc(getDynamicAgentName(ev.agent_id, ev.agent_name))}</strong>
+        <span class="office-log-state">${esc(st)}</span>
         <span>${esc(symTxt)}${esc(ev.task)}${detailTxt}</span>
       </div>
     `;
@@ -513,8 +661,15 @@ function drawOfficeCanvas(ts) {
   if (!ctx) return;
 
   const isDark = document.documentElement.getAttribute("data-theme") !== "light";
-  const W = canvas.width;
-  const H = canvas.height;
+  // HiDPI: backing store mengikuti devicePixelRatio (maks 2) supaya teks tajam; koordinat gambar tetap 1060x475.
+  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+  if (canvas.width !== Math.round(CANVAS_W * dpr)) {
+    canvas.width = Math.round(CANVAS_W * dpr);
+    canvas.height = Math.round(CANVAS_H * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const W = CANVAS_W;
+  const H = CANVAS_H;
   const tick = officeState.frameTick;
 
   // 1. Background pixel tile floor
@@ -540,7 +695,16 @@ function drawOfficeCanvas(ts) {
 
   ctx.font = "bold 11px ui-monospace, Menlo, monospace";
   ctx.fillStyle = isDark ? "#38bdf8" : "#0284c7";
-  ctx.fillText(`SCANNER & RADAR FLOOR — ${getScanModeLabel(officeState.system).toUpperCase()}`, 34, 36);
+  const scanHeader = `SCANNER & RADAR FLOOR — ${getScanModeLabel(officeState.system).toUpperCase()}`;
+  ctx.fillText(scanHeader, 34, 36);
+  if (officeState.system?.quiet_market_mode_enabled) {
+    const qx = 34 + ctx.measureText(scanHeader).width + 12;
+    const qTxt = "🌙 MODE MARKET SEPI";
+    const qw = ctx.measureText(qTxt).width + 16;
+    drawRoundedPill(ctx, qx, 24, qw, 17, 8, isDark ? "rgba(139,92,246,0.18)" : "rgba(139,92,246,0.12)", "rgba(139,92,246,0.55)");
+    ctx.fillStyle = isDark ? "#c4b5fd" : "#6d28d9";
+    ctx.fillText(qTxt, qx + 8, 36);
+  }
 
   const floorAutoEnabled = Boolean(officeState.system?.automation_enabled) && String(officeState.system?.automation_mode || "OFF").toUpperCase() !== "OFF";
   const floorModeLabel = floorAutoEnabled
@@ -744,11 +908,14 @@ function drawOfficeCanvas(ts) {
   }
 }
 
+const REDUCED_MOTION = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches || false;
+
 function animationLoop(ts) {
   officeState.rafId = requestAnimationFrame(animationLoop);
-  if (document.hidden) return;
-  // Cap at ~24 FPS so browser CPU & battery stay super light
-  if (ts - officeState.lastRenderMs < 42) return;
+  if (document.hidden || !officeState.canvasVisible) return;
+  // Cap ~24 FPS (atau ~8 FPS bila pengguna memilih reduced motion) supaya CPU & baterai browser tetap ringan
+  const frameMs = REDUCED_MOTION ? 125 : 42;
+  if (ts - officeState.lastRenderMs < frameMs) return;
   officeState.lastRenderMs = ts;
   officeState.frameTick += 1;
   drawOfficeCanvas(ts);
@@ -759,6 +926,7 @@ function animationLoop(ts) {
 async function runDemoSimulation() {
   if (officeState.demoRunning) return;
   officeState.demoRunning = true;
+  officeState.snapshotQueued = false;
   const btn = document.getElementById("btnOfficeDemo");
   if (btn) {
     btn.disabled = true;
@@ -771,7 +939,7 @@ async function runDemoSimulation() {
     const updated = { ...prev, name: prev.name || deskMeta?.name || id, state, task, symbol: sym, updated_at: new Date().toISOString() };
     officeState.agents.set(id, updated);
     if (handoffTo) spawnPacket(id, handoffTo, handoffLabel || sym, state);
-    officeState.events.unshift({
+    officeState.demoEvents.unshift({
       at: updated.updated_at,
       agent_id: id,
       agent_name: updated.name,
@@ -779,7 +947,9 @@ async function runDemoSimulation() {
       task: `[DEMO] ${task}`,
       symbol: sym,
       detail: "Simulasi visual lokal (tidak mengubah data trading)",
+      is_demo: true,
     });
+    if (officeState.demoEvents.length > 40) officeState.demoEvents.length = 40;
     renderAgentCards();
     renderLogs();
   };
@@ -844,11 +1014,13 @@ async function runDemoSimulation() {
     await wait(1200);
   } finally {
     officeState.demoRunning = false;
+    officeState.snapshotQueued = false;
     if (btn) {
       btn.disabled = false;
       btn.textContent = "▶ Demo Simulasi";
     }
-    fetchLiveSnapshot().catch(() => {});
+    // Kembalikan papan ke status asli; log demo tetap terlihat (ditandai garis putus-putus).
+    fetchLiveSnapshot({ force: true }).catch(() => {});
   }
 }
 
@@ -876,7 +1048,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   document.getElementById("btnOfficeDemo")?.addEventListener("click", runDemoSimulation);
   document.getElementById("btnClearLog")?.addEventListener("click", () => {
+    officeState.clearedSeq = officeState.events.reduce((m, e) => Math.max(m, Number(e.seq) || 0), officeState.clearedSeq);
     officeState.events = [];
+    officeState.demoEvents = [];
     renderLogs();
   });
   document.getElementById("officeLogFilter")?.addEventListener("change", (e) => {
@@ -889,21 +1063,39 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("officeCanvas")?.addEventListener("click", (e) => {
     const canvas = e.currentTarget;
     const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
+    const scaleX = CANVAS_W / rect.width;
+    const scaleY = CANVAS_H / rect.height;
     const mx = (e.clientX - rect.left) * scaleX;
     const my = (e.clientY - rect.top) * scaleY;
     for (const d of DESK_LAYOUT) {
       if (Math.abs(mx - d.x) <= 84 && Math.abs(my - d.y) <= 68) {
-        officeState.selectedAgentId = officeState.selectedAgentId === d.id ? "ALL" : d.id;
-        const sel = document.getElementById("officeLogFilter");
-        if (sel) sel.value = officeState.selectedAgentId;
-        renderAgentCards();
-        renderLogs();
+        selectAgent(d.id);
         return;
       }
     }
   });
+
+  // Satu listener (event delegation) untuk semua kartu agen: tidak perlu memasang ulang listener tiap render.
+  const grid = document.getElementById("officeAgentsGrid");
+  grid?.addEventListener("click", (e) => {
+    const card = e.target.closest("[data-agent-card]");
+    if (card) selectAgent(card.getAttribute("data-agent-card"));
+  });
+  grid?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const card = e.target.closest("[data-agent-card]");
+    if (!card) return;
+    e.preventDefault();
+    selectAgent(card.getAttribute("data-agent-card"));
+  });
+
+  // Hentikan render canvas saat tidak terlihat di layar (scroll ke bawah) supaya CPU browser tetap ringan.
+  const canvasEl = document.getElementById("officeCanvas");
+  if (canvasEl && "IntersectionObserver" in window) {
+    new IntersectionObserver((entries) => {
+      officeState.canvasVisible = entries.some((en) => en.isIntersecting);
+    }).observe(canvasEl);
+  }
 
   await fetchLiveSnapshot().catch(() => {});
   connectWebSocket();
@@ -911,7 +1103,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Refresh local countdown text in cards once per second (zero server calls!)
   setInterval(() => {
     if (!document.hidden && !officeState.demoRunning) {
-      renderAgentCards();
+      updateCardCountdowns();
     }
   }, 1000);
 
@@ -921,6 +1113,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       fetchLiveSnapshot().catch(() => {});
     }
   }, 45000);
+  // Tab kembali aktif setelah lama tersembunyi: sinkron sekali (bukan polling tambahan).
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) fetchLiveSnapshot().catch(() => {});
+  });
 
   officeState.rafId = requestAnimationFrame(animationLoop);
 });

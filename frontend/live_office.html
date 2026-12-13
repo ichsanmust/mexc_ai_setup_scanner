@@ -4,27 +4,38 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Live AI Office — MEXC AI Setup Scanner</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261209-live1" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261213b" />
   <style>
     :root {
-      --office-bg: #0b1120;
-      --office-card: #111827;
-      --office-border: rgba(148, 163, 184, 0.16);
+      --office-bg: #070b16;
+      --office-bg-grad: radial-gradient(1200px 600px at 10% -10%, rgba(56, 189, 248, 0.10), transparent 60%),
+        radial-gradient(900px 500px at 100% 0%, rgba(139, 92, 246, 0.10), transparent 55%);
+      --office-card: rgba(17, 24, 39, 0.72);
+      --office-card-solid: #111827;
+      --office-border: rgba(148, 163, 184, 0.14);
       --office-text: #e2e8f0;
       --office-muted: #94a3b8;
+      --office-soft: rgba(148, 163, 184, 0.08);
+      --office-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
     }
     html[data-theme="light"] {
-      --office-bg: #f1f5f9;
-      --office-card: #ffffff;
-      --office-border: rgba(15, 23, 42, 0.12);
+      --office-bg: #eef2f7;
+      --office-bg-grad: radial-gradient(1200px 600px at 10% -10%, rgba(56, 189, 248, 0.12), transparent 60%),
+        radial-gradient(900px 500px at 100% 0%, rgba(139, 92, 246, 0.10), transparent 55%);
+      --office-card: rgba(255, 255, 255, 0.82);
+      --office-card-solid: #ffffff;
+      --office-border: rgba(15, 23, 42, 0.10);
       --office-text: #0f172a;
       --office-muted: #64748b;
+      --office-soft: rgba(15, 23, 42, 0.04);
+      --office-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
     }
     body {
       margin: 0;
-      background: var(--office-bg);
+      background: var(--office-bg-grad), var(--office-bg);
+      background-attachment: fixed;
       color: var(--office-text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     .office-topbar {
       position: sticky;
@@ -35,23 +46,33 @@
       justify-content: space-between;
       gap: 12px;
       flex-wrap: wrap;
-      padding: 10px 18px;
+      padding: 10px 20px;
       background: var(--office-card);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--office-border);
     }
     .office-brand {
       display: flex;
       align-items: center;
       gap: 10px;
+      flex-wrap: wrap;
       font-weight: 700;
       font-size: 15px;
     }
-    .office-nav {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
+    .office-logo {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, #38bdf8, #8b5cf6);
+      color: #fff;
+      font-size: 15px;
+      box-shadow: 0 4px 12px rgba(56, 189, 248, 0.35);
     }
+    .office-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .office-nav .btn { border-radius: 10px; }
     .office-pill {
       display: inline-flex;
       align-items: center;
@@ -61,228 +82,199 @@
       font-size: 11.5px;
       font-weight: 700;
       border: 1px solid var(--office-border);
-      background: rgba(148, 163, 184, 0.08);
+      background: var(--office-soft);
+      white-space: nowrap;
     }
     .office-pill.ok { color: #22c55e; border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.12); }
     .office-pill.warn { color: #f59e0b; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.12); }
     .office-pill.err { color: #ef4444; border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.12); }
     .office-pill.info { color: #38bdf8; border-color: rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.12); }
-    .office-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: currentColor;
-      display: inline-block;
-    }
+    .office-pill.quiet { color: #a78bfa; border-color: rgba(139, 92, 246, 0.4); background: rgba(139, 92, 246, 0.14); cursor: help; }
+    html[data-theme="light"] .office-pill.quiet { color: #6d28d9; }
+    html[data-theme="light"] .office-pill.ok { color: #15803d; }
+    html[data-theme="light"] .office-pill.warn { color: #b45309; }
+    html[data-theme="light"] .office-pill.info { color: #0369a1; }
+    .office-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
+    .office-pill.ok .office-dot { animation: officePulse 2s ease-in-out infinite; }
+    @keyframes officePulse { 0%, 100% { box-shadow: 0 0 0 0 currentColor; } 50% { box-shadow: 0 0 0 3px transparent; opacity: 0.6; } }
     .office-spinner {
-      display: inline-block;
-      width: 12px;
-      height: 12px;
-      border: 2px solid currentColor;
-      border-right-color: transparent;
-      border-radius: 50%;
-      animation: officeSpin 0.65s linear infinite;
-      vertical-align: -2px;
-      margin-right: 5px;
+      display: inline-block; width: 12px; height: 12px;
+      border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+      animation: officeSpin 0.65s linear infinite; vertical-align: -2px; margin-right: 5px;
     }
     @keyframes officeSpin { to { transform: rotate(360deg); } }
     .office-shell {
       max-width: 1320px;
       margin: 0 auto;
-      padding: 16px 18px 36px;
+      padding: 16px 20px 36px;
       display: flex;
       flex-direction: column;
       gap: 16px;
     }
+    .office-panel {
+      border-radius: 16px;
+      background: var(--office-card);
+      border: 1px solid var(--office-border);
+      box-shadow: var(--office-shadow);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    .office-kpis {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 900px) { .office-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .office-kpi {
+      padding: 11px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+    .office-kpi-label { font-size: 11px; color: var(--office-muted); text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
+    .office-kpi-value { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .office-kpi-sub { font-size: 11.5px; color: var(--office-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .office-summary-strip {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
       flex-wrap: wrap;
-      padding: 10px 14px;
-      border-radius: 12px;
-      background: var(--office-card);
-      border: 1px solid var(--office-border);
+      padding: 9px 14px;
       font-size: 12.5px;
     }
-    .office-summary-group {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .office-stage-card {
-      border-radius: 14px;
-      background: var(--office-card);
-      border: 1px solid var(--office-border);
-      padding: 12px;
-      overflow: hidden;
-    }
+    .office-summary-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .office-stage-card { padding: 14px; overflow: hidden; }
     .office-stage-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin-bottom: 10px;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
     }
-    .office-stage-header h2 {
-      margin: 0;
-      font-size: 15px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
+    .office-stage-header h2 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
     .office-canvas-wrap {
       width: 100%;
       overflow-x: auto;
-      border-radius: 10px;
+      border-radius: 12px;
       border: 1px solid var(--office-border);
       background: #070d19;
     }
+    html[data-theme="light"] .office-canvas-wrap { background: #e2e8f0; }
     #officeCanvas {
       display: block;
       width: 100%;
       min-width: 740px;
+      aspect-ratio: 1060 / 475;
       height: auto;
       image-rendering: pixelated;
       cursor: pointer;
     }
     .office-legend {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
-      margin-top: 8px;
-      font-size: 11.5px;
-      color: var(--office-muted);
+      display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+      margin-top: 10px; font-size: 11.5px; color: var(--office-muted);
     }
+    .office-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
     .office-agents-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
       gap: 10px;
     }
-    @media (max-width: 1080px) {
-      .office-agents-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    }
-    @media (max-width: 600px) {
-      .office-agents-grid { grid-template-columns: 1fr; }
-    }
     .agent-card {
-      border-radius: 12px;
-      background: var(--office-card);
-      border: 1px solid var(--office-border);
-      padding: 11px 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      cursor: pointer;
-      transition: border-color 0.15s ease, transform 0.15s ease;
-    }
-    .agent-card:hover {
-      border-color: rgba(56, 189, 248, 0.55);
-      transform: translateY(-1px);
-    }
-    .agent-card.is-working {
-      border-color: rgba(56, 189, 248, 0.75);
-      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
-    }
-    .agent-card.is-alert {
-      border-color: rgba(239, 68, 68, 0.75);
-      box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.25);
-    }
-    .agent-card.is-selected {
-      border-color: #38bdf8;
-    }
-    .agent-card-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .agent-card-name {
-      font-weight: 700;
-      font-size: 13px;
-    }
-    .agent-card-role {
-      font-size: 11px;
-      color: var(--office-muted);
-    }
-    .agent-card-task {
-      font-size: 12px;
-      line-height: 1.4;
-      color: var(--office-text);
-      min-height: 18px;
-    }
-    .agent-card-meta {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      font-size: 11px;
-      color: var(--office-muted);
-      margin-top: auto;
-      padding-top: 4px;
-      border-top: 1px dashed var(--office-border);
-    }
-    .office-terminal-card {
+      --accent: #38bdf8;
+      position: relative;
       border-radius: 14px;
       background: var(--office-card);
       border: 1px solid var(--office-border);
-      padding: 12px 14px;
-    }
-    .office-terminal-head {
+      padding: 12px 13px 11px 15px;
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin-bottom: 10px;
+      flex-direction: column;
+      gap: 7px;
+      cursor: pointer;
+      overflow: hidden;
+      transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
     }
-    .office-terminal-head h3 {
-      margin: 0;
-      font-size: 14px;
+    .agent-card::before {
+      content: "";
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 3px;
+      background: var(--accent);
+      opacity: 0.85;
     }
+    .agent-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, transparent); transform: translateY(-1px); box-shadow: var(--office-shadow); }
+    .agent-card.is-working { border-color: rgba(56, 189, 248, 0.7); box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.22), 0 0 18px rgba(56, 189, 248, 0.12); }
+    .agent-card.is-alert { border-color: rgba(239, 68, 68, 0.75); box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.25), 0 0 18px rgba(239, 68, 68, 0.14); }
+    .agent-card.is-off { opacity: 0.62; }
+    .agent-card.is-selected { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+    .agent-card-top { display: flex; align-items: flex-start; gap: 10px; }
+    .agent-avatar {
+      flex: 0 0 auto;
+      width: 34px; height: 34px;
+      border-radius: 10px;
+      display: grid; place-items: center;
+      font: 800 10.5px ui-monospace, Menlo, monospace;
+      color: #fff;
+      background: var(--accent);
+      box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.18);
+    }
+    .agent-card-head { flex: 1 1 auto; min-width: 0; }
+    .agent-card-name { font-weight: 700; font-size: 13px; }
+    .agent-card-role { font-size: 11px; color: var(--office-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .agent-card-task { font-size: 12px; line-height: 1.45; color: var(--office-text); min-height: 34px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .agent-card-meta {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-size: 11px; color: var(--office-muted);
+      margin-top: auto; padding-top: 6px;
+      border-top: 1px dashed var(--office-border);
+    }
+    .agent-card-meta .cd { color: #38bdf8; font-weight: 700; font-variant-numeric: tabular-nums; }
+    html[data-theme="light"] .agent-card-meta .cd { color: #0369a1; }
+    .agent-progress { height: 3px; border-radius: 3px; background: var(--office-soft); overflow: hidden; }
+    .agent-progress > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.9s linear; }
+    .office-terminal-card { padding: 12px 14px; }
+    .office-terminal-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
+    }
+    .office-terminal-head h3 { margin: 0; font-size: 14px; }
     .office-log-list {
-      max-height: 290px;
+      max-height: 320px;
       overflow-y: auto;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
+      display: flex; flex-direction: column; gap: 5px;
     }
     .office-log-row {
       display: grid;
-      grid-template-columns: 78px 130px 76px 1fr;
+      grid-template-columns: 70px 140px 82px 1fr;
       gap: 8px;
       align-items: baseline;
-      padding: 6px 8px;
+      padding: 6px 9px;
       border-radius: 8px;
-      background: rgba(148, 163, 184, 0.06);
-      line-height: 1.4;
+      background: var(--office-soft);
+      border-left: 3px solid var(--row-color, #64748b);
+      line-height: 1.45;
     }
-    @media (max-width: 720px) {
-      .office-log-row { grid-template-columns: 68px 1fr; }
+    .office-log-row.is-demo { opacity: 0.8; border-left-style: dashed; }
+    .office-log-state { font-weight: 700; color: var(--row-color, #94a3b8); }
+    @media (max-width: 720px) { .office-log-row { grid-template-columns: 62px 1fr; } }
+    .office-select {
+      padding: 5px 9px; border-radius: 8px; border: 1px solid var(--office-border);
+      background: var(--office-card-solid); color: var(--office-text); font-size: 12px;
     }
-    .office-auth-gate {
-      max-width: 440px;
-      margin: 80px auto;
-      padding: 24px;
-      border-radius: 14px;
-      background: var(--office-card);
-      border: 1px solid var(--office-border);
-      text-align: center;
+    .office-auth-gate { max-width: 440px; margin: 80px auto; padding: 24px; text-align: center; }
+    @media (prefers-reduced-motion: reduce) {
+      .agent-card, .agent-progress > span { transition: none; }
+      .office-pill.ok .office-dot { animation: none; }
     }
   </style>
 </head>
 <body>
   <header class="office-topbar" id="officeTopbar">
     <div class="office-brand">
-      <span>🏢 Live AI Office</span>
+      <span class="office-logo">🏢</span><span>Live AI Office</span>
       <span id="officeVenuePill" class="office-pill info">SHADOW PAPER</span>
       <span id="officeWsPill" class="office-pill warn"><span class="office-dot"></span>Menghubungkan...</span>
+      <span id="officeQuietPill" class="office-pill quiet" style="display:none;">🌙 Mode Market Sepi</span>
     </div>
     <nav class="office-nav">
       <a href="/" class="btn btn-secondary" style="text-decoration:none;">📊 Scanner</a>
@@ -294,14 +286,37 @@
     </nav>
   </header>
 
-  <div id="officeAuthGate" class="office-auth-gate" style="display:none;">
+  <div id="officeAuthGate" class="office-auth-gate office-panel" style="display:none;">
     <h3 style="margin-top:0;">Sesi Login Diperlukan</h3>
     <p style="font-size:13px;color:var(--office-muted);">Silakan login terlebih dahulu di halaman Scanner utama agar Live AI Office dapat terhubung ke WebSocket real-time.</p>
     <a href="/" class="btn btn-primary" style="text-decoration:none;">Buka Halaman Login</a>
   </div>
 
   <main class="office-shell" id="officeApp">
-    <section class="office-summary-strip">
+    <section class="office-kpis">
+      <div class="office-panel office-kpi">
+        <span class="office-kpi-label">Mode Scan</span>
+        <span id="kpiScanMode" class="office-kpi-value">-</span>
+        <span id="kpiScanSub" class="office-kpi-sub">-</span>
+      </div>
+      <div class="office-panel office-kpi">
+        <span class="office-kpi-label">AI Automation</span>
+        <span id="kpiAutoMode" class="office-kpi-value">-</span>
+        <span id="kpiAutoSub" class="office-kpi-sub">-</span>
+      </div>
+      <div class="office-panel office-kpi">
+        <span class="office-kpi-label">Posisi</span>
+        <span id="kpiPositions" class="office-kpi-value">0 aktif</span>
+        <span id="kpiPositionsSub" class="office-kpi-sub">0 order pending</span>
+      </div>
+      <div class="office-panel office-kpi">
+        <span class="office-kpi-label">BTC Radar</span>
+        <span id="kpiBtc" class="office-kpi-value">-</span>
+        <span id="kpiBtcSub" class="office-kpi-sub">-</span>
+      </div>
+    </section>
+
+    <section class="office-panel office-summary-strip">
       <div class="office-summary-group">
         <span id="sumScanMode" class="office-pill">Scan: -</span>
         <span id="sumAutoMode" class="office-pill">Automation: -</span>
@@ -311,11 +326,11 @@
         <span id="sumKillSwitch" class="office-pill err" style="display:none;">🔴 KILL SWITCH AKTIF</span>
       </div>
       <div style="font-size:11.5px;color:var(--office-muted);">
-        <span>Animasi berjalan 100% di browser • 0 token AI • Phase 6 Live Ready</span>
+        <span>Animasi 100% di browser • 0 token AI • Phase 6 Live terkunci</span>
       </div>
     </section>
 
-    <section class="office-stage-card">
+    <section class="office-panel office-stage-card">
       <div class="office-stage-header">
         <h2>🖥️ 2D Pixel Trading Floor (Real-Time)</h2>
         <span id="stageHint" style="font-size:12px;color:var(--office-muted);">Klik meja agen untuk memfilter log aktivitas</span>
@@ -324,22 +339,22 @@
         <canvas id="officeCanvas" width="1060" height="475"></canvas>
       </div>
       <div class="office-legend">
-        <span><strong style="color:#94a3b8;">● IDLE</strong> Standby + Countdown lokal</span>
-        <span><strong style="color:#38bdf8;">● WORKING</strong> Sedang analisa / mengetik</span>
-        <span><strong style="color:#22c55e;">● SUCCESS</strong> Eksekusi / Approve</span>
-        <span><strong style="color:#f59e0b;">● WARNING</strong> Anomali / Menunggu Approval</span>
-        <span><strong style="color:#ef4444;">● ALERT</strong> BTC Shock / Kill Switch</span>
-        <span><strong style="color:#a855f7;">● LOCKED</strong> Phase 6 Live (Siap Aktif)</span>
+        <span><i style="background:#94a3b8"></i><strong>IDLE</strong> Standby + countdown lokal</span>
+        <span><i style="background:#38bdf8"></i><strong>WORKING</strong> Sedang analisa</span>
+        <span><i style="background:#22c55e"></i><strong>SUCCESS</strong> Eksekusi / Approve</span>
+        <span><i style="background:#f59e0b"></i><strong>WARNING</strong> Anomali / Menunggu approval</span>
+        <span><i style="background:#ef4444"></i><strong>ALERT</strong> BTC Shock / Kill Switch</span>
+        <span><i style="background:#a855f7"></i><strong>LOCKED</strong> Phase 6 Live terkunci</span>
       </div>
     </section>
 
     <section class="office-agents-grid" id="officeAgentsGrid"></section>
 
-    <section class="office-terminal-card">
+    <section class="office-panel office-terminal-card">
       <div class="office-terminal-head">
         <h3>📟 Live Activity Stream</h3>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <select id="officeLogFilter" style="padding:5px 9px;border-radius:8px;border:1px solid var(--office-border);background:var(--office-bg);color:var(--office-text);font-size:12px;">
+          <select id="officeLogFilter" class="office-select">
             <option value="ALL">Semua Agen (9)</option>
           </select>
           <button type="button" id="btnClearLog" class="btn btn-secondary" style="padding:5px 10px;font-size:12px;">Bersihkan</button>
@@ -351,6 +366,6 @@
     </section>
   </main>
 
-  <script src="/static/live_office.js?v=20261210-live10"></script>
+  <script src="/static/live_office.js?v=20261213-live11"></script>
 </body>
 </html>

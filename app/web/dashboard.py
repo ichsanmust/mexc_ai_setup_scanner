@@ -5035,12 +5035,13 @@ def get_agents_live_state(db: Session = Depends(get_db)):
             if not auto_cfg.enabled or auto_mode == "OFF":
                 ag["state"] = "OFF"
                 ag["task"] = "Automation OFF"
-            elif ag["state"] == "OFF":
-                ag["state"] = "IDLE"
-                ag["task"] = "Standby"
             elif auto_cfg.kill_switch_active:
+                # Dicek sebelum reset OFF->IDLE supaya kill switch tidak tertutup status lama.
                 ag["state"] = "ALERT"
                 ag["task"] = "Kill Switch Aktif (0 token AI)"
+            elif ag["state"] in ("OFF", "ALERT"):
+                ag["state"] = "IDLE"
+                ag["task"] = "Standby"
         elif aid == "risk_broker":
             ag["model"] = "System"
             ag["meta"] = {
@@ -5055,12 +5056,15 @@ def get_agents_live_state(db: Session = Depends(get_db)):
             if auto_cfg.kill_switch_active:
                 ag["state"] = "ALERT"
                 ag["task"] = "EMERGENCY KILL SWITCH AKTIF"
-            elif is_live_mode:
-                ag["state"] = "LOCKED"
-                ag["task"] = f"{auto_mode} (Phase 6 Live Terkunci)"
             elif not auto_cfg.enabled or auto_mode == "OFF":
                 ag["state"] = "OFF"
                 ag["task"] = "Automation OFF"
+            elif is_live_mode:
+                ag["state"] = "LOCKED"
+                ag["task"] = f"{auto_mode} (Phase 6 Live Terkunci)"
+            elif ag["state"] in ("OFF", "ALERT", "LOCKED"):
+                ag["state"] = "IDLE"
+                ag["task"] = "Standby"
         elif aid == "position_manager_routine":
             ag["model"] = pm_rout_model_label
             ag["meta"] = {
@@ -5136,6 +5140,8 @@ def get_agents_live_state(db: Session = Depends(get_db)):
         "kill_switch_active": bool(auto_cfg.kill_switch_active),
         "pair_selection_mode": rt_cfg.get("pair_selection_mode"),
         "hybrid_radar_enabled": is_event_radar_active(rt_cfg),
+        "quiet_market_mode_enabled": bool(rt_cfg.get("quiet_market_mode_enabled")),
+        "quiet_market_overrides": rt_cfg.get("quiet_market_overrides") or {},
         "auto_scan_enabled": bool(rt_cfg.get("auto_scan_enabled")),
         "scan_interval_minutes": int(rt_cfg.get("scan_interval_minutes") or 15),
         "open_positions_count": open_pos_count,
