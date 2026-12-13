@@ -75,6 +75,64 @@ const RING_LEN = 94.25; // 2 * PI * r(15)
 
 const ISO_SCRIPT_SRC = "/static/live_office_iso.js?v=20261213-iso13";
 let isoLoadPromise = null;
+const L3D_MODULE_SRC = "/static/live_office_3d.js?v=20261213-3d17";
+let live3d = null;
+let live3dPromise = null;
+const LIVE_VIEWS = ["pipeline", "office", "office3d"];
+const L3D_QUALITY_KEY = "mexc_live3d_quality";
+
+function render3dQualityButton(q, auto) {
+  const btn = document.getElementById("btn3dQuality");
+  if (btn) {
+    btn.textContent = q === "eco" ? "Kualitas: Hemat" : "Kualitas: Tinggi";
+    btn.title = q === "eco"
+      ? "Hemat: tanpa bayangan, resolusi 1×, FPS lebih rendah. Klik untuk kualitas Tinggi."
+      : "Tinggi: bayangan lembut & animasi 60 FPS saat bergerak. Klik untuk mode Hemat (laptop lebih adem).";
+  }
+  const note = document.getElementById("office3dNote");
+  if (note) {
+    note.textContent = auto ? "Kualitas diturunkan otomatis ke Hemat karena laptop terasa berat. Klik \"Kualitas\" untuk kembali ke Tinggi." : "";
+    note.hidden = !auto;
+  }
+}
+
+// Kantor 3D (Three.js) dimuat lazy lewat dynamic import: library 3D hanya diunduh saat tab ini dibuka.
+function ensure3DLoaded() {
+  if (live3d) return Promise.resolve(live3d);
+  if (live3dPromise) return live3dPromise;
+  const loading = document.getElementById("office3dLoading");
+  live3dPromise = import(L3D_MODULE_SRC)
+    .then((mod) => {
+      live3d = mod.mount(document.getElementById("office3dHost"), {
+        getAgent: (id) => agentForDesk(getDeskById(id) || { id, name: id }),
+        getAgentName: getDynamicAgentName,
+        stateColors: STATE_COLORS,
+        fmtCountdown,
+        onSelect: selectAgent,
+        getSelected: () => officeState.selectedAgentId,
+        getSystem: () => officeState.system,
+        desks: DESK_LAYOUT,
+        quality: localStorage.getItem(L3D_QUALITY_KEY) || "",
+        onQualityChange: (q, auto) => {
+          localStorage.setItem(L3D_QUALITY_KEY, q);
+          render3dQualityButton(q, auto);
+        },
+      });
+      render3dQualityButton(live3d.getQuality(), false);
+      if (loading) loading.remove();
+      live3d.setActive(officeState.view === "office3d");
+      return live3d;
+    })
+    .catch((err) => {
+      live3dPromise = null;
+      if (loading) {
+        loading.classList.add("is-error");
+        loading.textContent = `Kantor 3D gagal dimuat (${err?.message || "error"}). Coba Refresh, atau pakai tampilan Kantor.`;
+      }
+      throw err;
+    });
+  return live3dPromise;
+}
 
 // Renderer Kantor isometrik dimuat lazy: hanya diunduh saat tab Kantor dibuka pertama kali.
 function ensureIsoLoaded() {
@@ -108,6 +166,7 @@ function applyTheme(theme) {
   const isDark = theme !== "light";
   document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
   localStorage.setItem(THEME_STORAGE_KEY, isDark ? "dark" : "light");
+  if (typeof live3d !== "undefined") live3d?.refresh();
   const btn = document.getElementById("btnOfficeTheme");
   if (btn) {
     btn.innerHTML = `<svg class="ui-icon" aria-hidden="true"><use href="#i-${isDark ? "sun" : "moon"}"/></svg>`;
@@ -179,6 +238,7 @@ function getDeskById(id) {
 
 function spawnPacket(fromId, toId, label, state, symbol = "") {
   if (officeState.view === "pipeline") pipeSpawnPacket(fromId, toId, label, state);
+  else if (officeState.view === "office3d") live3d?.handoff(fromId, toId, label, state, symbol);
   else window.LiveIso?.handoff(fromId, toId, label, state, symbol);
 }
 
@@ -834,7 +894,7 @@ function pipeSpawnPacket(fromId, toId, label, state) {
 }
 
 function setView(view) {
-  const v = view === "office" ? "office" : "pipeline";
+  const v = LIVE_VIEWS.includes(view) ? view : "pipeline";
   officeState.view = v;
   localStorage.setItem(VIEW_STORAGE_KEY, v);
   document.querySelectorAll(".office-view-toggle [data-view]").forEach((b) => {
@@ -844,6 +904,10 @@ function setView(view) {
   const canvasWrap = document.getElementById("officeCanvasWrap");
   if (pipe) pipe.style.display = v === "pipeline" ? "" : "none";
   if (canvasWrap) canvasWrap.style.display = v === "office" ? "" : "none";
+  const wrap3d = document.getElementById("office3dWrap");
+  if (wrap3d) wrap3d.style.display = v === "office3d" ? "" : "none";
+  live3d?.setActive(v === "office3d");
+  if (v === "office3d") ensure3DLoaded().catch(() => {});
   if (v === "office") {
     // Di layar sempit kantor lebih lebar dari layar: mulai dari tengah, sekali saja per kunjungan.
     requestAnimationFrame(() => {
@@ -855,7 +919,7 @@ function setView(view) {
     });
   }
   const title = document.getElementById("stageTitle");
-  if (title) title.textContent = v === "pipeline" ? "Flow Pipeline" : "Kantor AI";
+  if (title) title.textContent = v === "pipeline" ? "Flow Pipeline" : v === "office3d" ? "Kantor AI 3D" : "Kantor AI";
   if (v === "office") {
     ensureIsoLoaded().catch(() => {
       const t = document.getElementById("stageTitle");
@@ -1082,7 +1146,22 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (id) selectAgent(id);
   });
 
-  // Pemilih tampilan Pipeline / Kantor (diingat di browser)
+  // Kontrol kamera Kantor 3D
+  document.getElementById("btn3dRotate")?.addEventListener("click", (e) => {
+    const btn = e.currentTarget;
+    const on = btn.getAttribute("aria-pressed") !== "true";
+    const applied = live3d ? live3d.setAutoRotate(on) : false;
+    btn.setAttribute("aria-pressed", String(applied));
+  });
+  document.getElementById("btn3dReset")?.addEventListener("click", () => live3d?.resetCamera());
+  document.getElementById("btn3dQuality")?.addEventListener("click", () => {
+    if (!live3d) return;
+    const q = live3d.setQuality(live3d.getQuality() === "eco" ? "high" : "eco");
+    localStorage.setItem(L3D_QUALITY_KEY, q);
+    render3dQualityButton(q, false);
+  });
+
+  // Pemilih tampilan Pipeline / Kantor / Kantor 3D (diingat di browser)
   document.querySelectorAll(".office-view-toggle [data-view]").forEach((b) => {
     b.addEventListener("click", () => setView(b.getAttribute("data-view")));
   });

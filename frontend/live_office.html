@@ -93,6 +93,64 @@
     #officeCanvas { display: block; width: 100%; min-width: 720px; aspect-ratio: 1100 / 680; height: auto; cursor: pointer; }
     .lv-scroll-hint { display: none; margin: 8px 0 0; font-size: var(--ui-fs-xs); color: var(--ui-muted); }
 
+    /* Kantor 3D (Three.js) */
+    .l3d-host { position: relative; width: 100%; aspect-ratio: 16 / 9; min-height: 380px; max-height: 80vh; overflow: hidden; border-radius: var(--ui-r-md); border: 1px solid var(--ui-border); background: #0b1220; }
+    .l3d-canvas { position: absolute; inset: 0; display: block; width: 100% !important; height: 100% !important; touch-action: none; cursor: grab; }
+    .l3d-canvas:active { cursor: grabbing; }
+    .l3d-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+    .l3d-toolbar { position: absolute; top: 10px; right: 10px; z-index: 3; display: flex; gap: 6px; }
+    .l3d-toolbar .ui-btn { background: color-mix(in srgb, var(--ui-surface) 82%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+    .l3d-toolbar .ui-btn[aria-pressed="true"] { color: var(--ui-accent); border-color: color-mix(in srgb, var(--ui-accent) 55%, transparent); }
+    .l3d-loading { position: absolute; inset: 0; display: grid; place-items: center; z-index: 2; color: var(--ui-muted); font-size: var(--ui-fs-sm); }
+    .l3d-loading.is-error { color: var(--ui-danger-fg, #f87171); padding: 24px; text-align: center; }
+    .l3d-host.is-engaged { border-color: color-mix(in srgb, var(--ui-accent) 45%, var(--ui-border)); }
+    .l3d-note { margin: 8px 0 0; font-size: var(--ui-fs-xs); color: var(--ui-warn-fg); }
+    .l3d-hint { margin: 8px 0 0; font-size: var(--ui-fs-xs); color: var(--ui-muted); }
+    .l3d-anchor { --st: #64748b; position: relative; width: 0; height: 0; }
+    .l3d-leader { position: absolute; left: -0.5px; bottom: 0; width: 1px; height: 0; background: linear-gradient(to top, transparent, color-mix(in srgb, var(--st) 80%, #fff)); opacity: 0; transition: height 0.22s ease, opacity 0.22s ease; }
+    .l3d-leader.is-on { opacity: 0.85; }
+    .l3d-leader.is-on::after { content: ""; position: absolute; left: -2px; bottom: -2px; width: 5px; height: 5px; border-radius: 50%; background: var(--st); }
+    .l3d-tag {
+      position: absolute; left: 0; bottom: 0; transform: translate(-50%, 0);
+      transition: transform 0.22s ease, border-color 0.3s ease, box-shadow 0.3s ease, opacity 0.3s ease, padding 0.2s ease;
+      display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 6px; row-gap: 1px;
+      padding: 4px 9px 5px 7px; border-radius: 9px; white-space: nowrap;
+      background: rgba(9, 13, 24, 0.74); border: 1px solid rgba(148, 163, 184, 0.18);
+      backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+      font: 600 11px/1.25 var(--ui-font); color: #e6e9ef;
+    }
+    /* Ringkas: satu baris (titik status + nama); Mini: titik status saja. Detail muncul saat meja di-hover/dipilih. */
+    .l3d-tag.is-compact { padding: 3px 8px 3px 6px; border-radius: 999px; }
+    .l3d-tag.is-compact .l3d-meta { display: none; }
+    .l3d-tag.is-compact .l3d-dot { grid-row: auto; }
+    .l3d-tag.is-mini { padding: 3px; border-radius: 999px; grid-template-columns: auto; }
+    .l3d-tag.is-mini .l3d-name, .l3d-tag.is-mini .l3d-meta { display: none; }
+    .l3d-tag.is-mini .l3d-dot { grid-row: auto; width: 8px; height: 8px; }
+    .l3d-dot { grid-row: span 2; width: 7px; height: 7px; border-radius: 50%; background: var(--st); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st) 25%, transparent); }
+    .l3d-name { font-weight: 650; letter-spacing: 0.01em; }
+    .l3d-meta { display: flex; gap: 6px; font: 600 9.5px/1.2 var(--ui-mono); }
+    .l3d-state { color: var(--st); }
+    .l3d-cd { color: var(--ui-muted); }
+    .l3d-act { color: #fbbf24; font-weight: 600; }
+    .l3d-act:empty { display: none; }
+    .l3d-cd:empty { display: none; }
+    .l3d-tag.is-selected { border-color: color-mix(in srgb, var(--st) 70%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--st) 35%, transparent), 0 6px 18px rgba(0, 0, 0, 0.3); }
+    .l3d-tag.is-off { opacity: 0.6; }
+    .l3d-banners { position: absolute; top: 10px; left: 10px; z-index: 3; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+    .l3d-banner { padding: 5px 10px; border-radius: 8px; font: 700 11.5px/1.3 var(--ui-font); color: #fff; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+    .l3d-banner.is-kill { background: rgba(185, 28, 28, 0.9); animation: l3dBlink 1.2s ease-in-out infinite; }
+    .l3d-banner.is-alert { background: rgba(220, 38, 38, 0.82); }
+    .l3d-banner.is-quiet { background: rgba(109, 40, 217, 0.78); }
+    @keyframes l3dBlink { 50% { opacity: 0.65; } }
+    .l3d-badge { padding: 2px 8px; border-radius: 999px; font: 700 10.5px/1.4 var(--ui-font); color: #1c1103; background: #fbbf24; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); white-space: nowrap; }
+    .l3d-courier {
+      --st: #38bdf8;
+      padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+      font: 700 10px/1.4 var(--ui-mono); letter-spacing: 0.02em; color: #fff;
+      background: color-mix(in srgb, var(--st) 82%, #0b1220); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    }
+
     /* Legenda */
     .lv-legend { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; margin-top: 12px; font-size: var(--ui-fs-xs); color: var(--ui-muted); }
     .lv-legend span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -295,6 +353,7 @@
           <div class="ui-seg office-view-toggle" role="tablist" aria-label="Pilih tampilan">
             <button type="button" role="tab" data-view="pipeline" aria-selected="true">Pipeline</button>
             <button type="button" role="tab" data-view="office" aria-selected="false">Kantor</button>
+            <button type="button" role="tab" data-view="office3d" aria-selected="false">Kantor 3D</button>
           </div>
           <button type="button" id="btnOfficeDemo" class="ui-btn ui-btn-primary" title="Simulasi animasi alur 9 agen di layar ini (tidak memengaruhi trading)"><svg class="ui-icon" aria-hidden="true"><use href="#i-play"/></svg>Demo</button>
         </div>
@@ -316,6 +375,18 @@
           <canvas id="officeCanvas" width="1100" height="680" aria-label="Kantor AI isometrik: klik meja agen untuk memfilter log"></canvas>
         </div>
         <p class="lv-scroll-hint">Geser ke samping untuk melihat seluruh kantor.</p>
+      </div>
+      <div id="office3dWrap" style="display:none;">
+        <div class="l3d-host" id="office3dHost">
+          <div class="l3d-toolbar">
+            <button type="button" class="ui-btn ui-btn-sm" id="btn3dRotate" aria-pressed="false" title="Kamera berputar pelan mengelilingi kantor">Putar otomatis</button>
+            <button type="button" class="ui-btn ui-btn-sm" id="btn3dReset" title="Kembalikan sudut kamera awal">Reset kamera</button>
+            <button type="button" class="ui-btn ui-btn-sm" id="btn3dQuality">Kualitas: Tinggi</button>
+          </div>
+          <div class="l3d-loading" id="office3dLoading">Memuat kantor 3D…</div>
+        </div>
+        <p class="l3d-note" id="office3dNote" hidden></p>
+        <p class="l3d-hint">Seret untuk memutar · klik kantor lalu scroll / cubit untuk zoom · klik kanan + seret untuk menggeser · klik meja untuk memfilter log</p>
       </div>
       <div class="lv-legend">
         <span><i style="background:#94a3b8"></i><b>IDLE</b> standby</span>
@@ -344,6 +415,6 @@
     </section>
   </main>
 
-  <script src="/static/live_office.js?v=20261213-live19"></script>
+  <script src="/static/live_office.js?v=20261213-live27"></script>
 </body>
 </html>
