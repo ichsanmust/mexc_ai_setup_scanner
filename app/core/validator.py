@@ -555,6 +555,11 @@ def validate_and_guard_setup(
         min_rr = max(1.3, round(min_rr - 0.2, 2))
     elif eff_risk_profile == "AGGRESSIVE":
         min_rr = max(1.2, round(min_rr - 0.3, 2))
+    if rt_cfg is not None and rt_cfg.get("quiet_market_mode_active"):
+        # Mode Market Sepi: R:R minimal dilonggarkan (biaya fee tetap dihitung di actual_rr).
+        relax = float(rt_cfg.get("quiet_min_rr_relax") or 0.0)
+        if relax > 0 and min_rr > 1.3:
+            min_rr = max(1.3, round(min_rr - relax, 2))
 
     # Small grace margin when SL was auto-padded on a setup that already met min_rr beforehand
     eff_min_rr = max(1.2, round(min_rr - 0.2, 2)) if (sl_padded and pre_pad_rr >= min_rr) else min_rr

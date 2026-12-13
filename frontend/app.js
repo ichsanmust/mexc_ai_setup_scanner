@@ -2615,6 +2615,7 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
               const cls = ci.kind === "warn" ? "badge-inv-warn" : "badge-muted";
               return `<div class="inv-row-alert" title="${escapeHtml(ci.tip)}"><span class="badge ${cls}">${ci.kind === "warn" ? "&#9888; " : ""}${escapeHtml(ci.label)}</span></div>`;
             })()}
+            ${s.ai_payload && s.ai_payload.scan_profile === "QUIET" ? `<div class="inv-row-alert" title="Setup dari Mode Market Sepi (filter dilonggarkan)"><span class="badge badge-muted">&#127769; Market Sepi</span></div>` : ""}
           </td>
           <td>
             <div>E: ${fmtPrice(s.entry_price)}</div>
@@ -5001,6 +5002,8 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   if (pairModeRadio) pairModeRadio.checked = true;
   const apHybridRadarEl = document.getElementById("cfg-autopilot-event-radar");
   if (apHybridRadarEl) apHybridRadarEl.checked = Boolean(scannerCfg.autopilot_event_radar_enabled);
+  const quietModeEl = document.getElementById("cfg-quiet-market-mode");
+  if (quietModeEl) quietModeEl.checked = Boolean(scannerCfg.quiet_market_mode_enabled);
   const manualRoutingEl = document.getElementById("cfg-manual-ai-routing");
   if (manualRoutingEl) manualRoutingEl.checked = scannerCfg.manual_ai_routing !== false;
   state.selectedPairs = Array.isArray(scannerCfg.selected_pairs) ? [...scannerCfg.selected_pairs] : [];
@@ -5679,6 +5682,8 @@ async function saveScannerSettings() {
     autopilot_auto_adapt_btc: document.getElementById("cfg-autopilot-auto-adapt-btc")?.checked ?? true,
     // Nilai Hybrid Radar disimpan apa adanya; radar hanya berjalan saat mode AI_AUTOPILOT.
     autopilot_event_radar_enabled: Boolean(document.getElementById("cfg-autopilot-event-radar")?.checked),
+    // Mode Market Sepi hanya menyimpan checkbox; preset dipasang server saat scan, nilai lain tidak ditimpa.
+    quiet_market_mode_enabled: Boolean(document.getElementById("cfg-quiet-market-mode")?.checked),
     manual_ai_routing: document.getElementById("cfg-manual-ai-routing")?.checked ?? true,
     autopilot_triage_model_id: (document.getElementById("cfg-autopilot-triage-model")?.value || "").trim(),
     event_radar_poll_seconds: parseNumField("cfg-event-poll-sec") ?? 20,
@@ -5776,7 +5781,7 @@ async function saveScannerSettings() {
     const pairInfo = saved.pair_selection_mode === "CUSTOM"
       ? `Pair Manual ${(saved.selected_pairs || []).length} pair${saved.manual_ai_routing !== false ? " + Routing AI" : " (semua strategi)"}`
       : `AI Hunter + Autopilot${saved.autopilot_event_radar_enabled ? " + Hybrid Radar" : ""} (Pool ${saved.autopilot_pool_size ?? 40} → Maks ${saved.autopilot_max_picks ?? 8})`;
-    showToast(`Tersimpan: ${saved.scan_mode} • ${pairInfo} • ${saved.mexc_base_url}`);
+    showToast(`Tersimpan: ${saved.scan_mode} • ${pairInfo}${saved.quiet_market_mode_enabled ? " • 🌙 Mode Market Sepi" : ""} • ${saved.mexc_base_url}`);
     await Promise.all([loadStrategies(), loadAIModalData(false), loadHealthAndStatus(), loadAnalytics(), loadBtcMarketMover()]);
   } catch (err) {
     showToast(err.message, true);
@@ -6762,6 +6767,9 @@ function wireEvents() {
         pairMode === "CUSTOM"
           ? `<span class="badge badge-open">Pilih Pair Manual${scannerCfg.manual_ai_routing !== false ? " + Routing AI" : " (Semua Strategi)"}</span>`
           : `<span class="badge badge-open">AI Hunter + Autopilot${scannerCfg.autopilot_event_radar_enabled ? " + Hybrid Radar" : ""}</span>`;
+      if (scannerCfg.quiet_market_mode_enabled) {
+        pairModeEl.innerHTML += ` <span class="badge badge-muted" title="Aturan scan dilonggarkan untuk market sepi / weekend">&#127769; Mode Market Sepi</span>`;
+      }
     }
     if (pairsDetailEl) {
       if (pairMode === "CUSTOM") {

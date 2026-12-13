@@ -40,7 +40,7 @@ from .market_mover import (
     analyze_btc_market_mover,
     build_btc_context_summary,
 )
-from .runtime_settings import resolve_runtime_settings
+from .runtime_settings import is_quiet_market_active, resolve_runtime_settings
 from .agent_activity import emit_agent_event
 from .telegram_notifier import notify_new_setup, schedule_telegram_notification
 from .validator import ACTIVE_SETUP_STATUSES, validate_and_guard_setup
@@ -84,12 +84,24 @@ def _resolve_strategy_profiles(
     return profiles
 
 
-def _router_strategies(strategies: list[str], profiles: dict[str, dict[str, Any]]) -> list[str]:
+def _router_strategies(
+    strategies: list[str],
+    profiles: dict[str, dict[str, Any]],
+    rt_cfg: Optional[dict[str, Any]] = None,
+) -> list[str]:
     """Strategi yang boleh dipilih Router AI (Autopilot / Hybrid Radar / Pair Manual + Routing).
 
     Jika semua strategi aktif dikecualikan dari router, pakai semua agar scan tidak kosong.
+    Mode Market Sepi aktif: strategi range/squeeze (`quiet_router_strategies`) ikut boleh dirouting.
     """
-    allowed = [s for s in strategies if (profiles.get(s) or {}).get("router_enabled", True)]
+    quiet_extra = {
+        str(x).strip().upper() for x in ((rt_cfg or {}).get("quiet_router_strategies") or [])
+    } if (rt_cfg or {}).get("quiet_market_mode_active") else set()
+    allowed = [
+        s
+        for s in strategies
+        if (profiles.get(s) or {}).get("router_enabled", True) or s.strip().upper() in quiet_extra
+    ]
     return allowed or list(strategies)
 
 
@@ -345,6 +357,8 @@ class ScanPipeline:
                 settings_snapshot = {
                     "scan_mode": rt_cfg["scan_mode"],
                     "pair_selection_mode": rt_cfg["pair_selection_mode"],
+                    "quiet_market_mode": is_quiet_market_active(rt_cfg),
+                    "quiet_market_overrides": rt_cfg.get("quiet_market_overrides") or {},
                     "selected_pairs": list(rt_cfg["selected_pairs"]),
                     "active_strategies": list(target_strategies),
                     "strategy_timeframes": strategy_profiles,
@@ -678,6 +692,7 @@ class ScanPipeline:
                                 if pair_item.get("oi_chg_pct") is not None
                                 else (oi_info.get("oi_delta_pct") if isinstance(oi_info, dict) else None)
                             ),
+                            quiet=is_quiet_market_active(rt_cfg),
                         )
                         compact["radar_triggers"] = list(pair_item.get("triggers") or [])
                         return pair_item, compact
@@ -704,7 +719,7 @@ class ScanPipeline:
                         "ltf": profiles.get(s, {}).get("ltf", settings.ltf_interval),
                         "description": strat_desc_map.get(s.strip().upper(), ""),
                     }
-                    for s in _router_strategies(strategies, profiles)
+                    for s in _router_strategies(strategies, profiles, rt_cfg)
                 ]
                 ev_triage_used_ai = False
                 ev_triage_error: str | None = None
@@ -739,7 +754,7 @@ class ScanPipeline:
                             log.warning("Event Radar AI routing failed on scan #%s: %s", scan_run.id, exc)
                             ev_triage_error = str(exc)[:300]
                             ev_routes = fallback_route_hunter_candidates(
-                                ev_profiles, _router_strategies(strategies, profiles), len(ev_profiles)
+                                ev_profiles, _router_strategies(strategies, profiles, rt_cfg), len(ev_profiles)
                             )
 
                 ev_pair_by_sym = {p["symbol"]: p for p, _ in ev_scored}
@@ -877,9 +892,16 @@ class ScanPipeline:
                     # Semua pair pilihan user boleh dirouting (maks 30); triage boleh melewati pair tanpa setup cocok.
                     max_picks = min(30, len(pool_pairs))
                 else:
+                    # Mode Market Sepi: filter range 24h & bobot skor pool dilonggarkan (jalur normal tidak berubah).
+                    quiet_pool_kwargs: dict[str, Any] = (
+                        {"min_range_pct": rt_cfg.get("quiet_auto_min_range_pct"), "quiet": True}
+                        if is_quiet_market_active(rt_cfg)
+                        else {}
+                    )
                     total_contracts, pool_pairs = await mexc.get_auto_pairs(
                         top_n=pool_size,
                         min_quote_volume=rt_cfg["auto_pair_min_volume"],
+                        **quiet_pool_kwargs,
                     )
                     if not pool_pairs:
                         raise ValueError(
@@ -907,6 +929,7 @@ class ScanPipeline:
                             rule_score=float(pair_item.get("auto_score") or 0.0),
                             btc_return_1h=btc_return_1h,
                             oi_delta_pct=(oi_info.get("oi_delta_pct") if isinstance(oi_info, dict) else None),
+                            quiet=is_quiet_market_active(rt_cfg),
                         )
                         return pair_item, compact
                     except Exception as exc:
@@ -943,7 +966,7 @@ class ScanPipeline:
                         "ltf": profiles.get(s, {}).get("ltf", settings.ltf_interval),
                         "description": strat_desc_map.get(s.strip().upper(), ""),
                     }
-                    for s in _router_strategies(strategies, profiles)
+                    for s in _router_strategies(strategies, profiles, rt_cfg)
                 ]
                 triage_used_ai = False
                 triage_error: str | None = None
@@ -970,7 +993,7 @@ class ScanPipeline:
                         triage_error = str(exc)[:300]
                         warnings.append(f"Triage AI Autopilot gagal ({triage_error[:140]}); memakai router aturan otomatis.")
                         routes = fallback_route_hunter_candidates(
-                            triage_profiles, _router_strategies(strategies, profiles), max_picks
+                            triage_profiles, _router_strategies(strategies, profiles, rt_cfg), max_picks
                         )
 
                 pair_by_sym = {p["symbol"]: p for p, _ in scored_pairs}
@@ -1229,6 +1252,7 @@ class ScanPipeline:
                         }
                         if critic_result is not None:
                             ai_payload_dict["ai_critic"] = critic_result
+                        ai_payload_dict["scan_profile"] = "QUIET" if is_quiet_market_active(rt_cfg) else "NORMAL"
                         new_setup = TradeSetup(
                             scan_run_id=scan_run.id,
                             symbol=normalized.symbol,
@@ -1321,6 +1345,7 @@ class ScanPipeline:
                                     "confidence": normalized.confidence,
                                     "rationale": normalized.rationale,
                                     "pair_selection_mode": rt_cfg.get("pair_selection_mode"),
+                                    "quiet_market_mode": is_quiet_market_active(rt_cfg),
                                     "ai_critic": critic_result,
                                     "event_triggers": event_triggers_by_symbol.get(
                                         normalized.symbol or snap.get("symbol") or "", []

@@ -818,6 +818,7 @@ def score_hunter_candidate(
     rule_score: float = 0.0,
     btc_return_1h: float | None = None,
     oi_delta_pct: float | None = None,
+    quiet: bool = False,
 ) -> tuple[float, list[str], dict[str, Any]]:
     """Stage-1 Wide-Net deterministic scorer for AI_AUTOPILOT (AI Hunter) mode.
 
@@ -890,14 +891,29 @@ def score_hunter_candidate(
         score += 6.0
         tags.append(f"oi_up:{oi_delta_pct:+.1f}%")
 
+    if quiet:
+        # Mode Market Sepi: range sideways rapi = peluang pantulan tepi box, bukan penalti.
+        if chop14 >= 58.0 and adx14 < 20.0 and near_sr:
+            score += 10.0
+            tags.append("range_edge")
+        if rs_1h is not None and abs(rs_1h) >= 0.4 and abs(rs_1h) < 0.8:
+            score += 4.0
+            tags.append(f"rs_1h:{rs_1h:+.1f}%")
+
     # Penalties for dead, choppy, or exhausted markets
-    if atr_pct < 0.12:
+    if quiet:
+        if atr_pct < 0.05:
+            score -= 22.0
+            tags.append("dead_atr")
+        elif atr_pct > 5.0:
+            score -= 10.0
+    elif atr_pct < 0.12:
         score -= 22.0
         tags.append("low_atr")
     elif atr_pct > 5.0:
         score -= 10.0
 
-    if chop14 >= 64.0 and not (swept_low or swept_high) and comp_ratio > 0.55:
+    if not quiet and chop14 >= 64.0 and not (swept_low or swept_high) and comp_ratio > 0.55:
         score -= 18.0
         tags.append("choppy")
 

@@ -974,6 +974,16 @@
                   <input id="cfg-invalidation-check-interval" type="number" min="30" max="3600" value="300" />
                 </div>
               </div>
+              <div class="quiet-mode-box" style="margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 8px;">
+                <label class="checkbox-inline" style="margin-top: 0;">
+                  <input id="cfg-quiet-market-mode" type="checkbox" />
+                  <span>
+                    <strong>&#127769; Mode Market Sepi / Weekend</strong>
+                    <button type="button" class="info-btn" data-info-title="Mode Market Sepi / Weekend" data-info="Centang saat market crypto sepi atau weekend. Scanner otomatis memakai aturan longgar: pool pair volume min $500K &amp; range 24h min 0.5%, sapuan 60 pair &rarr; analisa 12 pair, penalti ATR kecil/choppy di Stage-1 dimatikan (range sideways jadi peluang pantulan tepi box), strategi Mean Reversion &amp; Contrarian Squeeze ikut dirouting, ATR% min 0.10, confidence min 70, R:R minimal -0.2 (lantai 1.3), ambang Event Radar 0.5% / OI 0.7% / BTC 0.5%. Nilai Settings Anda TIDAK diubah: hapus centang dan semua aturan langsung kembali seperti sebelumnya. Spread maks, biaya fee di R:R, SL wajib, dan risk caps tetap berlaku. Setup dari mode ini diberi badge &#127769;.">i</button>
+                  </span>
+                </label>
+                <small class="subtitle-sm" style="display: block; margin-top: 4px;">Centang = aturan scan otomatis dilonggarkan untuk market sepi. Hapus centang = semua aturan kembali ke setting Anda sebelumnya (tidak ada nilai yang ditimpa).</small>
+              </div>
             </div>
           </div>
 

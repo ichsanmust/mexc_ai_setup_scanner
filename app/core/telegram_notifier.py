@@ -132,6 +132,8 @@ async def notify_new_setup(
         f"SL: <code>{_fmt_price(setup_info.get('stop_loss'))}</code> | TP: <code>{_fmt_price(setup_info.get('take_profit'))}</code>",
         f"R:R: <b>{float(rr):.2f}</b> | Confidence: <b>{conf}%</b>" if rr is not None else f"Confidence: <b>{conf}%</b>",
     ]
+    if setup_info.get("quiet_market_mode"):
+        lines.append("🌙 <b>Mode Market Sepi</b> — filter dilonggarkan, pertimbangkan ukuran posisi lebih kecil")
     critic = setup_info.get("ai_critic") or {}
     if critic.get("verdict") == "REJECT":
         crit_txt = html_escape(str(critic.get("reason") or "; ".join(critic.get("risk_flags") or []) or "-")[:200])

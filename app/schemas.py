@@ -453,6 +453,7 @@ class ScannerSettingsOut(BaseModel):
     autopilot_max_picks: int = 8
     autopilot_auto_adapt_btc: bool = True
     autopilot_event_radar_enabled: bool = False
+    quiet_market_mode_enabled: bool = False
     manual_ai_routing: bool = True
     autopilot_triage_model_id: str = ""
     event_radar_poll_seconds: int = 20
@@ -525,6 +526,7 @@ class ScannerSettingsUpdate(BaseModel):
     autopilot_max_picks: Optional[int] = Field(default=None, ge=1, le=30)
     autopilot_auto_adapt_btc: Optional[bool] = None
     autopilot_event_radar_enabled: Optional[bool] = None
+    quiet_market_mode_enabled: Optional[bool] = None
     manual_ai_routing: Optional[bool] = None
     autopilot_triage_model_id: Optional[str] = Field(default=None, max_length=150)
     event_radar_poll_seconds: Optional[int] = Field(default=None, ge=10, le=120)

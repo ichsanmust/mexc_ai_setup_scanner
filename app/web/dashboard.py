@@ -682,7 +682,8 @@ def _build_mexc_private_client(rt_cfg: dict[str, Any]) -> MexcPrivateClient:
 
 def _build_scanner_settings_out(db: Session) -> ScannerSettingsOut:
     """Build ScannerSettingsOut with masked MEXC & Telegram secret status (never returning plaintext secrets)."""
-    rt = resolve_runtime_settings(db)
+    # Nilai milik user (tanpa preset Mode Market Sepi) agar form Settings tidak pernah menyimpan nilai preset.
+    rt = resolve_runtime_settings(db, apply_quiet_overlay=False)
     api_key = str(rt.pop("mexc_api_key", "") or "")
     api_secret = str(rt.pop("mexc_api_secret", "") or "")
     tg_token = str(rt.pop("telegram_bot_token", "") or "")
@@ -1602,6 +1603,8 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
         )
     if body.manual_ai_routing is not None:
         _upsert_setting(db, "manual_ai_routing", "true" if body.manual_ai_routing else "false")
+    if body.quiet_market_mode_enabled is not None:
+        _upsert_setting(db, "quiet_market_mode_enabled", "true" if body.quiet_market_mode_enabled else "false")
     if body.autopilot_event_radar_enabled is not None:
         _upsert_setting(
             db,

@@ -78,7 +78,13 @@ def _clip01(x: float) -> float:
     return max(0.0, min(1.0, x))
 
 
-def score_auto_candidate(ticker: dict[str, Any], min_quote_volume: float) -> tuple[float, list[str]] | None:
+def score_auto_candidate(
+    ticker: dict[str, Any],
+    min_quote_volume: float,
+    *,
+    min_range_pct: float | None = None,
+    quiet: bool = False,
+) -> tuple[float, list[str]] | None:
     """Score a ticker 0-100 for trading opportunity; return None if it fails hard filters.
 
     Components (weights): liquidity 25, 24h range volatility 30, momentum 20,
@@ -101,7 +107,7 @@ def score_auto_candidate(ticker: dict[str, Any], min_quote_volume: float) -> tup
         return None
 
     range_pct = (high - low) / last * 100.0
-    if range_pct < AUTO_MIN_RANGE_PCT:
+    if range_pct < (AUTO_MIN_RANGE_PCT if min_range_pct is None else min_range_pct):
         return None
 
     spread_pct = 0.0
@@ -121,6 +127,12 @@ def score_auto_candidate(ticker: dict[str, Any], min_quote_volume: float) -> tup
         volatility *= _clip01(1.0 - (range_pct - 40.0) / 40.0)
 
     momentum = _clip01(change_pct / 6.0)
+    if quiet:
+        # Mode Market Sepi: skala volatilitas/momentum diperkecil agar pair "diam tapi rapi" tetap bersaing.
+        volatility = _clip01(range_pct / 4.0)
+        if range_pct > 40.0:
+            volatility *= _clip01(1.0 - (range_pct - 40.0) / 40.0)
+        momentum = _clip01(change_pct / 2.5)
 
     span = high - low
     pos = _clip01((last - low) / span) if span > 0 else 0.5
@@ -129,13 +141,23 @@ def score_auto_candidate(ticker: dict[str, Any], min_quote_volume: float) -> tup
 
     funding_score = _clip01(funding / 0.0005)
 
-    score = (
-        liquidity * 25.0
-        + volatility * 30.0
-        + momentum * 20.0
-        + range_position * 15.0
-        + funding_score * 10.0
-    )
+    if quiet:
+        # Market sepi: utamakan likuiditas & posisi dekat tepi range (pantulan/breakout box).
+        score = (
+            liquidity * 35.0
+            + volatility * 20.0
+            + momentum * 10.0
+            + range_position * 25.0
+            + funding_score * 10.0
+        )
+    else:
+        score = (
+            liquidity * 25.0
+            + volatility * 30.0
+            + momentum * 20.0
+            + range_position * 15.0
+            + funding_score * 10.0
+        )
     score *= 1.0 - min(spread_pct / AUTO_MAX_SPREAD_PCT, 1.0) * 0.2
 
     reasons = [
@@ -329,6 +351,9 @@ class MexcPublicClient:
         self,
         top_n: int | None = None,
         min_quote_volume: float | None = None,
+        *,
+        min_range_pct: float | None = None,
+        quiet: bool = False,
     ) -> tuple[int, list[dict[str, Any]]]:
         """Return (total_active_contracts, top_n_pairs_ranked_by_opportunity_score).
 
@@ -349,7 +374,7 @@ class MexcPublicClient:
             if not sym or sym not in tickers:
                 continue
             ticker = tickers[sym]
-            result = score_auto_candidate(ticker, min_vol)
+            result = score_auto_candidate(ticker, min_vol, min_range_pct=min_range_pct, quiet=quiet)
             if result is None:
                 continue
             score, reasons = result

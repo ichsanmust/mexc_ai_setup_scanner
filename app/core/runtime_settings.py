@@ -74,7 +74,31 @@ RUNTIME_SETTING_KEYS = [
     "telegram_notify_entry_hit",
     "telegram_notify_tp50_bep",
     "telegram_notify_tp_sl",
+    "quiet_market_mode_enabled",
 ]
+
+# --- Mode Market Sepi / Weekend -------------------------------------------------------------
+# Checkbox `quiet_market_mode_enabled` TIDAK menimpa nilai setting yang tersimpan. Saat aktif,
+# preset di bawah dipasang sebagai lapisan sementara di atas setting user setiap kali runtime
+# settings di-resolve (scan, radar, validator). Begitu checkbox dimatikan, semua nilai otomatis
+# kembali ke setting user. Setiap nilai hanya MELONGGARKAN: bila setting user sudah lebih longgar,
+# nilai user yang dipakai (min/max).
+QUIET_MARKET_ROUTER_STRATEGIES: tuple[str, ...] = ("MEAN_REVERSION_SCALP", "SWING_CONTRARIAN_SQUEEZE")
+QUIET_MARKET_LOOSEN_DOWN: dict[str, float] = {
+    "auto_pair_min_volume": 500_000.0,  # pool pair: $2M -> $500K
+    "min_atr_pct": 0.10,  # pre-filter ATR% LTF: 0.25 -> 0.10
+    "min_confidence": 70,  # ambang confidence AI: 75 -> 70
+    "event_price_burst_pct": 0.5,  # radar price burst: 1.2% -> 0.5%
+    "event_oi_spike_pct": 0.7,  # radar OI spike: 1.5% -> 0.7%
+    "event_btc_shock_pct": 0.5,  # radar BTC shock: 0.8% -> 0.5%
+}
+QUIET_MARKET_LOOSEN_UP: dict[str, float] = {
+    "autopilot_pool_size": 60,  # sapuan Stage-1: 40 -> 60 pair
+    "autopilot_max_picks": 12,  # analisa mendalam: 8 -> 12 pair
+}
+QUIET_MARKET_AUTO_MIN_RANGE_PCT = 0.5  # filter range 24h pool pair: 1.5% -> 0.5%
+QUIET_MARKET_MIN_RR_RELAX = 0.2  # R:R minimal strategi dikurangi 0.2 (lantai 1.3)
+QUIET_MARKET_MIN_RR_FLOOR = 1.3
 
 BTC_ALIGNMENT_MODES = {"OFF", "SOFT", "STRICT"}
 AI_CRITIC_MODES = {"ADVISORY", "BLOCK"}
@@ -175,7 +199,73 @@ def parse_selected_pairs(raw: Optional[str | list[str]]) -> list[str]:
     return result
 
 
-def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
+def apply_quiet_market_overlay(
+    rt: dict[str, Any], available_strategies: Optional[list[str]] = None
+) -> dict[str, Any]:
+    """Pasang preset Mode Market Sepi di atas runtime settings (in-place) dan kembalikan dict yang sama.
+
+    `available_strategies` = nama strategi yang ada di DB (aktif atau tidak); strategi range/squeeze
+    di QUIET_MARKET_ROUTER_STRATEGIES ikut diaktifkan untuk scan selama mode sepi menyala.
+    """
+    overrides: dict[str, dict[str, Any]] = {}
+    for key, quiet_val in QUIET_MARKET_LOOSEN_DOWN.items():
+        base = rt.get(key)
+        if base is None:
+            continue
+        new_val = type(base)(min(base, quiet_val)) if isinstance(base, (int, float)) else base
+        if new_val != base:
+            overrides[key] = {"from": base, "to": new_val}
+            rt[key] = new_val
+    for key, quiet_val in QUIET_MARKET_LOOSEN_UP.items():
+        base = rt.get(key)
+        if base is None:
+            continue
+        new_val = type(base)(max(base, quiet_val)) if isinstance(base, (int, float)) else base
+        if new_val != base:
+            overrides[key] = {"from": base, "to": new_val}
+            rt[key] = new_val
+
+    active = list(rt.get("active_strategies") or [])
+    known = {str(s).strip().upper() for s in (available_strategies or [])}
+    added: list[str] = []
+    for strat in QUIET_MARKET_ROUTER_STRATEGIES:
+        if strat in known and strat not in active:
+            active.append(strat)
+            added.append(strat)
+    if added:
+        overrides["active_strategies"] = {"from": list(rt.get("active_strategies") or []), "to": list(active)}
+        rt["active_strategies"] = active
+
+    rt["quiet_market_mode_active"] = True
+    rt["quiet_router_strategies"] = list(QUIET_MARKET_ROUTER_STRATEGIES)
+    rt["quiet_auto_min_range_pct"] = QUIET_MARKET_AUTO_MIN_RANGE_PCT
+    rt["quiet_min_rr_relax"] = QUIET_MARKET_MIN_RR_RELAX
+    rt["quiet_market_overrides"] = overrides
+    return rt
+
+
+def is_quiet_market_active(rt_cfg: Optional[dict[str, Any]]) -> bool:
+    return bool((rt_cfg or {}).get("quiet_market_mode_active"))
+
+
+def resolve_runtime_settings(
+    db: Optional[Session] = None, *, apply_quiet_overlay: bool = True
+) -> dict[str, Any]:
+    """Resolve all scanner, MEXC API, LLM runtime, and risk-guard settings from MySQL.
+
+    `apply_quiet_overlay=False` mengembalikan nilai setting milik user apa adanya (dipakai form
+    Settings, supaya nilai preset Mode Market Sepi tidak pernah tersimpan sebagai setting user).
+    """
+    rt = _resolve_base_runtime_settings(db)
+    if apply_quiet_overlay and rt.get("quiet_market_mode_enabled"):
+        available: Optional[list[str]] = None
+        if db is not None:
+            available = [r.name for r in db.query(Strategy.name).all()]
+        apply_quiet_market_overlay(rt, available)
+    return rt
+
+
+def _resolve_base_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
     """Resolve all scanner, MEXC API, LLM runtime, and risk-guard settings from MySQL."""
     rows: dict[str, str] = {}
     if db is not None:
@@ -356,4 +446,6 @@ def resolve_runtime_settings(db: Optional[Session] = None) -> dict[str, Any]:
             100,
         ),
         "tp_max_rr": _parse_float(rows.get("tp_max_rr"), settings.tp_max_rr, 0.0, 10.0),
+        "quiet_market_mode_enabled": _parse_bool(rows.get("quiet_market_mode_enabled"), False),
+        "quiet_market_mode_active": False,
     }
