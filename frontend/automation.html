@@ -1,54 +1,255 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f4f6fa" media="(prefers-color-scheme: light)" />
   <title>AI Automation Control — MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <!-- styles.css masih dipakai untuk komponen bersama (popover kalender rentang tanggal);
+       ui_tokens.css dimuat sesudahnya sebagai acuan gaya (sama dengan /live). -->
   <link rel="stylesheet" href="/static/styles.css?v=20261208r" />
+  <link rel="stylesheet" href="/static/ui_tokens.css?v=20261213a" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <style>
-    .auto-main { max-width: 1440px; margin: 0 auto; padding: 18px 24px 48px; display: flex; flex-direction: column; gap: 16px; }
-    .auto-auth-gate { max-width: 440px; margin: 90px auto; padding: 28px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; text-align: center; }
-    .auto-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--border); }
-    .auto-topbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
-    .auto-topbar-title { font-size: 15.5px; font-weight: 700; white-space: nowrap; }
-    .auto-topbar-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .auto-topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .auto-topbar-actions a.btn { text-decoration: none; }
-    .auto-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
-    .auto-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-    .auto-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-    .auto-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-    .auto-card h3 { margin: 0; font-size: 15px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .auto-kpi-label { font-size: 12px; color: var(--muted); }
-    .auto-kpi-val { font-size: 20px; font-weight: 700; }
-    .auto-progress { width: 100%; height: 8px; background: var(--bg); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
-    .auto-progress-fill { height: 100%; background: #22c55e; transition: width 0.25s ease; }
-    .auto-progress-fill.warn { background: #f59e0b; }
-    .auto-progress-fill.danger { background: #ef4444; }
-    .auto-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-    .auto-field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
-    .auto-field label { color: var(--muted); font-weight: 600; display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-    .auto-field input, .auto-field select { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
-    .auto-info-btn { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 10.5px; font-weight: 700; cursor: pointer; padding: 0; line-height: 1; flex-shrink: 0; }
-    .auto-info-btn:hover, .auto-info-btn.active { border-color: #3b82f6; color: #3b82f6; background: rgba(59,130,246,0.12); }
-    .auto-info-box { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 8px; background: rgba(59,130,246,0.1); border: 1px solid rgba(59,130,246,0.34); font-size: 12px; line-height: 1.45; }
+    /* ==========================================================================
+       /automation memakai token di ui_tokens.css (acuan /live).
+       Variabel lama styles.css dipetakan ke --ui-* supaya popover kalender dan
+       markup yang dirender automation.js ikut tema baru tanpa mengubah logika.
+       ========================================================================== */
+    body.ui {
+      --bg: var(--ui-surface-2);
+      --panel: var(--ui-surface);
+      --panel-2: var(--ui-surface-2);
+      --panel-hover: var(--ui-surface-3);
+      --input-bg: var(--ui-surface-2);
+      --btn-sec: var(--ui-surface-2);
+      --btn-sec-hover: var(--ui-surface-3);
+      --border: var(--ui-border);
+      --border-subtle: var(--ui-border);
+      --input-border: var(--ui-border-strong);
+      --text: var(--ui-text);
+      --muted: var(--ui-muted);
+      --accent: var(--ui-accent);
+      --accent-hover: var(--ui-accent-hover);
+      --accent-soft: color-mix(in srgb, var(--ui-accent) 14%, transparent);
+      font-size: var(--ui-fs-md);
+    }
+    body.ui code { font-family: var(--ui-mono); font-size: 0.92em; padding: 1px 5px; border-radius: 5px; background: var(--ui-surface-3); border: 1px solid var(--ui-border); }
+    body.ui b, body.ui strong { font-weight: 650; }
+
+    .au-wrap { width: 100%; max-width: 1440px; margin: 0 auto; padding-left: max(var(--ui-pad), env(safe-area-inset-left)); padding-right: max(var(--ui-pad), env(safe-area-inset-right)); }
+
+    /* ---------- header (sama dengan /live) ---------- */
+    .au-header {
+      position: sticky; top: 0; z-index: 60;
+      flex-direction: column;
+      background: var(--ui-header-bg);
+      backdrop-filter: saturate(160%) blur(12px); -webkit-backdrop-filter: saturate(160%) blur(12px);
+      border-bottom: 1px solid var(--ui-border);
+      padding-top: env(safe-area-inset-top);
+    }
+    .au-header-row { display: flex; align-items: center; gap: var(--ui-gap); min-height: 56px; }
+    .au-brand { display: flex; align-items: center; gap: 10px; min-width: 0; margin-right: auto; }
+    .au-logo { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--ui-accent); color: #fff; flex: 0 0 auto; }
+    .au-logo .ui-icon { width: 18px; height: 18px; }
+    .au-title { font-size: var(--ui-fs-lg); font-weight: 650; letter-spacing: -0.01em; line-height: 1.15; white-space: nowrap; }
+    .au-subtitle { font-size: var(--ui-fs-xs); color: var(--ui-muted); white-space: nowrap; }
+    .au-actions { display: flex; align-items: center; gap: 6px; }
+    .au-status { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 0 0 10px; }
+
+    /* ---------- shell ---------- */
+    .au-main { flex-direction: column; gap: var(--ui-gap); padding-top: var(--ui-pad); padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
+    .au-auth-gate { max-width: 440px; margin: 80px auto; padding: 24px; text-align: center; }
+    .au-auth-gate h2 { margin: 0 0 6px; font-size: var(--ui-fs-lg); font-weight: 650; }
+    .au-auth-gate p { margin: 0 0 16px; color: var(--ui-muted); }
+
+    /* ---------- kartu & judul section ---------- */
+    .auto-card { background: var(--ui-surface); border: 1px solid var(--ui-border); border-radius: var(--ui-r-lg); box-shadow: var(--ui-shadow); padding: var(--ui-pad); display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .au-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .au-sec-title { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+    .au-sec-title h3, .auto-card h3 { margin: 0; font-size: var(--ui-fs-lg); font-weight: 650; letter-spacing: -0.01em; display: inline-flex; align-items: center; gap: 8px; }
+    .au-sec-title h3 .ui-icon { color: var(--ui-muted); }
+    .au-sec-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .au-desc { margin: 0; font-size: var(--ui-fs-sm); color: var(--ui-muted); line-height: 1.5; }
+    .subtitle-sm { color: var(--ui-muted); font-size: var(--ui-fs-sm); }
+
+    /* ---------- tombol: .btn lama dipetakan ke gaya .ui-btn ---------- */
+    body.ui .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 34px; padding: 0 12px; border-radius: var(--ui-r-sm);
+      border: 1px solid var(--ui-border-strong); background: var(--ui-surface-2); color: var(--ui-text);
+      font: 600 var(--ui-fs-sm) / 1 var(--ui-font); text-decoration: none; white-space: nowrap; cursor: pointer;
+      opacity: 1; transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    body.ui .btn-primary { background: var(--ui-accent); border-color: transparent; color: var(--ui-accent-fg); }
+    body.ui .btn-secondary { background: var(--ui-surface-2); border-color: var(--ui-border-strong); color: var(--ui-text); }
+    body.ui .btn-sm, body.ui .auto-table .btn, body.ui .approval-actions .btn { height: 30px; padding: 0 10px; font-size: var(--ui-fs-xs); }
+    body.ui .btn-danger-ghost { color: var(--ui-err-fg); border-color: color-mix(in srgb, var(--ui-err) 45%, transparent); background: color-mix(in srgb, var(--ui-err) 7%, transparent); }
+    body.ui .btn-kill {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 34px; padding: 0 14px; border-radius: var(--ui-r-sm); border: 1px solid transparent;
+      background: #dc2626; color: #fff; font: 650 var(--ui-fs-sm) / 1 var(--ui-font); white-space: nowrap; cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+    body.ui .btn-kill.active { background: #16a34a; }
+    body.ui button:disabled, body.ui .btn:disabled { opacity: 0.55; cursor: not-allowed !important; }
+    @media (hover: hover) {
+      body.ui .btn:hover:not(:disabled) { background: var(--ui-surface-3); border-color: var(--ui-border-strong); }
+      body.ui .btn-primary:hover:not(:disabled) { background: var(--ui-accent-hover); border-color: transparent; }
+      body.ui .btn-danger-ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--ui-err) 14%, transparent); border-color: color-mix(in srgb, var(--ui-err) 60%, transparent); }
+      body.ui .btn-kill:hover:not(:disabled) { background: #b91c1c; }
+      body.ui .btn-kill.active:hover:not(:disabled) { background: #15803d; }
+    }
+    body.ui .btn-icon-toggle { width: 34px; padding: 0; }
+    body.ui .btn-icon-toggle svg { width: 16px; height: 16px; }
+    .auto-spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: uiSpin 0.65s linear infinite; vertical-align: -2px; margin-right: 6px; flex: 0 0 auto; }
+
+    /* ---------- chip status: .badge-pill lama dipetakan ke gaya .ui-chip ---------- */
+    .badge-pill {
+      display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px;
+      border-radius: var(--ui-r-pill); border: 1px solid var(--ui-border); background: var(--ui-surface-2); color: var(--ui-text-2);
+      font: 650 var(--ui-fs-2xs) / 1 var(--ui-font); letter-spacing: 0.02em; white-space: nowrap; vertical-align: middle;
+    }
+    .au-status .badge-pill { height: 24px; padding: 0 9px; font-size: var(--ui-fs-xs); letter-spacing: 0; }
+    .badge-ok { color: var(--ui-ok-fg); border-color: color-mix(in srgb, var(--ui-ok) 35%, transparent); background: color-mix(in srgb, var(--ui-ok) 11%, transparent); }
+    .badge-warn { color: var(--ui-warn-fg); border-color: color-mix(in srgb, var(--ui-warn) 38%, transparent); background: color-mix(in srgb, var(--ui-warn) 11%, transparent); }
+    .badge-err { color: var(--ui-err-fg); border-color: color-mix(in srgb, var(--ui-err) 38%, transparent); background: color-mix(in srgb, var(--ui-err) 11%, transparent); }
+    .badge-muted { color: var(--ui-muted); }
+    .ui-chip .ui-icon { width: 13px; height: 13px; }
+
+    /* ---------- form ---------- */
+    body.ui input[type="text"], body.ui input[type="number"], body.ui input[type="date"], body.ui select {
+      height: 34px; padding: 0 10px; border-radius: var(--ui-r-sm);
+      border: 1px solid var(--ui-border-strong); background-color: var(--ui-surface-2); color: var(--ui-text);
+      font: 500 var(--ui-fs-md) / 1.2 var(--ui-font); box-shadow: none;
+    }
+    body.ui select {
+      padding-right: 30px; appearance: none; -webkit-appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a94a6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right 10px center; background-size: 12px 12px;
+    }
+    body.ui input::placeholder { color: var(--ui-muted); opacity: 1; }
+    body.ui input[type="text"]:focus, body.ui input[type="number"]:focus, body.ui input[type="date"]:focus, body.ui select:focus {
+      outline: none; border-color: var(--ui-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-accent) 22%, transparent);
+    }
+    body.ui input[type="checkbox"] { accent-color: var(--ui-accent); width: 15px; height: 15px; margin: 0; }
+    .auto-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 14px; }
+    .auto-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .auto-field label { color: var(--ui-text-2); font-size: var(--ui-fs-sm); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .auto-field input, .auto-field select { width: 100%; }
+    .auto-field small { font-size: var(--ui-fs-xs); color: var(--ui-muted); }
+    .auto-field small.auto-ref-hint { color: var(--ui-info-fg); }
+    .auto-info-btn { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--ui-border-strong); background: transparent; color: var(--ui-muted); font: 700 10px / 1 var(--ui-font); cursor: pointer; padding: 0; flex-shrink: 0; position: relative; }
+    .auto-info-btn::after { content: ""; position: absolute; inset: -12px; } /* area sentuh lebih besar */
+    .auto-info-btn.active { border-color: var(--ui-accent); color: var(--ui-accent); background: color-mix(in srgb, var(--ui-accent) 12%, transparent); }
+    @media (hover: hover) { .auto-info-btn:hover { border-color: var(--ui-accent); color: var(--ui-accent); } }
+    .auto-info-box { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: var(--ui-r-sm); background: color-mix(in srgb, var(--ui-info) 9%, transparent); border: 1px solid color-mix(in srgb, var(--ui-info) 32%, transparent); font-size: var(--ui-fs-sm); line-height: 1.5; }
     .auto-info-box.hidden { display: none; }
-    .auto-ref-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 11px; border-radius: 8px; background: var(--bg); border: 1px dashed var(--border); font-size: 12px; color: var(--muted); }
-    .auto-ref-bar strong { color: var(--text); }
-    .auto-ref-hint { font-size: 11px; color: #60a5fa; }
-    .paper-pair-link { background: none; border: none; padding: 0; margin: 0; color: #60a5fa; font-weight: 700; font-size: inherit; cursor: pointer; text-align: left; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
-    .paper-pair-link:hover { text-decoration: underline; color: #93c5fd; }
+    .auto-info-box .au-x { flex: 0 0 auto; width: 28px; height: 28px; margin: -4px -6px 0 0; border: 0; background: none; color: var(--ui-muted); border-radius: 6px; cursor: pointer; display: grid; place-items: center; }
+    .auto-ref-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; padding: 9px 12px; border-radius: var(--ui-r-sm); background: var(--ui-surface-2); border: 1px dashed var(--ui-border-strong); font-size: var(--ui-fs-sm); color: var(--ui-muted); }
+    .auto-ref-bar strong, .auto-ref-bar b { color: var(--ui-text); }
+    .au-link { color: var(--ui-accent); font-weight: 600; text-decoration: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+    @media (hover: hover) { .au-link:hover { text-decoration: underline; } }
+
+    /* ---------- control bar ---------- */
+    .au-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px var(--ui-pad); }
+    .au-control-left, .au-control-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+    .au-switch { display: inline-flex; align-items: center; gap: 9px; font-weight: 600; cursor: pointer; user-select: none; white-space: nowrap; }
+    body.ui .au-switch input[type="checkbox"] {
+      appearance: none; -webkit-appearance: none; position: relative; flex: 0 0 auto;
+      width: 36px; height: 20px; border-radius: 999px; background: var(--ui-surface-3); border: 1px solid var(--ui-border-strong);
+      cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+    body.ui .au-switch input[type="checkbox"]::before { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ui-muted); transition: transform 0.15s ease, background-color 0.15s ease; }
+    body.ui .au-switch input[type="checkbox"]:checked { background: var(--ui-ok); border-color: transparent; }
+    body.ui .au-switch input[type="checkbox"]:checked::before { transform: translateX(16px); background: #fff; }
+    #cfgMode { min-width: 0; max-width: 100%; font-weight: 600; }
+
+    /* ---------- KPI ---------- */
+    .auto-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--ui-gap); }
+    .auto-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-gap); }
+    .au-kpi { padding: 12px 14px; gap: 6px; }
+    .auto-kpi-val { font-size: var(--ui-fs-xl); font-weight: 650; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; line-height: 1.2; }
+    .auto-kpi-label { font-size: var(--ui-fs-sm); color: var(--ui-muted); font-variant-numeric: tabular-nums; line-height: 1.45; }
+    .auto-kpi-label b { color: var(--ui-text-2); }
+    .auto-progress { width: 100%; height: 4px; background: var(--ui-surface-3); border-radius: 999px; overflow: hidden; }
+    .auto-progress-fill { height: 100%; background: var(--ui-ok); transition: width 0.25s ease; }
+    .auto-progress-fill.warn { background: var(--ui-warn); }
+    .auto-progress-fill.danger { background: var(--ui-err); }
+
+    /* ---------- toggle pengaturan ---------- */
+    .au-collapse-btn { align-self: flex-start; }
+    .au-collapse-btn .au-chev { transition: transform 0.15s ease; }
+    .au-collapse-btn[aria-expanded="false"] .au-chev { transform: rotate(-90deg); }
+
+    /* ---------- readiness ---------- */
+    .au-gate { padding: 12px 14px; border-radius: var(--ui-r-md); background: var(--ui-surface-2); border: 1px solid var(--ui-border); display: flex; flex-direction: column; gap: 8px; font-size: var(--ui-fs-sm); min-width: 0; }
+    .au-gate-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; font-weight: 650; color: var(--ui-text); font-size: var(--ui-fs-md); line-height: 1.35; }
+    .au-gate-body { line-height: 1.7; color: var(--ui-text-2); font-variant-numeric: tabular-nums; }
+    .au-gate-body b { color: var(--ui-text); }
+    .au-gate small { color: var(--ui-muted); line-height: 1.45; font-size: var(--ui-fs-xs); }
+    .au-ok-mark { color: var(--ui-ok-fg); font-weight: 700; }
+
+    /* ---------- filter bar tabel ---------- */
+    body.ui .filters-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    body.ui .filters-row input[type="text"] { min-width: 150px; }
+    body.ui .filters-row .btn, body.ui .filters-row input, body.ui .filters-row select { height: 34px; }
+
+    /* ---------- popover kalender (komponen styles.css, warna diganti token) ---------- */
+    body.ui .dash-range-trigger, body.ui .dash-range-trigger.compact { height: 34px; padding: 0 10px; display: inline-flex; flex-direction: row; align-items: center; justify-content: flex-start; background: var(--ui-surface-2); border: 1px solid var(--ui-border-strong); border-radius: var(--ui-r-sm); color: var(--ui-text); }
+    body.ui .dash-range-trigger .dash-range-main, body.ui .dash-range-trigger.compact .dash-range-main { font-size: var(--ui-fs-sm); font-weight: 600; color: var(--ui-text); gap: 7px; }
+    body.ui .dash-cal-icon { color: var(--ui-muted); }
+    body.ui .dash-range-caret { margin-left: 2px; font-size: 10px; }
+    @media (hover: hover) { body.ui .dash-range-trigger:hover { border-color: var(--ui-accent); } }
+    body.ui .dash-range-popover { background: var(--ui-surface); border: 1px solid var(--ui-border-strong); border-radius: var(--ui-r-lg); box-shadow: var(--ui-shadow-lg); }
+    body.ui .dash-popover-header, body.ui .dash-popover-presets, body.ui .dash-popover-footer { border-color: var(--ui-border); }
+    body.ui .dash-popover-header .dash-range-main { color: var(--ui-text); }
+    body.ui .dash-popover-header .btn-icon { width: 32px; height: 32px; border-radius: var(--ui-r-sm); background: var(--ui-surface-2); color: var(--ui-muted); font-size: 18px; }
+    body.ui .btn-chip { background: var(--ui-surface-2); color: var(--ui-text-2); border: 1px solid var(--ui-border); border-radius: var(--ui-r-pill); padding: 0 11px; height: 28px; font: 600 var(--ui-fs-sm) / 1 var(--ui-font); }
+    body.ui .dash-presets-wrap .btn-chip.active { background: var(--ui-accent); color: var(--ui-accent-fg); border-color: transparent; }
+    body.ui .cal-nav-btn { color: var(--ui-text-2); border-radius: var(--ui-r-sm); }
+    body.ui .cal-month-head { color: var(--ui-text); }
+    body.ui .cal-day { color: var(--ui-text); }
+    body.ui .cal-day.is-outside { color: var(--ui-muted); opacity: 0.6; }
+    body.ui .cal-day:hover:not(.is-start):not(.is-end) { background: var(--ui-surface-3); }
+    body.ui .cal-day.in-range { background: color-mix(in srgb, var(--ui-accent) 16%, transparent); color: var(--ui-text); }
+    body.ui .cal-day.is-today:not(.is-start):not(.is-end) { box-shadow: inset 0 0 0 1px var(--ui-accent); }
+    body.ui .cal-day.is-start, body.ui .cal-day.is-end { background: var(--ui-accent); color: var(--ui-accent-fg); }
+
+    /* ---------- tabel ---------- */
+    .auto-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; width: 100%; border: 1px solid var(--ui-border); border-radius: var(--ui-r-md); overscroll-behavior-x: contain; }
+    .auto-table { width: 100%; border-collapse: collapse; font-size: var(--ui-fs-sm); font-variant-numeric: tabular-nums; }
+    .auto-table.audit-table { min-width: 1120px; }
+    .auto-table.paper-table { min-width: 860px; }
+    .auto-table th, .auto-table td { padding: 9px 12px; border-bottom: 1px solid var(--ui-border); text-align: left; vertical-align: top; line-height: 1.5; }
+    .auto-table tbody tr:last-child td { border-bottom: 0; }
+    .auto-table th { position: sticky; top: 0; background: var(--ui-surface-2); color: var(--ui-muted); font-size: var(--ui-fs-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; }
+    .auto-table td small { font-size: var(--ui-fs-xs); }
+    @media (hover: hover) { .auto-table tbody tr:hover td { background: color-mix(in srgb, var(--ui-surface-3) 55%, transparent); } }
+    .paper-pair-link { background: none; border: none; padding: 0; margin: 0; color: var(--ui-accent); font: 650 inherit / inherit var(--ui-font); font-size: inherit; cursor: pointer; text-align: left; display: inline-flex; align-items: center; gap: 4px; }
+    @media (hover: hover) { .paper-pair-link:hover { text-decoration: underline; } }
+    .au-table-hint { display: none; margin: -4px 0 0; font-size: var(--ui-fs-xs); color: var(--ui-muted); }
+    .auto-pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: var(--ui-fs-sm); color: var(--ui-muted); font-variant-numeric: tabular-nums; }
+    .auto-pager:empty { display: none; }
+    .auto-pager-btns { display: flex; align-items: center; gap: 6px; }
+    body.ui .auto-pager-btns button { height: 30px; padding: 0 10px; font-size: var(--ui-fs-xs); }
+
+    /* ---------- audit feed & chart ---------- */
     .audit-flash { animation: auditCardFlash 1.4s ease; }
-    @keyframes auditCardFlash { 0% { box-shadow: 0 0 0 2px rgba(59,130,246,0.85); } 100% { box-shadow: 0 0 0 0 rgba(59,130,246,0); } }
-    .audit-pos-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: rgba(59,130,246,0.16); color: #60a5fa; border: 1px solid rgba(59,130,246,0.4); }
-    .audit-pos-chip button { background: none; border: none; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
-    .audit-chart-stage { position: relative; width: 100%; height: 420px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: var(--bg); }
+    @keyframes auditCardFlash { 0% { box-shadow: 0 0 0 2px var(--ui-accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+    .audit-pos-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 4px 0 9px; border-radius: 999px; font: 650 var(--ui-fs-xs) / 1 var(--ui-font); color: var(--ui-info-fg); background: color-mix(in srgb, var(--ui-info) 11%, transparent); border: 1px solid color-mix(in srgb, var(--ui-info) 35%, transparent); }
+    .audit-pos-chip button { background: none; border: none; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; height: 22px; }
+    .au-chart-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .ui-seg > button.active { background: var(--ui-surface); color: var(--ui-text); box-shadow: var(--ui-shadow); }
+    .au-check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ui-fs-sm); color: var(--ui-text-2); cursor: pointer; white-space: nowrap; }
+    .audit-chart-stage { position: relative; width: 100%; height: 440px; border-radius: var(--ui-r-md); overflow: hidden; border: 1px solid var(--ui-border); background: var(--ui-surface); }
     .audit-chart-canvas { width: 100%; height: 100%; }
     .audit-ring-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; overflow: hidden; }
     .audit-ring { position: absolute; width: 15px; height: 15px; border-radius: 50%; border: 3px solid #3b82f6; background: transparent; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; box-sizing: border-box; transition: transform 0.12s ease, box-shadow 0.12s ease; }
-    .audit-ring:hover, .audit-ring.active { transform: translate(-50%, -50%) scale(1.35); box-shadow: 0 0 0 4px rgba(59,130,246,0.22); z-index: 9; }
+    .audit-ring.active { transform: translate(-50%, -50%) scale(1.35); box-shadow: 0 0 0 4px rgba(59,130,246,0.22); z-index: 9; }
+    @media (hover: hover) { .audit-ring:hover { transform: translate(-50%, -50%) scale(1.35); box-shadow: 0 0 0 4px rgba(59,130,246,0.22); z-index: 9; } }
     .audit-ring.kind-entry { border-color: #3b82f6; }
     .audit-ring.kind-move-sl { border-color: #f59e0b; }
     .audit-ring.kind-partial { border-color: #a855f7; }
@@ -57,10 +258,11 @@
     .audit-ring.kind-close-loss { border-color: #ef4444; }
     .audit-ring.kind-ai-hold { border-color: #94a3b8; width: 12px; height: 12px; border-width: 2px; opacity: 0.85; }
     .audit-ring.kind-ai-blocked { border-color: #f43f5e; width: 13px; height: 13px; border-width: 2px; border-style: dashed; }
-    .audit-chart-tooltip { position: absolute; z-index: 20; max-width: 320px; padding: 10px 12px; border-radius: 10px; background: rgba(15, 23, 42, 0.96); color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); font-size: 12px; line-height: 1.45; pointer-events: none; display: none; }
-    .audit-chart-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
-    .audit-legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2.5px solid currentColor; vertical-align: -1px; margin-right: 4px; }
-    .btn.audit-tf-btn.active, .btn.audit-style-btn.active, .btn.audit-overlay-btn.active { background: #2563eb !important; color: #ffffff !important; border-color: #2563eb !important; font-weight: 700; box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.28); }
+    .audit-chart-tooltip { position: absolute; z-index: 20; max-width: 320px; padding: 10px 12px; border-radius: var(--ui-r-md); background: rgba(15, 23, 42, 0.96); color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: var(--ui-shadow-lg); font-size: var(--ui-fs-sm); line-height: 1.45; pointer-events: none; display: none; }
+    .audit-chart-legend { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; font-size: var(--ui-fs-xs); color: var(--ui-muted); }
+    .audit-chart-legend > span { display: inline-flex; align-items: center; white-space: nowrap; }
+    .audit-legend-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 2px solid currentColor; margin-right: 6px; }
+    .au-chart-meta { margin-left: auto; white-space: normal !important; }
     .audit-box-layer { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
     .audit-setup-box { position: absolute; pointer-events: none; }
     .audit-zone-profit { position: absolute; left: 0; right: 0; background: rgba(34, 197, 94, 0.16); border-top: 2px solid #22c55e; border-bottom: 1px solid rgba(148, 163, 184, 0.45); box-sizing: border-box; }
@@ -72,145 +274,166 @@
     .audit-box-tag.is-tp { background: rgba(22, 163, 74, 0.88); color: #fff; }
     .audit-box-tag.is-sl { background: rgba(220, 38, 38, 0.88); color: #fff; }
     .audit-box-tag.is-entry { background: rgba(37, 99, 235, 0.88); color: #fff; }
-    @media (max-width: 560px) { .audit-chart-stage { height: 340px; } .audit-chart-tooltip { max-width: 250px; font-size: 11.5px; } }
-    .btn-kill { background: #dc2626; color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; cursor: pointer; }
-    .btn-kill:hover { background: #b91c1c; }
-    .btn-kill.active { background: #16a34a; }
-    .badge-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; line-height: 1.3; }
-    .badge-ok { background: rgba(34,197,94,0.16); color: #22c55e; }
-    .badge-warn { background: rgba(245,158,11,0.16); color: #f59e0b; }
-    .badge-err { background: rgba(239,68,68,0.16); color: #ef4444; }
-    .badge-muted { background: rgba(148,163,184,0.16); color: var(--muted); }
-    .auto-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; width: 100%; }
-    .auto-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-    .auto-table.audit-table { min-width: 1120px; }
-    .auto-table.paper-table { min-width: 820px; }
-    .auto-table th, .auto-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-    .auto-table th { color: var(--muted); font-weight: 600; white-space: nowrap; }
-    .auto-toast { position: fixed; right: 20px; bottom: 20px; padding: 10px 16px; border-radius: 8px; background: #0f172a; color: #fff; font-size: 13px; z-index: 9999; display: none; box-shadow: 0 8px 24px rgba(0,0,0,0.3); }
-    button:disabled { opacity: 0.6; cursor: not-allowed !important; }
-    .auto-spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: autoSpin 0.65s linear infinite; vertical-align: -2px; margin-right: 6px; }
-    @keyframes autoSpin { to { transform: rotate(360deg); } }
-    .auto-modal-backdrop { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72); display: none; align-items: center; justify-content: center; z-index: 10000; padding: 16px; }
+
+    /* ---------- modal & toast ---------- */
+    .auto-modal-backdrop { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.66); display: none; align-items: center; justify-content: center; z-index: 10000; padding: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
     .auto-modal-backdrop.open { display: flex; }
-    .auto-modal { width: 100%; max-width: 440px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px 22px; box-shadow: 0 18px 48px rgba(0,0,0,0.45); display: flex; flex-direction: column; gap: 12px; }
-    .auto-modal h4 { margin: 0; font-size: 16px; }
-    .auto-modal p { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.55; }
-    .auto-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
-    .auto-pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); padding-top: 6px; }
-    .auto-pager-btns { display: flex; align-items: center; gap: 6px; }
-    .auto-pager-btns button { padding: 4px 10px; font-size: 12px; }
-    /* Lenovo Legion Tab Gen 3 Landscape (8.8", ~1025-1300px) */
-    @media (min-width: 1025px) and (max-width: 1320px) {
-      .auto-main { padding: 14px 16px 36px; gap: 14px; }
-      .auto-topbar { padding: 11px 16px; }
-      .auto-card { padding: 14px; }
-      .auto-kpi-val { font-size: 18px; }
+    .auto-modal { width: 100%; max-width: 440px; max-height: calc(100dvh - 32px); overflow-y: auto; background: var(--ui-surface); border: 1px solid var(--ui-border-strong); border-radius: var(--ui-r-lg); padding: 20px; box-shadow: var(--ui-shadow-lg); display: flex; flex-direction: column; gap: 12px; }
+    .auto-modal h4 { margin: 0; font-size: var(--ui-fs-lg); font-weight: 650; letter-spacing: -0.01em; }
+    .auto-modal p { margin: 0; font-size: var(--ui-fs-md); color: var(--ui-muted); line-height: 1.55; }
+    .auto-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+    .au-preset-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+    .au-note-box { padding: 10px 12px; border-radius: var(--ui-r-sm); background: var(--ui-surface-2); border: 1px dashed var(--ui-border-strong); font-size: var(--ui-fs-sm); color: var(--ui-muted); }
+    .auto-toast { position: fixed; right: 20px; bottom: max(20px, env(safe-area-inset-bottom)); max-width: min(420px, calc(100vw - 24px)); padding: 10px 14px; border-radius: var(--ui-r-md); background: var(--ui-text); color: var(--ui-bg); font: 600 var(--ui-fs-md) / 1.4 var(--ui-font); z-index: 10001; display: none; box-shadow: var(--ui-shadow-lg); }
+
+    /* ---------- laptop kecil / tablet lanskap (≤1180px) ---------- */
+    @media (max-width: 1180px) {
       .auto-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .au-modnav .au-mod-label-long { display: none; }
     }
-    /* Lenovo Legion Tab Gen 3 Portrait & Tablets (<= 1024px) */
+    /* ---------- tablet potret (Legion Tab Gen 3 ±800px) ---------- */
     @media (max-width: 1024px) {
-      .auto-main { padding: 14px 16px 40px; gap: 14px; }
-      .auto-topbar { padding: 12px 16px; }
-      .auto-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .auto-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .auto-grid-2 { grid-template-columns: 1fr; }
-      .auto-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .dash-range-popover { max-width: calc(100vw - 24px); }
+      .au-control-right { width: 100%; }
+      .au-control-right > * { flex: 1 1 0; }
+      .au-subtitle { display: none; }
     }
-    /* iPhone 15 Pro (393px portrait) & compact mobile (<= 560px) */
-    @media (max-width: 560px) {
-      .auto-topbar {
-        padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
-        gap: 10px;
-        flex-direction: column;
-        align-items: stretch;
+    @media (max-width: 900px) {
+      .au-act-label { display: none; }
+      body.ui #btnReconcile { width: 34px; padding: 0; }
+    }
+
+    /* ---------- HP (iPhone 15 Pro 393px) ---------- */
+    @media (max-width: 760px) {
+      :root { --ui-pad: 12px; --ui-gap: 10px; }
+      .au-header { position: static; }
+      .au-header-row { flex-wrap: wrap; min-height: 0; padding-top: 10px; row-gap: 10px; }
+      .au-modnav { order: 3; width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); }
+      .au-modnav > a { padding: 0 4px; font-size: var(--ui-fs-xs); }
+      .au-status { padding-top: 10px; }
+      .au-control { padding: 12px; }
+      .au-control-left { width: 100%; }
+      .au-control-left #cfgMode { flex: 1 1 100%; order: 3; }
+      .au-control-left #btnQuickSaveMode { margin-left: auto; }
+      .au-kpi { padding: 10px 12px; }
+      .auto-kpi-val { font-size: var(--ui-fs-lg); }
+      .auto-kpi-label { font-size: var(--ui-fs-xs); }
+      .auto-form-grid { grid-template-columns: 1fr; gap: 10px; }
+      .au-sec-tools { width: 100%; }
+      .au-sec-tools > .btn { flex: 1 1 auto; }
+      body.ui .filters-row { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+      body.ui .filters-row > .dash-range-wrap, body.ui .filters-row > input[type="text"] { grid-column: 1 / -1; }
+      body.ui .filters-row input[type="text"] { min-width: 0; width: 100%; }
+      body.ui .dash-range-wrap, body.ui .dash-range-trigger.compact { width: 100%; }
+      body.ui .dash-range-trigger .dash-range-main { width: 100%; }
+      body.ui .dash-range-trigger .dash-range-caret { margin-left: auto; }
+      body.ui .dash-range-popover, body.ui .dash-range-popover-right {
+        position: fixed !important; left: 12px !important; right: 12px !important;
+        top: max(12px, env(safe-area-inset-top)) !important; width: auto !important; max-width: none !important;
+        max-height: calc(100dvh - 24px - env(safe-area-inset-bottom)); overflow-y: auto; z-index: 9500;
       }
-      .auto-topbar-left { flex-direction: column; align-items: flex-start; gap: 7px; width: 100%; }
-      .auto-topbar-title { font-size: 15px; }
-      .auto-topbar-badges { width: 100%; gap: 6px; }
-      .auto-topbar-badges .badge-pill { font-size: 10.5px; padding: 3px 8px; }
-      .auto-topbar-actions { width: 100%; gap: 6px; }
-      .auto-topbar-actions .btn { font-size: 12.5px; padding: 7px 10px; min-height: 36px; flex: 1 1 auto; justify-content: center; text-align: center; }
-      .auto-topbar-actions .btn-icon-toggle { flex: 0 0 38px; padding: 7px; }
-      .auto-main {
-        padding: 12px max(12px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
-        gap: 12px;
-      }
-      .auto-bar { padding: 12px; gap: 10px; }
-      .auto-bar > div { width: 100%; }
-      .auto-bar select, .auto-bar button { min-height: 38px; flex: 1 1 auto; }
-      .auto-card { padding: 12px; gap: 10px; }
-      .auto-card h3 { font-size: 14px; flex-wrap: wrap; }
-      .auto-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-      .auto-kpi-val { font-size: 16.5px; }
-      .auto-kpi-label { font-size: 11px; }
-      .auto-form-grid { grid-template-columns: 1fr; gap: 8px; }
-      /* Prevent iOS Safari auto-zoom on form focus */
-      .auto-field input, .auto-field select, .auto-bar select, .filters-row input, .filters-row select {
-        font-size: 16px !important;
-        min-height: 40px;
-      }
-      .filters-row { width: 100%; display: grid !important; grid-template-columns: 1fr; gap: 8px; }
-      .dash-range-wrap, .dash-range-trigger.compact { width: 100%; justify-content: space-between; }
-      .dash-range-popover, .dash-range-popover-right {
-        position: fixed !important;
-        left: 12px !important;
-        right: 12px !important;
-        top: max(68px, env(safe-area-inset-top) + 56px) !important;
-        width: auto !important;
-        max-width: none !important;
-        max-height: 80dvh;
-        overflow-y: auto;
-        z-index: 9500;
-      }
-      .dash-cal-months { grid-template-columns: 1fr !important; }
-      .auto-toast {
-        left: 12px;
-        right: 12px;
-        bottom: max(14px, env(safe-area-inset-bottom));
-        text-align: center;
-      }
+      body.ui .dash-cal-months { grid-template-columns: 1fr !important; }
+      .au-table-hint { display: block; }
+      .auto-table th, .auto-table td { padding: 8px 10px; }
+      .au-chart-tools { width: 100%; }
+      .au-chart-tools .ui-seg { flex: 1 1 auto; }
+      .au-chart-tools .ui-seg > button { flex: 1; padding: 0 6px; }
+      .au-chart-meta { margin-left: 0; width: 100%; }
+      .audit-chart-stage { height: 360px; }
+      .audit-chart-tooltip { max-width: 250px; font-size: var(--ui-fs-xs); }
+      .auto-toast { left: 12px; right: 12px; max-width: none; text-align: center; }
       .auto-pager { flex-direction: column; align-items: stretch; gap: 8px; }
       .auto-pager-btns { justify-content: space-between; }
-      .auto-pager-btns button { flex: 1; min-height: 36px; }
+      body.ui .auto-pager-btns button { flex: 1; }
+      .auto-modal-actions > * { flex: 1; }
+    }
+
+    /* ---------- layar sentuh: kontrol ≥40px, input 16px (iOS tidak auto-zoom) ---------- */
+    @media (pointer: coarse) {
+      body.ui .btn, body.ui .btn-kill, body.ui .dash-range-trigger, body.ui .dash-range-trigger.compact { height: var(--ui-tap); }
+      body.ui .btn-icon-toggle, body.ui #btnReconcile.ui-btn-icon { width: var(--ui-tap); }
+      body.ui .auto-table .btn, body.ui .approval-actions .btn, body.ui .auto-pager-btns button { height: 36px; }
+      body.ui input[type="text"], body.ui input[type="number"], body.ui input[type="date"], body.ui select { height: var(--ui-tap); font-size: 16px; }
+      body.ui .filters-row .btn, body.ui .filters-row input, body.ui .filters-row select { height: var(--ui-tap); }
+      body.ui .btn-chip { height: 34px; }
+      body.ui .cal-day { height: 38px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .audit-flash, .auto-spinner { animation: none; }
+      .auto-progress-fill, .au-collapse-btn .au-chev, body.ui .au-switch input[type="checkbox"]::before { transition: none; }
     }
   </style>
 </head>
-<body>
-  <header id="autoTopbar" class="auto-topbar" style="display:none;">
-    <div class="auto-topbar-left">
-      <strong class="auto-topbar-title">🤖 AI Automation Control</strong>
-      <div class="auto-topbar-badges">
+<body class="ui">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 4v4"/><circle cx="12" cy="3.5" r="0.8"/><path d="M9.5 13h.01M14.5 13h.01"/><path d="M9.5 16.2h5"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V5.5A1.5 1.5 0 0 0 17.5 4h-12A2.5 2.5 0 0 0 3 6.5v11A2.5 2.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/><path d="M21 9.5h-5a2.5 2.5 0 0 0 0 5h5z"/></symbol>
+    <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 20v-4h-4"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><path d="M4 7h11l-3-3M20 17H9l3 3"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.5c0 4.4 3 8.2 7 9.5 4-1.3 7-5.1 7-9.5V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-6"/><path d="M12 6v1.5M6.3 8.3l1 1M17.7 8.3l-1 1"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="m7 15 4-4 3 3 5-6"/></symbol>
+    <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M8 3h10a2 2 0 0 1 2 2v12"/><path d="M6 21h10a2 2 0 0 0 2-2V7H8v12a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-1h4"/><path d="M11 11h4M11 15h4"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 7a8 8 0 1 0 11.4 0"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+  </svg>
+
+  <header id="autoTopbar" class="au-header" style="display:none;">
+    <div class="au-wrap">
+      <div class="au-header-row">
+        <div class="au-brand">
+          <span class="au-logo"><svg class="ui-icon" aria-hidden="true"><use href="#i-bot"/></svg></span>
+          <div>
+            <div class="au-title">AI Automation</div>
+            <div class="au-subtitle">Kontrol paper shadow &amp; risk</div>
+          </div>
+        </div>
+        <nav class="ui-seg au-modnav" aria-label="Modul">
+          <a href="/"><svg class="ui-icon" aria-hidden="true"><use href="#i-scan"/></svg>Scanner</a>
+          <a href="/automation" aria-current="page"><svg class="ui-icon" aria-hidden="true"><use href="#i-bot"/></svg><span><span class="au-mod-label-long">AI </span>Automation</span></a>
+          <a href="/spot"><svg class="ui-icon" aria-hidden="true"><use href="#i-wallet"/></svg>Spot</a>
+          <a href="/live"><svg class="ui-icon" aria-hidden="true"><use href="#i-live"/></svg>Live</a>
+        </nav>
+        <div class="au-actions">
+          <button id="btnReconcile" class="ui-btn ui-btn-icon" type="button" title="Reconcile posisi MEXC dengan database" aria-label="Reconcile MEXC"><svg class="ui-icon" aria-hidden="true"><use href="#i-sync"/></svg></button>
+          <a href="/automation/guide" class="ui-btn ui-btn-icon" title="Panduan fitur AI Automation" aria-label="Panduan"><svg class="ui-icon" aria-hidden="true"><use href="#i-book"/></svg></a>
+          <button id="btnRefreshAll" class="ui-btn ui-btn-icon" type="button" title="Muat ulang data" aria-label="Muat ulang data"><svg class="ui-icon" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+          <button id="btnAutoTheme" class="ui-btn ui-btn-icon btn-icon-toggle" type="button" title="Ganti tema" aria-label="Ganti tema"></button>
+        </div>
+      </div>
+      <div class="au-status" aria-label="Status automation">
         <span id="autoModeBadge" class="badge-pill badge-muted">OFF</span>
         <span id="autoKillBadge" class="badge-pill badge-ok">Kill Switch OFF</span>
-        <span class="badge-pill badge-muted" title="Data posisi, PnL, dan Audit Feed diperbarui otomatis setiap 10 detik">Live 10s</span>
+        <span class="ui-chip" title="Data posisi, PnL, dan Audit Feed diperbarui otomatis setiap 10 detik"><svg class="ui-icon" aria-hidden="true"><use href="#i-refresh"/></svg>Auto 10 dtk</span>
       </div>
-    </div>
-    <div class="auto-topbar-actions">
-      <button id="btnAutoTheme" class="btn btn-secondary btn-icon-toggle" type="button" title="Ganti mode terang / gelap" aria-label="Ganti tema tampilan"></button>
-      <a href="/automation/guide" class="btn btn-secondary" title="Baca panduan lengkap fitur AI Automation">📖 Panduan</a>
-      <a href="/live" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" title="Buka visualisasi 2D Pixel Live AI Office">🏢 Live AI</a>
-      <button id="btnRefreshAll" class="btn btn-secondary" type="button">↻ Refresh</button>
-      <button id="btnReconcile" class="btn btn-secondary" type="button">🔄 Reconcile MEXC</button>
-      <a href="/" class="btn btn-secondary">← Scanner Dashboard</a>
     </div>
   </header>
 
-  <div id="authGate" class="auto-auth-gate" style="display:none;">
-    <h2>Login Diperlukan</h2>
-    <p>Silakan login di halaman utama Scanner terlebih dahulu untuk mengakses panel AI Automation Control.</p>
-    <a href="/" class="btn btn-primary">Buka Halaman Login</a>
+  <div id="authGate" class="au-auth-gate ui-card" style="display:none;">
+    <h2>Sesi login diperlukan</h2>
+    <p>Masuk dulu di halaman Scanner untuk membuka panel AI Automation Control.</p>
+    <a href="/" class="ui-btn ui-btn-primary">Buka halaman login</a>
   </div>
 
-  <main id="autoApp" class="auto-main" style="display:none;">
+  <main id="autoApp" class="au-wrap au-main" style="display:none;">
     <!-- Control Bar -->
-    <section class="auto-bar">
-      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-        <label style="display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;">
-          <input type="checkbox" id="cfgEnabled" />
-          <span>Automation Enabled</span>
+    <section class="ui-card au-control" aria-label="Kontrol automation">
+      <div class="au-control-left">
+        <label class="au-switch">
+          <input type="checkbox" id="cfgEnabled" role="switch" />
+          <span>Automation aktif</span>
         </label>
-        <select id="cfgMode" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-weight:600;">
+        <select id="cfgMode" aria-label="Mode automation">
           <option value="OFF">Mode: OFF</option>
           <option value="PAPER">Mode: Auto Approval — Paper (Shadow)</option>
           <option value="SEMI_AUTO">Mode: Semi-Auto Approval — Paper (Shadow)</option>
@@ -219,201 +442,199 @@
         </select>
         <button id="btnQuickSaveMode" class="btn btn-primary" type="button">Simpan Mode</button>
       </div>
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <button id="btnKillSwitch" class="btn-kill" type="button">🛑 Emergency Kill Switch</button>
-        <button id="btnCloseAll" class="btn btn-secondary" type="button" style="border-color:#ef4444;color:#ef4444;">⚠ Close All Paper</button>
+      <div class="au-control-right">
+        <button id="btnKillSwitch" class="btn-kill" type="button">Emergency Kill Switch</button>
+        <button id="btnCloseAll" class="btn btn-secondary btn-danger-ghost" type="button">Close All Paper</button>
       </div>
     </section>
 
     <!-- Risk Meter KPIs -->
-    <section class="auto-grid-4">
-      <div class="auto-card">
-        <div class="auto-kpi-label">Daily PnL vs Loss Limit</div>
+    <section class="auto-grid-4" aria-label="Ringkasan risk">
+      <div class="auto-card au-kpi">
+        <span class="ui-eyebrow">Daily PnL vs batas rugi</span>
         <div id="kpiDailyPnl" class="auto-kpi-val">0.00%</div>
         <div class="auto-progress"><div id="barDailyLoss" class="auto-progress-fill" style="width:0%"></div></div>
         <div id="kpiDailySub" class="auto-kpi-label">Batas: -3.00%</div>
       </div>
-      <div class="auto-card">
-        <div class="auto-kpi-label">Posisi Aktif / Kuota</div>
+      <div class="auto-card au-kpi">
+        <span class="ui-eyebrow">Posisi aktif / kuota</span>
         <div id="kpiOpenPos" class="auto-kpi-val">0 / 3</div>
         <div id="kpiDirSub" class="auto-kpi-label">LONG: 0 | SHORT: 0</div>
       </div>
-      <div class="auto-card">
-        <div class="auto-kpi-label">Losing Streak &amp; Circuit Breaker</div>
+      <div class="auto-card au-kpi">
+        <span class="ui-eyebrow">Losing streak &amp; circuit</span>
         <div id="kpiStreak" class="auto-kpi-val">0 / 3</div>
         <div id="kpiCircuitSub" class="auto-kpi-label">0 circuit breaker aktif</div>
       </div>
-      <div class="auto-card">
-        <div class="auto-kpi-label">Paper Virtual Equity</div>
+      <div class="auto-card au-kpi">
+        <span class="ui-eyebrow">Paper virtual equity</span>
         <div id="kpiPaperEquity" class="auto-kpi-val">1,000.00 USDT</div>
         <div id="kpiPaperSub" class="auto-kpi-label">Winrate: 0% | PF: 0.00</div>
       </div>
     </section>
 
-    <!-- Collapsible Toggle for Guardrails & Multi-Provider AI Model Config -->
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-      <button id="btnToggleConfigSection" class="btn btn-secondary" type="button" aria-expanded="true" style="display:inline-flex;align-items:center;gap:6px;">
-        <span id="configToggleCaret">▾</span>
-        <span id="configToggleLabel">Sembunyikan Pengaturan (Hard Risk Guardrails &amp; AI Model)</span>
-      </button>
-    </div>
+    <!-- Toggle pengaturan -->
+    <button id="btnToggleConfigSection" class="btn btn-secondary au-collapse-btn" type="button" aria-expanded="true" aria-controls="autoConfigSection">
+      <svg class="ui-icon au-chev" aria-hidden="true"><use href="#i-chev"/></svg>
+      <span id="configToggleLabel">Sembunyikan pengaturan guardrail &amp; model AI</span>
+    </button>
 
     <!-- Guardrails & Multi-Provider AI Model Config -->
     <section id="autoConfigSection" class="auto-grid-2">
       <div class="auto-card">
-        <h3>
-          <span>🛡 Hard Risk Guardrails &amp; Paper Params</span>
+        <div class="au-sec-head">
+          <div class="au-sec-title"><h3><svg class="ui-icon" aria-hidden="true"><use href="#i-shield"/></svg>Hard Risk Guardrails &amp; Paper</h3></div>
           <button id="btnSaveConfig" class="btn btn-primary" type="button">Simpan Konfigurasi</button>
-        </h3>
-        <div id="autoFieldInfoBox" class="auto-info-box hidden">
+        </div>
+        <div id="autoFieldInfoBox" class="auto-info-box hidden" role="status">
           <div>
             <strong id="autoFieldInfoTitle">Info Pengaturan</strong>
-            <div id="autoFieldInfoDesc" style="margin-top:2px;color:var(--muted);">-</div>
+            <div id="autoFieldInfoDesc" style="margin-top:2px;color:var(--ui-text-2);">-</div>
           </div>
-          <button type="button" id="btnCloseAutoInfo" class="btn-icon" aria-label="Tutup info" style="background:none;border:none;color:var(--muted);font-size:16px;cursor:pointer;line-height:1;">&times;</button>
+          <button type="button" id="btnCloseAutoInfo" class="au-x" aria-label="Tutup info"><svg class="ui-icon" aria-hidden="true"><use href="#i-x"/></svg></button>
         </div>
         <div id="scannerRefBar" class="auto-ref-bar">
-          <span>📌 <strong>Referensi Scanner Settings:</strong> <span id="scannerRefSummary">Memuat...</span></span>
-          <a href="/" style="color:#60a5fa;text-decoration:none;font-weight:600;white-space:nowrap;">Ubah di Scanner &rarr;</a>
+          <span><strong>Referensi Scanner:</strong> <span id="scannerRefSummary">Memuat…</span></span>
+          <a href="/" class="au-link">Ubah di Scanner &rarr;</a>
         </div>
         <div class="auto-form-grid">
           <div class="auto-field">
             <label>Max Open Positions <button type="button" class="auto-info-btn" data-info-title="Max Open Positions" data-info="Batas maksimal total posisi aktif (OPEN / PARTIAL / PENDING) secara bersamaan di akun Automation. Order baru otomatis ditolak jika kuota penuh.">i</button></label>
-            <input id="cfgMaxOpen" type="number" min="1" max="20" />
+            <input id="cfgMaxOpen" type="number" inputmode="numeric" min="1" max="20" />
           </div>
           <div class="auto-field">
             <label>Max Same Direction <button type="button" class="auto-info-btn" data-info-title="Max Same Direction" data-info="Batas maksimal posisi aktif searah (LONG saja atau SHORT saja) agar eksposur tidak menumpuk satu arah terhadap pergerakan BTC.">i</button></label>
-            <input id="cfgMaxSameDir" type="number" min="1" max="20" />
+            <input id="cfgMaxSameDir" type="number" inputmode="numeric" min="1" max="20" />
             <small id="refHintSameDir" class="auto-ref-hint"></small>
           </div>
           <div class="auto-field">
             <label>Max Daily Loss (%) <button type="button" class="auto-info-btn" data-info-title="Max Daily Loss (%)" data-info="Batas rugi harian (Realized + Unrealized) terhadap equity. Jika terlewati, Circuit Breaker otomatis aktif dan memblokir entry baru sampai di-resolve atau hari berganti.">i</button></label>
-            <input id="cfgMaxDailyLoss" type="number" step="0.1" min="0" max="50" />
+            <input id="cfgMaxDailyLoss" type="number" inputmode="decimal" step="0.1" min="0" max="50" />
           </div>
           <div class="auto-field">
             <label>Max Risk / Trade (%) <button type="button" class="auto-info-btn" data-info-title="Max Risk / Trade (%)" data-info="Persentase maksimal dari equity yang boleh dipertaruhkan jika 1 posisi menyentuh Stop Loss. Dipakai untuk menghitung ukuran posisi (qty) otomatis.">i</button></label>
-            <input id="cfgMaxRiskTrade" type="number" step="0.1" min="0.1" max="20" />
+            <input id="cfgMaxRiskTrade" type="number" inputmode="decimal" step="0.1" min="0.1" max="20" />
           </div>
           <div class="auto-field">
             <label>Max Spread (%) <button type="button" class="auto-info-btn" data-info-title="Max Spread (%)" data-info="Batas maksimal selisih bid-ask (spread) saat akan membuka order. Jika spread pasar terlalu lebar/illiquid, entry otomatis ditolak.">i</button></label>
-            <input id="cfgMaxSpread" type="number" step="0.01" min="0" max="5" />
+            <input id="cfgMaxSpread" type="number" inputmode="decimal" step="0.01" min="0" max="5" />
           </div>
           <div class="auto-field">
             <label>Min Entry Confidence <button type="button" class="auto-info-btn" data-info-title="Min Entry Confidence (%)" data-info="Skor keyakinan minimal (0–100%) dari Entry Approval Agent agar order boleh dibuka. Setup di bawah nilai ini otomatis ditolak Hard Risk Engine.">i</button></label>
-            <input id="cfgMinConf" type="number" min="0" max="100" />
+            <input id="cfgMinConf" type="number" inputmode="numeric" min="0" max="100" />
             <small id="refHintMinConf" class="auto-ref-hint"></small>
           </div>
           <div class="auto-field">
             <label>Losing Streak Limit <button type="button" class="auto-info-btn" data-info-title="Losing Streak Limit" data-info="Jumlah kekalahan beruntun (SL/CL) yang memicu Circuit Breaker cooldown global untuk mencegah overtrading saat market choppy. Isi 0 untuk nonaktif.">i</button></label>
-            <input id="cfgStreakLimit" type="number" min="0" max="20" />
+            <input id="cfgStreakLimit" type="number" inputmode="numeric" min="0" max="20" />
           </div>
           <div class="auto-field">
             <label>Kecilkan Size di Streak <button type="button" class="auto-info-btn" data-info-title="Mulai Kecilkan Size di Streak" data-info="Jumlah kekalahan beruntun (consecutive losses) untuk mulai mengecilkan ukuran posisi (position_size_multiplier) oleh Entry Approval Agent. Isi 0 untuk menonaktifkan pengurangan size akibat losing streak (selalu 1.0x penuh).">i</button></label>
-            <input id="cfgStreakReduceAfter" type="number" min="0" max="20" />
+            <input id="cfgStreakReduceAfter" type="number" inputmode="numeric" min="0" max="20" />
           </div>
           <div class="auto-field">
             <label>Multiplier Size Streak <button type="button" class="auto-info-btn" data-info-title="Multiplier Size saat Losing Streak (0.50–1.00)" data-info="Pengali ukuran risiko/posisi saat consecutive losses mencapai ambang 'Kecilkan Size di Streak'. Contoh: 0.60 = 60% dari risiko normal, 1.00 = penuh tanpa pengurangan.">i</button></label>
-            <input id="cfgStreakSizeMult" type="number" step="0.05" min="0.5" max="1" />
+            <input id="cfgStreakSizeMult" type="number" inputmode="decimal" step="0.05" min="0.5" max="1" />
           </div>
           <div class="auto-field">
             <label>Streak Cooldown (m) <button type="button" class="auto-info-btn" data-info-title="Streak Cooldown (Menit)" data-info="Durasi jeda (menit) seluruh entry baru dihentikan sementara setelah Losing Streak Limit tercapai.">i</button></label>
-            <input id="cfgCooldownMin" type="number" min="0" max="1440" />
+            <input id="cfgCooldownMin" type="number" inputmode="numeric" min="0" max="1440" />
           </div>
           <div class="auto-field">
             <label>Symbol SL Cooldown (m) <button type="button" class="auto-info-btn" data-info-title="Symbol SL Cooldown (Menit)" data-info="Jeda waktu (menit) melarang entry ulang pada pair yang sama setelah baru saja terkena Stop Loss / Cut Loss agar terhindar dari chop loop.">i</button></label>
-            <input id="cfgSymCooldownMin" type="number" min="0" max="1440" />
+            <input id="cfgSymCooldownMin" type="number" inputmode="numeric" min="0" max="1440" />
             <small id="refHintSlCooldown" class="auto-ref-hint"></small>
           </div>
           <div class="auto-field">
             <label>Min Hold Anti-Panik (m) <button type="button" class="auto-info-btn" data-info-title="Min Hold Anti-Panik (Menit)" data-info="Durasi minimum sebuah posisi harus ditahan sebelum AI boleh melakukan CLOSE_NOW rutin (kecuali terjadi invalidasi berat / BTC Shock). Mencegah AI panik keluar terlalu cepat.">i</button></label>
-            <input id="cfgMinHoldMin" type="number" min="0" max="240" />
+            <input id="cfgMinHoldMin" type="number" inputmode="numeric" min="0" max="240" />
           </div>
           <div class="auto-field">
             <label>Action Cooldown (m) <button type="button" class="auto-info-btn" data-info-title="Action Cooldown (Menit)" data-info="Jeda minimum antar-aksi MOVE_SL atau PARTIAL_CLOSE pada posisi yang sama agar AI tidak terlalu sering mengutak-atik posisi. Tidak memblokir CLOSE_NOW darurat.">i</button></label>
-            <input id="cfgActionCooldownMin" type="number" min="0" max="240" />
+            <input id="cfgActionCooldownMin" type="number" inputmode="numeric" min="0" max="240" />
           </div>
           <div class="auto-field">
             <label>PM Poll Interval (detik) <button type="button" class="auto-info-btn" data-info-title="Position Manager Poll Interval (Detik)" data-info="Seberapa sering background loop mengecek harga live MEXC untuk posisi aktif (Paper/Semi-Auto) dan mengevaluasi trigger AI Position Manager. Default: 60 detik.">i</button></label>
-            <input id="cfgPmPollSec" type="number" min="15" max="600" />
+            <input id="cfgPmPollSec" type="number" inputmode="numeric" min="15" max="600" />
           </div>
           <div class="auto-field">
             <label>Paper Balance (USDT) <button type="button" class="auto-info-btn" data-info-title="Paper Initial Balance (USDT)" data-info="Saldo modal awal virtual (USDT) yang dipakai sebagai dasar perhitungan Equity, Margin, dan Risk/Trade pada simulasi Paper Trading.">i</button></label>
-            <input id="cfgPaperBalance" type="number" step="10" min="10" />
+            <input id="cfgPaperBalance" type="number" inputmode="decimal" step="10" min="10" />
           </div>
           <div class="auto-field">
             <label>Paper Leverage (x) <button type="button" class="auto-info-btn" data-info-title="Paper Default Leverage (x)" data-info="Leverage virtual (1–100x, default 5x) yang dipakai menghitung Margin = Notional / Leverage pada mode Paper / Semi-Auto Shadow. Order otomatis ditolak jika Margin melebihi Available Balance.">i</button></label>
-            <input id="cfgPaperLeverage" type="number" step="1" min="1" max="100" />
+            <input id="cfgPaperLeverage" type="number" inputmode="numeric" step="1" min="1" max="100" />
           </div>
           <div class="auto-field" id="wrapRejectCooldown" style="display:none;">
             <label>Reject Cooldown (m) <button type="button" class="auto-info-btn" data-info-title="Reject Cooldown — Khusus Semi-Auto (Menit)" data-info="Hanya berlaku di mode SEMI_AUTO / SEMI_AUTO_LIVE: jeda (menit) agar AI tidak mengusulkan ulang aksi Position Mgmt yang sama (MOVE_SL / PARTIAL_CLOSE / CANCEL_ORDER / CLOSE_NOW) pada posisi yang sama setelah kamu klik Reject. Aksi berbeda atau kondisi darurat (BTC Shock / Invalidasi berat) tetap boleh masuk. Isi 0 untuk nonaktif.">i</button></label>
-            <input id="cfgRejectCooldownMin" type="number" min="0" max="1440" />
+            <input id="cfgRejectCooldownMin" type="number" inputmode="numeric" min="0" max="1440" />
           </div>
         </div>
       </div>
 
       <div class="auto-card">
-        <h3>
-          <span>🧠 AI Model per Peran (1 AI / Multi-Provider)</span>
-        </h3>
-        <p style="margin:0;font-size:12.5px;color:var(--muted);">
+        <div class="au-sec-head">
+          <div class="au-sec-title"><h3><svg class="ui-icon" aria-hidden="true"><use href="#i-cpu"/></svg>Model AI per peran</h3></div>
+        </div>
+        <p class="au-desc">
           Kosongkan untuk memakai <strong>Active Model</strong> yang sama di semua peran, atau pilih model tertentu (bisa lintas provider CommandCode / OpenRouter-Custom / Custom).
         </p>
         <div class="auto-field">
-          <label>Entry Approval Agent Model <button type="button" class="auto-info-btn" data-info-title="Entry Approval Agent Model" data-info="Model AI yang menilai apakah kandidat setup dari Scanner layak dibuka (OPEN_ORDER) atau dilewati (SKIP) berdasarkan konteks BTC & portfolio aktif.">i</button></label>
+          <label>Entry Approval Agent <button type="button" class="auto-info-btn" data-info-title="Entry Approval Agent Model" data-info="Model AI yang menilai apakah kandidat setup dari Scanner layak dibuka (OPEN_ORDER) atau dilewati (SKIP) berdasarkan konteks BTC & portfolio aktif.">i</button></label>
           <select id="cfgModelEntry"><option value="">— Ikuti Active Model —</option></select>
-          <small id="resolvedEntry" style="color:var(--muted);"></small>
+          <small id="resolvedEntry"></small>
         </div>
         <div class="auto-field">
-          <label>Position Manager (Kritikal: BTC Shock / Invalidation / Early Close) <button type="button" class="auto-info-btn" data-info-title="Position Manager Model (Kritikal)" data-info="Model AI berkemampuan tinggi (reasoning kuat) khusus dipanggil saat terjadi kondisi darurat: BTC Shock, harga mendekati SL, atau invalidasi berat.">i</button></label>
+          <label>Position Manager — kritikal (BTC Shock / Invalidation / Early Close) <button type="button" class="auto-info-btn" data-info-title="Position Manager Model (Kritikal)" data-info="Model AI berkemampuan tinggi (reasoning kuat) khusus dipanggil saat terjadi kondisi darurat: BTC Shock, harga mendekati SL, atau invalidasi berat.">i</button></label>
           <select id="cfgModelPm"><option value="">— Ikuti Active Model —</option></select>
-          <small id="resolvedPm" style="color:var(--muted);"></small>
+          <small id="resolvedPm"></small>
         </div>
         <div class="auto-field">
-          <label>Position Manager (Rutin: Candle Close / Milestone) <button type="button" class="auto-info-btn" data-info-title="Position Manager Model (Rutin)" data-info="Model AI yang lebih cepat & hemat biaya untuk evaluasi rutin saat posisi mencapai milestone profit (mis. +50% / +75% ke TP) atau penutupan candle.">i</button></label>
+          <label>Position Manager — rutin (Candle Close / Milestone) <button type="button" class="auto-info-btn" data-info-title="Position Manager Model (Rutin)" data-info="Model AI yang lebih cepat & hemat biaya untuk evaluasi rutin saat posisi mencapai milestone profit (mis. +50% / +75% ke TP) atau penutupan candle.">i</button></label>
           <select id="cfgModelPmRoutine"><option value="">— Ikuti Active Model —</option></select>
-          <small id="resolvedPmRoutine" style="color:var(--muted);"></small>
+          <small id="resolvedPmRoutine"></small>
         </div>
       </div>
     </section>
 
     <!-- Paper Shadow Readiness: Go/No-Go dalam R, approval SEMI_AUTO, panggilan LLM, periode paper -->
     <section id="autoReadinessSection" class="auto-card">
-      <h3>
-        <span>🚦 Kesiapan Paper Shadow (Go/No-Go)</span>
-        <span style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="btnEpochNew" class="btn btn-secondary" type="button" title="Mulai periode paper baru untuk hitungan Go/No-Go tanpa menghapus histori">🆕 Mulai Periode Baru</button>
+      <div class="au-sec-head">
+        <div class="au-sec-title"><h3><svg class="ui-icon" aria-hidden="true"><use href="#i-gauge"/></svg>Kesiapan Paper Shadow</h3><span class="ui-chip">Go / No-Go</span></div>
+        <div class="au-sec-tools">
+          <button id="btnEpochNew" class="btn btn-secondary" type="button" title="Mulai periode paper baru untuk hitungan Go/No-Go tanpa menghapus histori">Mulai Periode Baru</button>
           <button id="btnEpochClear" class="btn btn-secondary" type="button" title="Hitung Go/No-Go dari seluruh histori paper">Seluruh Histori</button>
-        </span>
-      </h3>
-      <div id="readinessPeriod" class="subtitle-sm" style="margin-bottom:8px;color:var(--muted);">Memuat periode paper...</div>
+        </div>
+      </div>
+      <div id="readinessPeriod" class="au-desc">Memuat periode paper…</div>
       <div class="auto-grid-2">
-        <div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:6px;font-size:12.5px;">
-          <div style="font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:6px;">
-            <span>Gate Paper → Semi-Auto Live (50+ trade, PF dalam R &gt; 1.2)</span>
+        <div class="au-gate">
+          <div class="au-gate-head">
+            <span>Gate Paper → Semi-Auto Live <span class="ui-muted" style="font-weight:500;">(50+ trade, PF dalam R &gt; 1.2)</span></span>
             <span id="readinessGoBadge" class="badge-pill badge-muted">-</span>
           </div>
-          <div id="readinessPaperBox" style="line-height:1.6;">Memuat...</div>
-          <small style="color:var(--muted);line-height:1.4;">R = PnL bersih (setelah fee) ÷ risk awal posisi. PF USDT di kartu Equity bisa menyesatkan karena ukuran risk per trade berubah-ubah; gate memakai PF dalam R.</small>
+          <div id="readinessPaperBox" class="au-gate-body">Memuat…</div>
+          <small>R = PnL bersih (setelah fee) ÷ risk awal posisi. PF USDT di kartu Equity bisa menyesatkan karena ukuran risk per trade berubah-ubah; gate memakai PF dalam R.</small>
         </div>
-        <div style="padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:6px;font-size:12.5px;">
-          <div style="font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:6px;">
-            <span>Approval SEMI_AUTO &amp; Biaya LLM</span>
+        <div class="au-gate">
+          <div class="au-gate-head">
+            <span>Approval SEMI_AUTO &amp; biaya LLM</span>
             <span id="readinessApprovalBadge" class="badge-pill badge-muted">-</span>
           </div>
-          <div id="readinessSemiBox" style="line-height:1.6;">Memuat...</div>
-          <small style="color:var(--muted);line-height:1.4;">Gate Semi-Auto Live: approval &gt; 80% dari minimal 20 usulan yang lolos Risk Engine. Token tercatat sejak migrasi <code>20261212_paper_shadow_metrics.sql</code>.</small>
+          <div id="readinessSemiBox" class="au-gate-body">Memuat…</div>
+          <small>Gate Semi-Auto Live: approval &gt; 80% dari minimal 20 usulan yang lolos Risk Engine. Token tercatat sejak migrasi <code>20261212_paper_shadow_metrics.sql</code>.</small>
         </div>
       </div>
     </section>
 
     <!-- Paper Positions (Full Width) -->
     <section class="auto-card">
-      <div class="table-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <h3 style="margin:0;">📄 Paper Trading Positions</h3>
+      <div class="au-sec-head">
+        <div class="au-sec-title">
+          <h3><svg class="ui-icon" aria-hidden="true"><use href="#i-list"/></svg>Paper Trading Positions</h3>
           <span id="paperTotalBadge" class="badge-pill badge-muted">0 posisi</span>
         </div>
-        <div class="filters-row" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div class="filters-row">
           <div class="dash-range-wrap" id="paper-range-wrap">
             <button type="button" id="btn-paper-range" class="dash-range-trigger compact" aria-expanded="false" title="Filter rentang tanggal Paper Trading Positions">
               <span class="dash-range-main">
@@ -430,11 +651,11 @@
             <div id="paper-range-popover" class="dash-range-popover dash-range-popover-right hidden" role="dialog" aria-label="Pilih Rentang Tanggal Paper Positions">
               <div class="dash-popover-header">
                 <div>
-                  <span class="dash-range-kicker">SELECTED RANGE</span>
+                  <span class="dash-range-kicker">Rentang terpilih</span>
                   <div class="dash-range-main" id="paper-popover-selected-text">Hari Ini</div>
                 </div>
                 <div class="dash-popover-head-actions">
-                  <button type="button" id="btn-paper-cal-close" class="btn-icon" title="Tutup">&times;</button>
+                  <button type="button" id="btn-paper-cal-close" class="btn-icon" title="Tutup" aria-label="Tutup">&times;</button>
                 </div>
               </div>
               <div class="dash-presets-wrap dash-popover-presets" role="group" aria-label="Sugesti Rentang Tanggal">
@@ -451,13 +672,13 @@
               </div>
             </div>
           </div>
-          <input id="filterPaperSymbol" list="decisionSymbolList" type="text" placeholder="Filter Pair (mis. SOL)" style="padding:6px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12.5px;min-width:140px;" />
-          <select id="filterPaperDirection" style="padding:6px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12.5px;">
+          <input id="filterPaperSymbol" list="decisionSymbolList" type="text" placeholder="Filter pair (mis. SOL)" autocapitalize="characters" autocomplete="off" />
+          <select id="filterPaperDirection" aria-label="Filter arah">
             <option value="">Semua Arah</option>
             <option value="LONG">LONG</option>
             <option value="SHORT">SHORT</option>
           </select>
-          <select id="filterPaperStatus" style="padding:6px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12.5px;">
+          <select id="filterPaperStatus" aria-label="Filter status">
             <option value="">Semua Status</option>
             <option value="PENDING">PENDING</option>
             <option value="OPEN">OPEN</option>
@@ -465,16 +686,17 @@
             <option value="CLOSED">CLOSED</option>
             <option value="CANCELED">CANCELED</option>
           </select>
-          <button id="btnResetPaperFilter" class="btn btn-secondary" type="button" style="padding:6px 10px;font-size:12px;">Reset Filter</button>
-          <button id="btnResetPaper" class="btn btn-secondary" type="button">Reset Paper Account</button>
+          <button id="btnResetPaperFilter" class="btn btn-secondary" type="button">Reset Filter</button>
+          <button id="btnResetPaper" class="btn btn-secondary btn-danger-ghost" type="button">Reset Paper Account</button>
         </div>
       </div>
+      <p class="au-table-hint">Geser tabel ke samping untuk melihat semua kolom.</p>
       <div class="auto-table-wrap">
         <table class="auto-table paper-table">
           <thead>
-            <tr><th>ID</th><th>Waktu Masuk</th><th>Symbol</th><th>Direction (Arah)</th><th>Status</th><th>Size / Margin / Risk</th><th>Entry / Mark</th><th>SL / TP</th><th>Unrealized / Realized PnL</th><th>Aksi</th></tr>
+            <tr><th>ID</th><th>Waktu Masuk</th><th>Symbol</th><th>Arah</th><th>Status</th><th>Size / Margin / Risk</th><th>Entry / Mark</th><th>SL / TP</th><th>Unrealized / Realized PnL</th><th>Aksi</th></tr>
           </thead>
-          <tbody id="paperPositionsBody"><tr><td colspan="10" style="color:var(--muted);">Belum ada posisi paper.</td></tr></tbody>
+          <tbody id="paperPositionsBody"><tr><td colspan="10" style="color:var(--ui-muted);">Belum ada posisi paper.</td></tr></tbody>
         </table>
       </div>
       <div id="paperPositionsPager" class="auto-pager"></div>
@@ -482,33 +704,33 @@
 
     <!-- Interactive Position Audit Chart (Hollow Rings + Hover Tooltip, Hidden Until Opened) -->
     <section id="auditChartCard" class="auto-card" style="display:none;">
-      <div class="table-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <h3 id="auditChartTitle" style="margin:0;">📈 Chart Audit Posisi</h3>
+      <div class="au-sec-head">
+        <div class="au-sec-title">
+          <h3 id="auditChartTitle">Chart Audit Posisi</h3>
           <span id="auditChartStatusBadge" class="badge-pill badge-muted">-</span>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <div id="auditTfButtons" style="display:inline-flex;gap:4px;">
-            <button type="button" class="btn btn-secondary audit-tf-btn" data-tf="Min1" style="padding:4px 8px;font-size:11.5px;">1m</button>
-            <button type="button" class="btn btn-secondary audit-tf-btn" data-tf="Min5" style="padding:4px 8px;font-size:11.5px;">5m</button>
-            <button type="button" class="btn btn-secondary audit-tf-btn active" data-tf="Min15" style="padding:4px 8px;font-size:11.5px;">15m</button>
-            <button type="button" class="btn btn-secondary audit-tf-btn" data-tf="Min60" style="padding:4px 8px;font-size:11.5px;">1H</button>
-            <button type="button" class="btn btn-secondary audit-tf-btn" data-tf="Hour4" style="padding:4px 8px;font-size:11.5px;">4H</button>
-          </div>
-          <div id="auditStyleButtons" style="display:inline-flex;gap:4px;margin-left:4px;">
-            <button type="button" class="btn btn-secondary audit-style-btn active" data-style="candle" style="padding:4px 8px;font-size:11.5px;" title="Tampilkan Candlestick">Candle</button>
-            <button type="button" class="btn btn-secondary audit-style-btn" data-style="line" style="padding:4px 8px;font-size:11.5px;" title="Tampilkan garis satu warna agar titik keputusan AI lebih kontras">Line</button>
-          </div>
-          <div id="auditOverlayButtons" style="display:inline-flex;gap:4px;margin-left:4px;">
-            <button type="button" class="btn btn-secondary audit-overlay-btn active" data-overlay="lines" style="padding:4px 8px;font-size:11.5px;" title="Tampilkan level sebagai garis horizontal penuh">Garis</button>
-            <button type="button" class="btn btn-secondary audit-overlay-btn" data-overlay="box" style="padding:4px 8px;font-size:11.5px;" title="Tampilkan zona Profit (hijau) &amp; Loss (merah) seperti Kotak Setup di Scanner">Kotak Setup</button>
-          </div>
-          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;margin-left:4px;">
-            <input id="chkAuditShowHold" type="checkbox" />
-            <span>Tampilkan HOLD / Blocked</span>
-          </label>
-          <button id="btnCloseAuditChart" class="btn btn-secondary" type="button" style="padding:4px 10px;font-size:12px;">Tutup &times;</button>
+        <button id="btnCloseAuditChart" class="btn btn-secondary" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#i-x"/></svg>Tutup</button>
+      </div>
+      <div class="au-chart-tools">
+        <div id="auditTfButtons" class="ui-seg" role="group" aria-label="Timeframe">
+          <button type="button" class="audit-tf-btn" data-tf="Min1">1m</button>
+          <button type="button" class="audit-tf-btn" data-tf="Min5">5m</button>
+          <button type="button" class="audit-tf-btn active" data-tf="Min15">15m</button>
+          <button type="button" class="audit-tf-btn" data-tf="Min60">1H</button>
+          <button type="button" class="audit-tf-btn" data-tf="Hour4">4H</button>
         </div>
+        <div id="auditStyleButtons" class="ui-seg" role="group" aria-label="Gaya chart">
+          <button type="button" class="audit-style-btn active" data-style="candle" title="Tampilkan Candlestick">Candle</button>
+          <button type="button" class="audit-style-btn" data-style="line" title="Tampilkan garis satu warna agar titik keputusan AI lebih kontras">Line</button>
+        </div>
+        <div id="auditOverlayButtons" class="ui-seg" role="group" aria-label="Overlay level">
+          <button type="button" class="audit-overlay-btn active" data-overlay="lines" title="Tampilkan level sebagai garis horizontal penuh">Garis</button>
+          <button type="button" class="audit-overlay-btn" data-overlay="box" title="Tampilkan zona Profit (hijau) &amp; Loss (merah) seperti Kotak Setup di Scanner">Kotak Setup</button>
+        </div>
+        <label class="au-check">
+          <input id="chkAuditShowHold" type="checkbox" />
+          <span>Tampilkan HOLD / Blocked</span>
+        </label>
       </div>
       <div class="audit-chart-legend">
         <span><span class="audit-legend-dot" style="color:#3b82f6;"></span>Entry</span>
@@ -517,7 +739,7 @@
         <span><span class="audit-legend-dot" style="color:#06b6d4;"></span>Extend / Lepas TP</span>
         <span><span class="audit-legend-dot" style="color:#22c55e;"></span>Close Profit / TP</span>
         <span><span class="audit-legend-dot" style="color:#ef4444;"></span>Close Loss / SL</span>
-        <span style="margin-left:auto;" id="auditChartMeta">Hover titik lingkaran untuk melihat detail keputusan AI.</span>
+        <span class="au-chart-meta" id="auditChartMeta">Hover titik lingkaran untuk melihat detail keputusan AI.</span>
       </div>
       <div id="auditChartStage" class="audit-chart-stage">
         <div id="auditChartCanvas" class="audit-chart-canvas"></div>
@@ -529,9 +751,9 @@
 
     <!-- AI Decision Audit Feed (Horizontally Scrollable) -->
     <section id="auditFeedSection" class="auto-card">
-      <div class="table-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <h3 style="margin:0;">📜 AI Decision Audit Feed</h3>
+      <div class="au-sec-head">
+        <div class="au-sec-title">
+          <h3><svg class="ui-icon" aria-hidden="true"><use href="#i-scroll"/></svg>AI Decision Audit Feed</h3>
           <span id="decisionsTotalBadge" class="badge-pill badge-muted">0 keputusan</span>
           <span id="activePosFilterChip" class="audit-pos-chip" style="display:none;"></span>
         </div>
@@ -552,11 +774,11 @@
             <div id="auto-range-popover" class="dash-range-popover dash-range-popover-right hidden" role="dialog" aria-label="Pilih Rentang Tanggal Audit Feed">
               <div class="dash-popover-header">
                 <div>
-                  <span class="dash-range-kicker">SELECTED RANGE</span>
+                  <span class="dash-range-kicker">Rentang terpilih</span>
                   <div class="dash-range-main" id="auto-popover-selected-text">Semua Waktu</div>
                 </div>
                 <div class="dash-popover-head-actions">
-                  <button type="button" id="btn-auto-cal-close" class="btn-icon" title="Tutup">&times;</button>
+                  <button type="button" id="btn-auto-cal-close" class="btn-icon" title="Tutup" aria-label="Tutup">&times;</button>
                 </div>
               </div>
               <div class="dash-presets-wrap dash-popover-presets" role="group" aria-label="Sugesti Rentang Tanggal">
@@ -574,16 +796,16 @@
             </div>
           </div>
 
-          <input id="filterDecisionSymbol" list="decisionSymbolList" type="text" placeholder="Cari pair (BTC_USDT)..." />
+          <input id="filterDecisionSymbol" list="decisionSymbolList" type="text" placeholder="Cari pair (BTC_USDT)…" autocapitalize="characters" autocomplete="off" />
           <datalist id="decisionSymbolList"></datalist>
 
-          <select id="filterDecisionType" title="Filter tipe keputusan AI">
+          <select id="filterDecisionType" title="Filter tipe keputusan AI" aria-label="Filter tipe keputusan">
             <option value="">Semua Tipe</option>
             <option value="ENTRY">ENTRY</option>
             <option value="POSITION_MGMT">POSITION_MGMT</option>
           </select>
 
-          <select id="filterDecisionStatus" title="Filter status eksekusi">
+          <select id="filterDecisionStatus" title="Filter status eksekusi" aria-label="Filter status eksekusi">
             <option value="">Semua Status</option>
             <option value="EXECUTED">EXECUTED</option>
             <option value="PENDING_APPROVAL">PENDING_APPROVAL</option>
@@ -593,15 +815,16 @@
           </select>
 
           <button id="btnClearDecisionFilter" class="btn btn-secondary" type="button">Reset</button>
-          <button id="btnOpenPruneAudit" class="btn btn-secondary" type="button" style="border-color:rgba(239,68,68,0.45);color:#ef4444;" title="Hapus riwayat AI Decision Audit Log lama dari tanggal tertentu ke belakang">🗑 Bersihkan Riwayat</button>
+          <button id="btnOpenPruneAudit" class="btn btn-secondary btn-danger-ghost" type="button" title="Hapus riwayat AI Decision Audit Log lama dari tanggal tertentu ke belakang"><svg class="ui-icon" aria-hidden="true"><use href="#i-trash"/></svg>Bersihkan Riwayat</button>
         </div>
       </div>
+      <p class="au-table-hint">Geser tabel ke samping untuk melihat semua kolom.</p>
       <div class="auto-table-wrap">
         <table class="auto-table audit-table">
           <thead>
             <tr><th>Waktu</th><th>Tipe</th><th>Symbol</th><th>Aksi AI</th><th>Model / Provider</th><th>Risk Check</th><th>Status</th><th>Alasan</th><th>Approval</th></tr>
           </thead>
-          <tbody id="decisionsBody"><tr><td colspan="9" style="color:var(--muted);">Belum ada catatan keputusan AI.</td></tr></tbody>
+          <tbody id="decisionsBody"><tr><td colspan="9" style="color:var(--ui-muted);">Belum ada catatan keputusan AI.</td></tr></tbody>
         </table>
       </div>
       <div id="decisionsPager" class="auto-pager"></div>
@@ -609,13 +832,15 @@
 
     <!-- Risk Circuit Breaker Events (Bottom, Full Width) -->
     <section class="auto-card">
-      <h3><span>⚡ Risk Circuit Breaker Events</span></h3>
+      <div class="au-sec-head">
+        <div class="au-sec-title"><h3><svg class="ui-icon" aria-hidden="true"><use href="#i-bolt"/></svg>Risk Circuit Breaker Events</h3></div>
+      </div>
       <div class="auto-table-wrap">
         <table class="auto-table">
           <thead>
             <tr><th>Tipe</th><th>Nilai / Batas</th><th>Pause Sampai</th><th>Status</th><th>Aksi</th></tr>
           </thead>
-          <tbody id="circuitEventsBody"><tr><td colspan="5" style="color:var(--muted);">Tidak ada circuit event.</td></tr></tbody>
+          <tbody id="circuitEventsBody"><tr><td colspan="5" style="color:var(--ui-muted);">Tidak ada circuit event.</td></tr></tbody>
         </table>
       </div>
       <div id="circuitEventsPager" class="auto-pager"></div>
@@ -625,26 +850,26 @@
   <!-- Prune AI Decision Audit Logs Modal -->
   <div id="pruneAuditModalBackdrop" class="auto-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pruneAuditModalTitle">
     <div class="auto-modal" style="max-width:480px;">
-      <h4 id="pruneAuditModalTitle">🗑 Bersihkan Riwayat AI Decision Audit</h4>
-      <p style="font-size:12.5px;">
-        Hapus catatan <code>ai_decision_logs</code> dari tanggal yang dipilih <strong>ke belakang (inklusif)</strong>. Data <strong>Paper Positions</strong>, <strong>Trade Setups</strong>, dan <strong>Order MEXC</strong> 100% aman (tidak tersentuh).
+      <h4 id="pruneAuditModalTitle">Bersihkan Riwayat AI Decision Audit</h4>
+      <p>
+        Hapus catatan <code>ai_decision_logs</code> dari tanggal yang dipilih <strong>ke belakang (inklusif)</strong>. Data <strong>Paper Positions</strong>, <strong>Trade Setups</strong>, dan <strong>Order MEXC</strong> tidak tersentuh.
       </p>
       <div class="auto-field">
         <label for="pruneAuditBeforeDate">Hapus dari tanggal ini ke belakang (WIB)</label>
         <input id="pruneAuditBeforeDate" type="date" />
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
-          <button type="button" class="btn btn-secondary btn-prune-preset" data-days="7" style="padding:3px 8px;font-size:11.5px;">&gt; 7 Hari Lalu</button>
-          <button type="button" class="btn btn-secondary btn-prune-preset" data-days="14" style="padding:3px 8px;font-size:11.5px;">&gt; 14 Hari Lalu</button>
-          <button type="button" class="btn btn-secondary btn-prune-preset" data-days="30" style="padding:3px 8px;font-size:11.5px;">&gt; 30 Hari Lalu</button>
-          <button type="button" class="btn btn-secondary btn-prune-preset" data-days="all" style="padding:3px 8px;font-size:11.5px;">Semua Riwayat</button>
+        <div class="au-preset-row">
+          <button type="button" class="btn btn-secondary btn-sm btn-prune-preset" data-days="7">&gt; 7 hari lalu</button>
+          <button type="button" class="btn btn-secondary btn-sm btn-prune-preset" data-days="14">&gt; 14 hari lalu</button>
+          <button type="button" class="btn btn-secondary btn-sm btn-prune-preset" data-days="30">&gt; 30 hari lalu</button>
+          <button type="button" class="btn btn-secondary btn-sm btn-prune-preset" data-days="all">Semua riwayat</button>
         </div>
       </div>
-      <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;">
+      <label class="au-check" style="white-space:normal;">
         <input id="pruneAuditKeepPending" type="checkbox" checked />
         <span>Pertahankan keputusan berstatus <code>PENDING_APPROVAL</code></span>
       </label>
-      <div id="pruneAuditPreviewBox" style="padding:9px 12px;border-radius:8px;background:var(--bg);border:1px dashed var(--border);font-size:12.5px;color:var(--muted);">
-        Memeriksa jumlah data yang akan dihapus...
+      <div id="pruneAuditPreviewBox" class="au-note-box">
+        Memeriksa jumlah data yang akan dihapus…
       </div>
       <div class="auto-modal-actions">
         <button id="btnPruneAuditCancel" class="btn btn-secondary" type="button">Batal</button>
@@ -665,7 +890,7 @@
     </div>
   </div>
 
-  <div id="autoToast" class="auto-toast"></div>
-  <script src="/static/automation.js?v=20261212d"></script>
+  <div id="autoToast" class="auto-toast" role="status" aria-live="polite"></div>
+  <script src="/static/automation.js?v=20261213-ui1"></script>
 </body>
 </html>

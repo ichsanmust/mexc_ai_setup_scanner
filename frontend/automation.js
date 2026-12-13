@@ -40,7 +40,10 @@ async function withButtonLoading(btn, loadingLabel, fn) {
   if (!btn || btn.disabled) return;
   const origHtml = btn.innerHTML;
   btn.disabled = true;
-  btn.innerHTML = `<span class="auto-spinner"></span>${esc(loadingLabel)}`;
+  // Tombol ikon (header) cukup spinner saja agar ukuran tombol tidak melebar.
+  btn.innerHTML = btn.classList.contains("ui-btn-icon")
+    ? `<span class="auto-spinner" style="margin:0" aria-hidden="true"></span>`
+    : `<span class="auto-spinner"></span>${esc(loadingLabel)}`;
   try {
     return await fn();
   } finally {
@@ -536,12 +539,12 @@ function renderConfig(cfg) {
   if (cfg.kill_switch_active) {
     killBadge.textContent = "Kill Switch AKTIF";
     killBadge.className = "badge-pill badge-err";
-    btnKill.textContent = "🟢 Nonaktifkan Kill Switch";
+    btnKill.textContent = "Nonaktifkan Kill Switch";
     btnKill.classList.add("active");
   } else {
     killBadge.textContent = "Kill Switch OFF";
     killBadge.className = "badge-pill badge-ok";
-    btnKill.textContent = "🛑 Emergency Kill Switch";
+    btnKill.textContent = "Emergency Kill Switch";
     btnKill.classList.remove("active");
   }
 }
@@ -550,7 +553,7 @@ function renderConfig(cfg) {
 function fmtR(val) {
   if (val == null || Number.isNaN(Number(val))) return "-";
   const n = Number(val);
-  const cls = n > 0 ? "#22c55e" : n < 0 ? "#ef4444" : "var(--muted)";
+  const cls = n > 0 ? "var(--ui-ok-fg)" : n < 0 ? "var(--ui-err-fg)" : "var(--muted)";
   return `<b style="color:${cls};">${n > 0 ? "+" : ""}${n.toFixed(2)}R</b>`;
 }
 
@@ -578,7 +581,7 @@ async function loadReadiness(force = false) {
   } catch (e) {
     lastReadinessLoadAt = Date.now() - 45000; // retry ~15s later instead of waiting a full minute
     const periodEl = document.getElementById("readinessPeriod");
-    if (periodEl) periodEl.innerHTML = `<span style="color:#ef4444;">Gagal memuat metrik kesiapan: ${esc(e.message || String(e))}</span>`;
+    if (periodEl) periodEl.innerHTML = `<span style="color:var(--ui-err-fg);">Gagal memuat metrik kesiapan: ${esc(e.message || String(e))}</span>`;
     throw e;
   }
 }
@@ -598,9 +601,9 @@ function renderReadiness(rd) {
   goBadge.textContent = g.status || "NO-GO";
   const pct = Math.min(100, Math.round((Number(p.trades || 0) / Number(g.min_trades || 50)) * 100));
   document.getElementById("readinessPaperBox").innerHTML = `
-    • Trade closed: <b>${p.trades || 0}</b> / ${g.min_trades || 50} ${g.enough_trades ? "✅" : `(kurang ${g.trades_remaining})`}
-      <div style="height:6px;border-radius:4px;background:var(--border);margin:4px 0 2px;"><div style="height:6px;border-radius:4px;width:${pct}%;background:${g.enough_trades ? "#22c55e" : "#60a5fa"};"></div></div>
-    • PF dalam R: <b>${fmtPfR(p.profit_factor_r, p.trades)}</b> ${g.pf_ok ? "✅" : `(syarat &gt; ${g.min_pf_r})`} | Total ${fmtR(p.sum_r)} | Rata-rata ${fmtR(p.avg_r)}<br/>
+    • Trade closed: <b>${p.trades || 0}</b> / ${g.min_trades || 50} ${g.enough_trades ? `<span class="au-ok-mark">✓</span>` : `(kurang ${g.trades_remaining})`}
+      <div style="height:4px;border-radius:4px;background:var(--ui-surface-3);margin:4px 0 6px;"><div style="height:4px;border-radius:4px;width:${pct}%;background:${g.enough_trades ? "var(--ui-ok)" : "var(--ui-accent)"};"></div></div>
+    • PF dalam R: <b>${fmtPfR(p.profit_factor_r, p.trades)}</b> ${g.pf_ok ? `<span class="au-ok-mark">✓</span>` : `(syarat &gt; ${g.min_pf_r})`} | Total ${fmtR(p.sum_r)} | Rata-rata ${fmtR(p.avg_r)}<br/>
     • WR ${p.winrate_pct || 0}% (${p.wins || 0}W / ${p.losses || 0}L / ${p.breakeven || 0} BEP) | MaxDD ${Number(p.max_drawdown_r || 0).toFixed(2)}R | Losing streak terpanjang ${p.max_losing_streak || 0}<br/>
     <small style="color:var(--muted);">Belum terisi lalu dibatalkan: ${p.cancelled_before_fill || 0} | Masih open/pending: ${p.open_or_pending || 0}</small>
   `;
@@ -658,7 +661,7 @@ function fmtPrice(val) {
 function fmtSignedPnl(val, bold = false, decimals = 4) {
   const n = Number(val || 0);
   const eps = 0.00005;
-  const cls = n > eps ? "#22c55e" : n < -eps ? "#ef4444" : "var(--muted)";
+  const cls = n > eps ? "var(--ui-ok-fg)" : n < -eps ? "var(--ui-err-fg)" : "var(--muted)";
   const sign = n > eps ? "+" : n < -eps ? "-" : "";
   const txt = `${sign}$${Math.abs(n).toFixed(decimals)}`;
   return `<span style="color:${cls};${bold ? "font-weight:700;" : ""}">${txt}</span>`;
@@ -670,7 +673,7 @@ function fmtRoiPct(pnlUsdt, marginBasisUsdt, bold = false) {
   const pct = (Number(pnlUsdt || 0) / m) * 100;
   if (!Number.isFinite(pct)) return "";
   const eps = 0.005;
-  const cls = pct > eps ? "#22c55e" : pct < -eps ? "#ef4444" : "var(--muted)";
+  const cls = pct > eps ? "var(--ui-ok-fg)" : pct < -eps ? "var(--ui-err-fg)" : "var(--muted)";
   const sign = pct > eps ? "+" : pct < -eps ? "-" : "";
   const txt = `(${sign}${Math.abs(pct).toFixed(2)}%)`;
   return `<span style="color:${cls};font-size:11.5px;${bold ? "font-weight:700;" : ""}">${txt}</span>`;
@@ -702,9 +705,9 @@ function renderPaperPositions(items) {
       : "";
     const etype = esc(p.entry_type || "LIMIT");
     const symEsc = esc(p.symbol);
-    const chartBtn = `<button class="btn btn-secondary" type="button" style="padding:4px 8px;font-size:11.5px;white-space:nowrap;" onclick="openPositionAuditChart(${p.id}, '${symEsc}')" title="Buka Chart Audit Posisi #${p.id} dengan titik tindakan AI">📈 Chart Audit</button>`;
+    const chartBtn = `<button class="btn btn-secondary" type="button" onclick="openPositionAuditChart(${p.id}, '${symEsc}')" title="Buka Chart Audit Posisi #${p.id} dengan titik tindakan AI">Chart Audit</button>`;
     const cancelBtn = p.status === "PENDING"
-      ? ` <button class="btn btn-secondary" type="button" style="padding:4px 8px;font-size:11.5px;border-color:rgba(239,68,68,0.45);color:#ef4444;" onclick="cancelPaperOrder(${p.id}, '${symEsc}')">Cancel</button>`
+      ? ` <button class="btn btn-secondary btn-danger-ghost" type="button" onclick="cancelPaperOrder(${p.id}, '${symEsc}')">Cancel</button>`
       : "";
     const actionBtn = `<div style="display:flex;gap:5px;flex-wrap:wrap;">${chartBtn}${cancelBtn}</div>`;
     const entryTxt = fmtPrice(p.avg_entry_price || p.requested_entry_price);
@@ -735,12 +738,12 @@ function renderPaperPositions(items) {
           <small style="color:var(--muted);">Risk: $${risk.toFixed(4)} • Qty: ${qty >= 10 ? qty.toFixed(2) : qty.toFixed(4)}</small>
         </td>
         <td style="white-space:nowrap;">
-          <span style="color:#60a5fa;font-weight:600;">E: ${entryTxt}</span><br/>
-          <span style="color:#f59e0b;">M: ${markTxt}</span>
+          <span style="color:var(--ui-info-fg);font-weight:600;">E: ${entryTxt}</span><br/>
+          <span style="color:var(--ui-warn-fg);">M: ${markTxt}</span>
         </td>
         <td style="white-space:nowrap;">
-          <span style="color:#ef4444;">SL: ${fmtPrice(p.stop_loss)}</span><br/>
-          <span style="color:#22c55e;">${Number(p.take_profit || 0) > 0 ? `TP: ${fmtPrice(p.take_profit)}` : "TP: Open (Trailing)"}</span>
+          <span style="color:var(--ui-err-fg);">SL: ${fmtPrice(p.stop_loss)}</span><br/>
+          <span style="color:var(--ui-ok-fg);">${Number(p.take_profit || 0) > 0 ? `TP: ${fmtPrice(p.take_profit)}` : "TP: Open (Trailing)"}</span>
         </td>
         <td style="white-space:nowrap;">
           <span style="color:var(--muted);">Unrealized:</span> ${fmtSignedPnl(p.unrealized_pnl_usdt, isActivePos)}${unrealizedRoiHtml}<br/>
@@ -846,7 +849,7 @@ function renderDecisions(data) {
         ).toUpperCase();
         const limitCls = recType === "MARKET" ? "btn-secondary" : "btn-primary";
         const marketCls = recType === "MARKET" ? "btn-primary" : "btn-secondary";
-        approvalCellHtml = `<div class="approval-actions" data-approval-cell="${d.id}" style="display:inline-flex;gap:5px;align-items:center;"><button class="btn ${limitCls}" type="button" title="Eksekusi sebagai Limit Order di harga entry setup" onclick="decideApproval(${d.id}, 'approve', this, 'LIMIT')">Limit</button><button class="btn ${marketCls}" type="button" title="Eksekusi langsung sebagai Market Order (OPEN) di harga live MEXC saat ini" onclick="decideApproval(${d.id}, 'approve', this, 'MARKET')">⚡ Market</button><button class="btn btn-secondary" type="button" onclick="decideApproval(${d.id}, 'reject', this)">Reject</button></div>`;
+        approvalCellHtml = `<div class="approval-actions" data-approval-cell="${d.id}" style="display:inline-flex;gap:5px;align-items:center;"><button class="btn ${limitCls}" type="button" title="Eksekusi sebagai Limit Order di harga entry setup" onclick="decideApproval(${d.id}, 'approve', this, 'LIMIT')">Limit</button><button class="btn ${marketCls}" type="button" title="Eksekusi langsung sebagai Market Order (OPEN) di harga live MEXC saat ini" onclick="decideApproval(${d.id}, 'approve', this, 'MARKET')">Market</button><button class="btn btn-secondary" type="button" onclick="decideApproval(${d.id}, 'reject', this)">Reject</button></div>`;
       } else {
         approvalCellHtml = `<div class="approval-actions" data-approval-cell="${d.id}" style="display:inline-flex;gap:6px;align-items:center;"><button class="btn btn-primary" type="button" onclick="decideApproval(${d.id}, 'approve', this)">Approve</button><button class="btn btn-secondary" type="button" onclick="decideApproval(${d.id}, 'reject', this)">Reject</button></div>`;
       }
@@ -1165,7 +1168,7 @@ function _renderAuditChartFromData(payload) {
   const metaEl = document.getElementById("auditChartMeta");
 
   if (titleEl) {
-    titleEl.textContent = `📈 Chart Audit Posisi #${pos.id} — ${pos.symbol} (${pos.direction})`;
+    titleEl.textContent = `Chart Audit Posisi #${pos.id} — ${pos.symbol} (${pos.direction})`;
   }
   if (badgeEl) {
     badgeEl.textContent = `${pos.status}${pos.close_reason ? ` • ${pos.close_reason}` : ""}`;
@@ -1187,7 +1190,7 @@ function _renderAuditChartFromData(payload) {
     width: canvasEl.clientWidth || 800,
     height: canvasEl.clientHeight || 420,
     layout: {
-      background: { type: "solid", color: isDark ? "#0b1120" : "#ffffff" },
+      background: { type: "solid", color: isDark ? "#111723" : "#ffffff" },
       textColor: isDark ? "#cbd5e1" : "#334155",
     },
     grid: {
@@ -1628,6 +1631,11 @@ async function init() {
   document.getElementById("btnAutoTheme")?.addEventListener("click", () => {
     const curr = document.documentElement.getAttribute("data-theme");
     applyTheme(curr === "dark" ? "light" : "dark");
+    // Warna chart dibuat saat render, jadi muat ulang chart audit yang sedang terbuka agar ikut tema.
+    const auditCard = document.getElementById("auditChartCard");
+    if (auditChartState.positionId && auditCard && auditCard.style.display !== "none") {
+      _loadAuditChart();
+    }
   });
 
   // Collapsible Hard Risk Guardrails & AI Model Config section (persisted in localStorage)
@@ -1642,8 +1650,8 @@ async function init() {
     if (caret) caret.textContent = collapsed ? "▸" : "▾";
     if (label) {
       label.textContent = collapsed
-        ? "Tampilkan Pengaturan (Hard Risk Guardrails & AI Model)"
-        : "Sembunyikan Pengaturan (Hard Risk Guardrails & AI Model)";
+        ? "Tampilkan pengaturan guardrail & model AI"
+        : "Sembunyikan pengaturan guardrail & model AI";
     }
     try { localStorage.setItem(CFG_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch (_) {}
   };
@@ -1843,7 +1851,7 @@ async function init() {
   btnKill.addEventListener("click", async () => {
     const nextActive = !(currentConfig && currentConfig.kill_switch_active);
     const ok = await showConfirmModal({
-      title: nextActive ? "🛑 Aktifkan Emergency Kill Switch?" : "🟢 Nonaktifkan Kill Switch?",
+      title: nextActive ? "Aktifkan Emergency Kill Switch?" : "Nonaktifkan Kill Switch?",
       message: nextActive
         ? "Seluruh pembukaan order baru (OPEN_ORDER) oleh AI akan langsung diblokir. Posisi yang sudah terbuka tetap aman (SL/TP dan aksi close tetap berjalan)."
         : "Kill Switch akan dilepas sehingga automasi kembali mengikuti mode yang sedang aktif.",
@@ -1990,7 +1998,7 @@ async function init() {
         btnPruneConfirm.disabled = true;
       }
     } catch (err) {
-      prunePreviewBox.innerHTML = `<span style="color:#ef4444;">Gagal cek preview: ${esc(err.message)}</span>`;
+      prunePreviewBox.innerHTML = `<span style="color:var(--ui-err-fg);">Gagal cek preview: ${esc(err.message)}</span>`;
       btnPruneConfirm.disabled = true;
     }
   };
@@ -2047,7 +2055,7 @@ async function init() {
     } catch (err) {
       showToast(`Gagal hapus riwayat audit: ${err.message}`);
       if (prunePreviewBox) {
-        prunePreviewBox.innerHTML = `<span style="color:#ef4444;">Gagal menghapus: ${esc(err.message)}</span>`;
+        prunePreviewBox.innerHTML = `<span style="color:var(--ui-err-fg);">Gagal menghapus: ${esc(err.message)}</span>`;
       }
     } finally {
       pruneBusy = false;
