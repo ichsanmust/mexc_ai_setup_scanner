@@ -73,6 +73,20 @@
     }
     .office-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .office-nav .btn { border-radius: 10px; }
+    /* HP: header ringkas — pill & tombol satu baris yang bisa digeser, tidak menutupi layar. */
+    @media (max-width: 760px) {
+      .office-topbar { padding: 8px 12px; gap: 8px; }
+      .office-brand { gap: 6px; font-size: 14px; width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+      .office-brand > span:nth-child(2) { white-space: nowrap; }
+      .office-brand .office-pill { font-size: 11px; padding: 3px 8px; white-space: nowrap; flex-shrink: 0; }
+      .office-logo { width: 26px; height: 26px; font-size: 13px; flex-shrink: 0; }
+      .office-nav { width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 6px; }
+      .office-brand::-webkit-scrollbar, .office-nav::-webkit-scrollbar { display: none; }
+      .office-nav .btn { padding: 6px 10px; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
+    }
+    @media (max-width: 520px) {
+      .office-topbar { position: static; }
+    }
     .office-pill {
       display: inline-flex;
       align-items: center;
@@ -151,6 +165,64 @@
       gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
     }
     .office-stage-header h2 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+    .office-view-toggle { display: inline-flex; border: 1px solid var(--office-border); border-radius: 10px; padding: 2px; background: var(--office-soft); }
+    .office-view-toggle button { border: 0; background: transparent; color: var(--office-muted); font: 600 12px inherit; font-family: inherit; padding: 5px 14px; border-radius: 8px; cursor: pointer; }
+    .office-view-toggle button[aria-selected="true"] { background: var(--office-card-solid); color: var(--office-text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22); }
+    .pipe-wrap { --lane-bg: #0d1424; --wire: rgba(148, 163, 184, 0.34); position: relative; display: flex; flex-direction: column; gap: 26px; }
+    html[data-theme="light"] .pipe-wrap { --lane-bg: #f8fafc; --wire: rgba(71, 85, 105, 0.32); }
+    .pipe-wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; overflow: visible; }
+    .pipe-lane { border: 1px solid var(--office-border); border-radius: 14px; padding: 12px 12px 28px; background: var(--lane-bg); }
+    .pipe-lane-title { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--office-muted); background: var(--lane-bg); padding: 0 8px 0 2px; margin-bottom: 10px; border-radius: 6px; }
+    .pipe-lane-title strong { color: var(--office-text); font-weight: 700; }
+    .pipe-row { display: grid; gap: 14px; }
+    .pipe-row-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .pipe-row-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .pipe-node { --accent: #38bdf8; --dot: #64748b; position: relative; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--office-card-solid); border: 1px solid var(--office-border); cursor: pointer; min-width: 0; transition: border-color 0.15s ease, box-shadow 0.25s ease; }
+    .pipe-node:hover { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+    .pipe-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .pipe-node.is-selected { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); }
+    .pipe-node.st-working { --dot: #38bdf8; border-color: rgba(56, 189, 248, 0.7); }
+    .pipe-node.st-success { --dot: #22c55e; border-color: rgba(34, 197, 94, 0.7); }
+    .pipe-node.st-warning { --dot: #f59e0b; border-color: rgba(245, 158, 11, 0.7); }
+    .pipe-node.st-alert { --dot: #ef4444; border-color: rgba(239, 68, 68, 0.85); animation: pipeAlert 1.4s ease-in-out infinite; }
+    .pipe-node.st-locked { --dot: #a855f7; border-color: rgba(168, 85, 247, 0.6); }
+    .pipe-node.st-off { opacity: 0.5; }
+    .pipe-node.is-receiving { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 35%, transparent); }
+    @keyframes pipeAlert { 50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0.2); } }
+    .pipe-ring-box { position: relative; flex: 0 0 40px; width: 40px; height: 40px; }
+    .pipe-ring { width: 40px; height: 40px; display: block; }
+    .pipe-ring .trk { fill: none; stroke: var(--office-border); stroke-width: 3; }
+    .pipe-ring .arc { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 94.25; stroke-dashoffset: 94.25; transform: rotate(-90deg); transform-origin: 18px 18px; transition: stroke-dashoffset 0.9s linear; }
+    .pipe-node.st-working .arc { stroke: #38bdf8; stroke-dashoffset: 66 !important; animation: pipeSpin 1.1s linear infinite; transition: none; }
+    .pipe-node.st-alert .arc { stroke: #ef4444; stroke-dashoffset: 0 !important; }
+    .pipe-node.st-locked .arc { stroke: #a855f7; stroke-dashoffset: 0 !important; }
+    @keyframes pipeSpin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+    .pipe-ring-icon { position: absolute; inset: 0; display: grid; place-items: center; font: 800 8.5px ui-monospace, Menlo, monospace; color: var(--accent); }
+    .pipe-txt { min-width: 0; flex: 1; }
+    .pipe-name { font-weight: 700; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 10px; }
+    .pipe-status { font-size: 11.5px; color: var(--office-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+    .pipe-dot { position: absolute; top: 9px; right: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--dot); }
+    .pipe-wire { fill: none; stroke: var(--wire); stroke-width: 1.6; transition: stroke 0.3s ease, opacity 0.3s ease; }
+    .pipe-wire.is-btc { stroke: #f59e0b; stroke-dasharray: 5 5; opacity: 0.7; }
+    .pipe-wire.is-dim { opacity: 0.18; }
+    .pipe-wire.is-hot { stroke: var(--hot, #38bdf8); stroke-width: 2.4; opacity: 1; }
+    .pipe-packet text { font: 700 10px ui-monospace, Menlo, monospace; fill: var(--office-text); paint-order: stroke; stroke: var(--lane-bg); stroke-width: 3px; }
+    @media (max-width: 760px) {
+      .pipe-row-4, .pipe-row-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .pipe-wires { display: none; }
+      .pipe-wrap { gap: 12px; }
+      .pipe-lane { padding-bottom: 12px; }
+    }
+    @media (max-width: 520px) {
+      .pipe-row { gap: 8px; }
+      .pipe-node { gap: 8px; padding: 8px 9px; }
+      .pipe-ring-box, .pipe-ring { flex-basis: 30px; width: 30px; height: 30px; }
+      .pipe-ring-icon { font-size: 7px; }
+      .pipe-name { white-space: normal; font-size: 12px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .pipe-node.st-alert, .pipe-node.st-working .arc { animation: none; }
+    }
     .office-canvas-wrap {
       width: 100%;
       overflow-x: auto;
@@ -162,10 +234,9 @@
     #officeCanvas {
       display: block;
       width: 100%;
-      min-width: 740px;
-      aspect-ratio: 1060 / 475;
+      min-width: 720px;
+      aspect-ratio: 1100 / 680;
       height: auto;
-      image-rendering: pixelated;
       cursor: pointer;
     }
     .office-legend {
@@ -332,11 +403,26 @@
 
     <section class="office-panel office-stage-card">
       <div class="office-stage-header">
-        <h2>🖥️ 2D Pixel Trading Floor (Real-Time)</h2>
-        <span id="stageHint" style="font-size:12px;color:var(--office-muted);">Klik meja agen untuk memfilter log aktivitas</span>
+        <h2 id="stageTitle">🧭 Flow Pipeline (Real-Time)</h2>
+        <div class="office-view-toggle" role="tablist" aria-label="Pilih tampilan">
+          <button type="button" role="tab" data-view="pipeline" aria-selected="true">Pipeline</button>
+          <button type="button" role="tab" data-view="office" aria-selected="false">Kantor</button>
+        </div>
+        <span id="stageHint" style="font-size:12px;color:var(--office-muted);">Klik node / meja agen untuk memfilter log aktivitas</span>
       </div>
-      <div class="office-canvas-wrap">
-        <canvas id="officeCanvas" width="1060" height="475"></canvas>
+      <div id="officePipeline" class="pipe-wrap">
+        <svg id="pipeWires" class="pipe-wires" aria-hidden="true"></svg>
+        <div class="pipe-lane">
+          <div class="pipe-lane-title" id="pipeLaneScanner">Scanner &amp; Radar</div>
+          <div class="pipe-row pipe-row-4" id="pipeRowScanner"></div>
+        </div>
+        <div class="pipe-lane">
+          <div class="pipe-lane-title" id="pipeLaneAutomation">AI Automation &amp; Eksekusi</div>
+          <div class="pipe-row pipe-row-5" id="pipeRowAutomation"></div>
+        </div>
+      </div>
+      <div class="office-canvas-wrap" id="officeCanvasWrap" style="display:none;">
+        <canvas id="officeCanvas" width="1100" height="680" aria-label="Kantor AI isometrik: klik meja agen untuk memfilter log"></canvas>
       </div>
       <div class="office-legend">
         <span><i style="background:#94a3b8"></i><strong>IDLE</strong> Standby + countdown lokal</span>
@@ -366,6 +452,6 @@
     </section>
   </main>
 
-  <script src="/static/live_office.js?v=20261213-live12"></script>
+  <script src="/static/live_office.js?v=20261213-live17"></script>
 </body>
 </html>

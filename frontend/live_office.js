@@ -44,7 +44,6 @@ const officeState = {
   agents: new Map(),
   system: {},
   events: [],
-  packets: [],
   idleResetTimers: new Map(),
   selectedAgentId: "ALL",
   ws: null,
@@ -61,10 +60,39 @@ const officeState = {
   countdownStart: new Map(), // agentId -> { target, startMs } untuk progress bar countdown
   cardsSignature: "",
   canvasVisible: true,
+  view: "pipeline", // "pipeline" | "office"
+  pipeSig: "",
+  pipeWireRaf: 0,
 };
 
-const CANVAS_W = 1060;
-const CANVAS_H = 475;
+const VIEW_STORAGE_KEY = "mexc_live_view";
+const PIPE_LANES = {
+  scanner: ["btc_radar", "event_radar", "autopilot", "analyzer"],
+  automation: ["entry_agent", "risk_broker", "position_manager_routine", "position_manager_critical", "telegram_bot"],
+};
+const SVG_NS = "http://www.w3.org/2000/svg";
+const RING_LEN = 94.25; // 2 * PI * r(15)
+
+const ISO_SCRIPT_SRC = "/static/live_office_iso.js?v=20261213-iso12";
+let isoLoadPromise = null;
+
+// Renderer Kantor isometrik dimuat lazy: hanya diunduh saat tab Kantor dibuka pertama kali.
+function ensureIsoLoaded() {
+  if (window.LiveIso) return Promise.resolve(window.LiveIso);
+  if (isoLoadPromise) return isoLoadPromise;
+  isoLoadPromise = new Promise((resolve, reject) => {
+    const sc = document.createElement("script");
+    sc.src = ISO_SCRIPT_SRC;
+    sc.async = true;
+    sc.onload = () => resolve(window.LiveIso);
+    sc.onerror = () => {
+      isoLoadPromise = null;
+      reject(new Error("Gagal memuat tampilan Kantor"));
+    };
+    document.head.appendChild(sc);
+  });
+  return isoLoadPromise;
+}
 
 function getToken() {
   return localStorage.getItem(AUTH_TOKEN_KEY) || "";
@@ -105,14 +133,11 @@ function fmtCountdown(isoStr) {
   if (!Number.isFinite(targetMs)) return "";
   const diffSec = Math.max(0, Math.floor((targetMs - Date.now()) / 1000));
   if (diffSec <= 0) return "sebentar lagi";
-  const m = Math.floor(diffSec / 60);
-  const s = diffSec % 60;
-  if (m >= 60) {
-    const h = Math.floor(m / 60);
-    return `${h}j ${String(m % 60).padStart(2, "0")}m`;
-  }
-  if (m > 0) return `${m}m ${String(s).padStart(2, "0")}d`;
-  return `${s}d`;
+  // Format jam digital (0:40, 12:20, 1:05:00) supaya "d" (detik) tidak terbaca "hari".
+  const h = Math.floor(diffSec / 3600);
+  const m = Math.floor((diffSec % 3600) / 60);
+  const s = String(diffSec % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
 const QUIET_LABELS = {
@@ -146,20 +171,9 @@ function getDeskById(id) {
   return DESK_LAYOUT.find((d) => d.id === id) || null;
 }
 
-function spawnPacket(fromId, toId, label, state) {
-  const a = getDeskById(fromId);
-  const b = getDeskById(toId);
-  if (!a || !b) return;
-  officeState.packets.push({
-    fromX: a.x,
-    fromY: a.y + 18,
-    toX: b.x,
-    toY: b.y + 18,
-    progress: 0,
-    speed: 0.022,
-    color: STATE_COLORS[state] || "#38bdf8",
-    label: String(label || "").slice(0, 24),
-  });
+function spawnPacket(fromId, toId, label, state, symbol = "") {
+  if (officeState.view === "pipeline") pipeSpawnPacket(fromId, toId, label, state);
+  else window.LiveIso?.handoff(fromId, toId, label, state, symbol);
 }
 
 function setWsStatus(kind, text) {
@@ -328,7 +342,7 @@ function connectWebSocket() {
           applyAgentUpdate(payload.agent, { isStatusTickOnly: !payload.event });
         }
         if (payload.handoff && payload.handoff.from && payload.handoff.to) {
-          spawnPacket(payload.handoff.from, payload.handoff.to, payload.handoff.label || payload.handoff.symbol, payload.handoff.state);
+          spawnPacket(payload.handoff.from, payload.handoff.to, payload.handoff.label || payload.handoff.symbol, payload.handoff.state, payload.handoff.symbol);
         }
         if (payload.event) {
           officeState.events.unshift(payload.event);
@@ -482,6 +496,7 @@ function renderSystemSummary() {
   }
   const ksEl = document.getElementById("sumKillSwitch");
   if (ksEl) ksEl.style.display = sys.kill_switch_active ? "" : "none";
+  renderPipeLaneTitles();
 }
 
 function statePillClass(st) {
@@ -564,6 +579,7 @@ function renderAgentCards() {
     }).join("");
   }
   updateCardCountdowns();
+  renderPipeline();
 }
 
 function updateCardCountdowns() {
@@ -581,6 +597,258 @@ function updateCardCountdowns() {
       bar.style.width = pct === null ? "0%" : `${pct.toFixed(1)}%`;
     }
   });
+  updatePipelineTicks();
+}
+
+/* ==================== FLOW PIPELINE VIEW (DOM + SVG, tanpa loop animasi) ==================== */
+
+function laneOf(id) {
+  return PIPE_LANES.scanner.includes(id) ? "scanner" : "automation";
+}
+
+function pipeStatusText(ag) {
+  const st = String(ag.state || "IDLE").toUpperCase();
+  const sym = ag.symbol ? `${ag.symbol} · ` : "";
+  if (["WORKING", "SUCCESS", "WARNING", "ALERT"].includes(st)) return `${sym}${ag.task || st}`;
+  if (st === "OFF" || st === "LOCKED") return ag.task || st;
+  const cd = fmtCountdown(ag.next_run_at);
+  if (cd) return cd === "sebentar lagi" ? "Sebentar lagi" : `${cd} lagi`;
+  return ag.task || "Standby";
+}
+
+function renderPipeLaneTitles() {
+  const sys = officeState.system || {};
+  const scanEl = document.getElementById("pipeLaneScanner");
+  if (scanEl) {
+    const quiet = sys.quiet_market_mode_enabled
+      ? ` <span class="office-pill quiet" title="${esc(quietTooltip(sys))}">🌙 Mode Market Sepi</span>`
+      : "";
+    scanEl.innerHTML = `📡 <strong>Scanner &amp; Radar</strong> · ${esc(getScanModeLabel(sys))}${quiet}`;
+  }
+  const autoEl = document.getElementById("pipeLaneAutomation");
+  if (autoEl) {
+    const mode = String(sys.automation_mode || "OFF").toUpperCase();
+    const on = Boolean(sys.automation_enabled) && mode !== "OFF";
+    const label = on ? getAutomationModeLabel(mode, { locked: Boolean(sys.phase6_live_locked) }) : "OFF";
+    autoEl.innerHTML = `🤖 <strong>AI Automation &amp; Eksekusi</strong> · ${esc(label)}`;
+  }
+}
+
+function renderPipeline() {
+  if (officeState.view !== "pipeline") return;
+  const sig = JSON.stringify([
+    officeState.selectedAgentId,
+    DESK_LAYOUT.map((d) => {
+      const ag = agentForDesk(d);
+      return [ag.name, ag.state, ag.task, ag.symbol, ag.next_run_at ? 1 : 0];
+    }),
+    officeState.system?.telegram_enabled,
+    officeState.system?.telegram_notify_new_setup,
+  ]);
+  if (sig !== officeState.pipeSig) {
+    officeState.pipeSig = sig;
+    const nodeHtml = (id) => {
+      const desk = getDeskById(id);
+      const ag = agentForDesk(desk);
+      const st = String(ag.state || "IDLE").toUpperCase();
+      const sel = officeState.selectedAgentId === id ? " is-selected" : "";
+      return `
+        <div class="pipe-node st-${st.toLowerCase()}${sel}" data-pipe-node="${esc(id)}" style="--accent:${desk.accent};"
+             role="button" tabindex="0" aria-pressed="${officeState.selectedAgentId === id}" title="${esc(`${ag.name} — ${st}${ag.detail ? `: ${ag.detail}` : ""}`)}">
+          <div class="pipe-ring-box">
+            <svg class="pipe-ring" viewBox="0 0 36 36"><circle class="trk" cx="18" cy="18" r="15"/><circle class="arc" cx="18" cy="18" r="15"/></svg>
+            <span class="pipe-ring-icon">${esc(desk.icon)}</span>
+          </div>
+          <div class="pipe-txt">
+            <div class="pipe-name">${esc(ag.name)}</div>
+            <div class="pipe-status" data-pipe-status></div>
+          </div>
+          <span class="pipe-dot" aria-hidden="true"></span>
+        </div>`;
+    };
+    const rowS = document.getElementById("pipeRowScanner");
+    const rowA = document.getElementById("pipeRowAutomation");
+    if (rowS) rowS.innerHTML = PIPE_LANES.scanner.map(nodeHtml).join("");
+    if (rowA) rowA.innerHTML = PIPE_LANES.automation.map(nodeHtml).join("");
+    schedulePipeWires();
+  }
+  updatePipelineTicks();
+}
+
+// Diperbarui tiap detik: teks status + cincin countdown (hanya atribut, tidak membangun ulang DOM).
+function updatePipelineTicks() {
+  if (officeState.view !== "pipeline") return;
+  document.querySelectorAll("[data-pipe-node]").forEach((node) => {
+    const id = node.getAttribute("data-pipe-node");
+    const ag = agentForDesk(getDeskById(id));
+    const statusEl = node.querySelector("[data-pipe-status]");
+    const txt = pipeStatusText(ag);
+    if (statusEl && statusEl.textContent !== txt) statusEl.textContent = txt;
+    const arc = node.querySelector(".arc");
+    if (arc) {
+      const pct = countdownProgress(id, ag.next_run_at);
+      arc.style.strokeDashoffset = String(pct === null ? RING_LEN : RING_LEN * (1 - pct / 100));
+    }
+  });
+}
+
+function schedulePipeWires() {
+  if (officeState.pipeWireRaf) cancelAnimationFrame(officeState.pipeWireRaf);
+  officeState.pipeWireRaf = requestAnimationFrame(() => {
+    officeState.pipeWireRaf = 0;
+    drawPipeWires();
+  });
+}
+
+function pipeRect(id, base) {
+  const el = document.querySelector(`[data-pipe-node="${id}"]`);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return { l: r.left - base.left, r: r.right - base.left, t: r.top - base.top, b: r.bottom - base.top, cx: r.left - base.left + r.width / 2, cy: r.top - base.top + r.height / 2 };
+}
+
+// Rute kabel: tetangga satu jalur = garis lurus; lompat node di jalur sama = lengkung di bawah baris;
+// antar jalur = kurva S lewat celah antar jalur. Hanya dihitung ulang saat layout/status berubah.
+function pipeRoute(a, b, base) {
+  const A = pipeRect(a, base);
+  const B = pipeRect(b, base);
+  if (!A || !B) return "";
+  if (laneOf(a) === laneOf(b)) {
+    const lane = PIPE_LANES[laneOf(a)];
+    const gap = Math.abs(lane.indexOf(a) - lane.indexOf(b));
+    if (gap === 1) {
+      const [L, R] = A.cx < B.cx ? [A, B] : [B, A];
+      const d = `M${L.r} ${L.cy} L${R.l} ${R.cy}`;
+      return A.cx < B.cx ? d : `M${R.l} ${R.cy} L${L.r} ${L.cy}`;
+    }
+    const depth = 8 + gap * 4;
+    return `M${A.cx} ${A.b} C${A.cx} ${A.b + depth}, ${B.cx} ${B.b + depth}, ${B.cx} ${B.b}`;
+  }
+  const midY = (A.b + B.t) / 2;
+  return `M${A.cx} ${A.b} C${A.cx} ${midY + 6}, ${B.cx} ${midY - 6}, ${B.cx} ${B.t}`;
+}
+
+function drawPipeWires() {
+  const svg = document.getElementById("pipeWires");
+  const wrap = document.getElementById("officePipeline");
+  if (!svg || !wrap || officeState.view !== "pipeline") return;
+  const base = wrap.getBoundingClientRect();
+  svg.setAttribute("viewBox", `0 0 ${Math.round(base.width)} ${Math.round(base.height)}`);
+  const sys = officeState.system || {};
+  const tgSetupOn = Boolean(sys.telegram_enabled && sys.telegram_notify_new_setup);
+  const isOff = (id) => ["OFF"].includes(String(agentForDesk(getDeskById(id)).state || "").toUpperCase());
+  svg.innerHTML = "";
+  CABLE_LINKS.forEach(([a, b]) => {
+    const d = pipeRoute(a, b, base);
+    if (!d) return;
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    path.setAttribute("id", `pw-${a}-${b}`);
+    const cls = ["pipe-wire"];
+    if (a === "btc_radar" && b === "position_manager_critical") cls.push("is-btc");
+    if ((a === "analyzer" && b === "telegram_bot" && !tgSetupOn) || isOff(a) || isOff(b)) cls.push("is-dim");
+    path.setAttribute("class", cls.join(" "));
+    svg.appendChild(path);
+  });
+}
+
+function flashPipeNode(id) {
+  const node = document.querySelector(`[data-pipe-node="${id}"]`);
+  if (!node) return;
+  node.classList.add("is-receiving");
+  setTimeout(() => node.classList.remove("is-receiving"), 1300);
+}
+
+// Titik handoff: animasi SVG native (animateMotion) di sepanjang kabel, hanya saat ada event nyata.
+function pipeSpawnPacket(fromId, toId, label, state) {
+  const svg = document.getElementById("pipeWires");
+  const color = STATE_COLORS[String(state || "").toUpperCase()] || "#38bdf8";
+  const wiresHidden = !svg || getComputedStyle(svg).display === "none";
+  if (wiresHidden || REDUCED_MOTION) {
+    flashPipeNode(toId);
+    return;
+  }
+  let path = document.getElementById(`pw-${fromId}-${toId}`);
+  let reverse = false;
+  let temp = null;
+  if (!path) {
+    path = document.getElementById(`pw-${toId}-${fromId}`);
+    reverse = Boolean(path);
+  }
+  if (!path) {
+    const wrap = document.getElementById("officePipeline");
+    const d = wrap ? pipeRoute(fromId, toId, wrap.getBoundingClientRect()) : "";
+    if (!d) return;
+    temp = document.createElementNS(SVG_NS, "path");
+    temp.setAttribute("d", d);
+    temp.setAttribute("id", `pw-tmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    temp.setAttribute("class", "pipe-wire");
+    svg.appendChild(temp);
+    path = temp;
+  }
+  path.classList.add("is-hot");
+  path.style.setProperty("--hot", color);
+  const g = document.createElementNS(SVG_NS, "g");
+  g.setAttribute("class", "pipe-packet");
+  const dot = document.createElementNS(SVG_NS, "circle");
+  dot.setAttribute("r", "5");
+  dot.setAttribute("fill", color);
+  g.appendChild(dot);
+  const txt = String(label || "").slice(0, 18);
+  if (txt) {
+    const t = document.createElementNS(SVG_NS, "text");
+    t.setAttribute("y", "-9");
+    t.setAttribute("text-anchor", "middle");
+    t.textContent = txt;
+    g.appendChild(t);
+  }
+  const anim = document.createElementNS(SVG_NS, "animateMotion");
+  anim.setAttribute("dur", "1.6s");
+  anim.setAttribute("begin", "indefinite");
+  anim.setAttribute("fill", "freeze");
+  if (reverse) {
+    anim.setAttribute("keyPoints", "1;0");
+    anim.setAttribute("keyTimes", "0;1");
+    anim.setAttribute("calcMode", "linear");
+  }
+  const mp = document.createElementNS(SVG_NS, "mpath");
+  mp.setAttribute("href", `#${path.id}`);
+  anim.appendChild(mp);
+  g.appendChild(anim);
+  svg.appendChild(g);
+  try { anim.beginElement(); } catch (_) {}
+  setTimeout(() => flashPipeNode(toId), 1450);
+  setTimeout(() => {
+    g.remove();
+    if (temp) temp.remove();
+    else path.classList.remove("is-hot");
+  }, 1750);
+}
+
+function setView(view) {
+  const v = view === "office" ? "office" : "pipeline";
+  officeState.view = v;
+  localStorage.setItem(VIEW_STORAGE_KEY, v);
+  document.querySelectorAll(".office-view-toggle [data-view]").forEach((b) => {
+    b.setAttribute("aria-selected", String(b.getAttribute("data-view") === v));
+  });
+  const pipe = document.getElementById("officePipeline");
+  const canvasWrap = document.getElementById("officeCanvasWrap");
+  if (pipe) pipe.style.display = v === "pipeline" ? "" : "none";
+  if (canvasWrap) canvasWrap.style.display = v === "office" ? "" : "none";
+  const title = document.getElementById("stageTitle");
+  if (title) title.textContent = v === "pipeline" ? "🧭 Flow Pipeline (Real-Time)" : "🏢 Kantor AI (Real-Time)";
+  if (v === "office") {
+    ensureIsoLoaded().catch(() => {
+      const t = document.getElementById("stageTitle");
+      if (t) t.textContent = "🏢 Kantor AI — gagal dimuat, coba Refresh";
+    });
+  }
+  if (v === "pipeline") {
+    officeState.pipeSig = "";
+    renderPipeLaneTitles();
+    renderPipeline();
+  }
 }
 
 function selectAgent(id) {
@@ -633,292 +901,19 @@ function renderLogs() {
   }).join("");
 }
 
-/* ==================== 2D PIXEL CANVAS RENDERER ==================== */
-
-function drawPixelRect(ctx, x, y, w, h, color) {
-  ctx.fillStyle = color;
-  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
-}
-
-function drawRoundedPill(ctx, x, y, w, h, r, fill, stroke) {
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
-  if (fill) {
-    ctx.fillStyle = fill;
-    ctx.fill();
-  }
-  if (stroke) {
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-  }
-}
-
-function drawOfficeCanvas(ts) {
-  const canvas = document.getElementById("officeCanvas");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-
-  const isDark = document.documentElement.getAttribute("data-theme") !== "light";
-  // HiDPI: backing store mengikuti devicePixelRatio (maks 2) supaya teks tajam; koordinat gambar tetap 1060x475.
-  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-  if (canvas.width !== Math.round(CANVAS_W * dpr)) {
-    canvas.width = Math.round(CANVAS_W * dpr);
-    canvas.height = Math.round(CANVAS_H * dpr);
-  }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const W = CANVAS_W;
-  const H = CANVAS_H;
-  const tick = officeState.frameTick;
-
-  // 1. Background pixel tile floor
-  drawPixelRect(ctx, 0, 0, W, H, isDark ? "#080f1e" : "#e2e8f0");
-  ctx.strokeStyle = isDark ? "rgba(148,163,184,0.06)" : "rgba(15,23,42,0.06)";
-  ctx.lineWidth = 1;
-  for (let gx = 0; gx < W; gx += 24) {
-    ctx.beginPath();
-    ctx.moveTo(gx, 0);
-    ctx.lineTo(gx, H);
-    ctx.stroke();
-  }
-  for (let gy = 0; gy < H; gy += 24) {
-    ctx.beginPath();
-    ctx.moveTo(0, gy);
-    ctx.lineTo(W, gy);
-    ctx.stroke();
-  }
-
-  // Zone dividers & headers
-  drawRoundedPill(ctx, 18, 16, W - 36, 206, 12, isDark ? "rgba(30,41,59,0.45)" : "rgba(255,255,255,0.65)", isDark ? "rgba(56,189,248,0.18)" : "rgba(15,23,42,0.1)");
-  drawRoundedPill(ctx, 18, 240, W - 36, 212, 12, isDark ? "rgba(30,41,59,0.45)" : "rgba(255,255,255,0.65)", isDark ? "rgba(16,185,129,0.2)" : "rgba(15,23,42,0.1)");
-
-  ctx.font = "bold 11px ui-monospace, Menlo, monospace";
-  ctx.fillStyle = isDark ? "#38bdf8" : "#0284c7";
-  const scanHeader = `SCANNER & RADAR FLOOR — ${getScanModeLabel(officeState.system).toUpperCase()}`;
-  ctx.fillText(scanHeader, 34, 36);
-  if (officeState.system?.quiet_market_mode_enabled) {
-    const qx = 34 + ctx.measureText(scanHeader).width + 12;
-    const qTxt = "🌙 MODE MARKET SEPI";
-    const qw = ctx.measureText(qTxt).width + 16;
-    drawRoundedPill(ctx, qx, 24, qw, 17, 8, isDark ? "rgba(139,92,246,0.18)" : "rgba(139,92,246,0.12)", "rgba(139,92,246,0.55)");
-    ctx.fillStyle = isDark ? "#c4b5fd" : "#6d28d9";
-    ctx.fillText(qTxt, qx + 8, 36);
-  }
-
-  const floorAutoEnabled = Boolean(officeState.system?.automation_enabled) && String(officeState.system?.automation_mode || "OFF").toUpperCase() !== "OFF";
-  const floorModeLabel = floorAutoEnabled
-    ? getAutomationModeLabel(officeState.system?.automation_mode, {
-        locked: Boolean(officeState.system?.phase6_live_locked),
-      }).toUpperCase()
-    : "OFF";
-  ctx.fillStyle = floorAutoEnabled ? (isDark ? "#34d399" : "#059669") : (isDark ? "#64748b" : "#94a3b8");
-  ctx.fillText(`AI AUTOMATION & EXECUTION FLOOR — ${floorModeLabel}`, 34, 260);
-
-  // 2. Floor cables connecting desks
-  CABLE_LINKS.forEach(([fromId, toId]) => {
-    const a = getDeskById(fromId);
-    const b = getDeskById(toId);
-    if (!a || !b) return;
-    ctx.save();
-    ctx.beginPath();
-    if (fromId === "btc_radar" && toId === "position_manager_critical") {
-      ctx.setLineDash([5, 5]);
-      ctx.strokeStyle = isDark ? "rgba(245,158,11,0.25)" : "rgba(217,119,6,0.28)";
-    } else if (fromId === "analyzer" && toId === "telegram_bot") {
-      const tgSetupOn = Boolean(officeState.system?.telegram_enabled && officeState.system?.telegram_notify_new_setup);
-      ctx.setLineDash([5, 5]);
-      ctx.strokeStyle = tgSetupOn
-        ? (isDark ? "rgba(14,165,233,0.3)" : "rgba(2,132,199,0.28)")
-        : (isDark ? "rgba(148,163,184,0.07)" : "rgba(71,85,105,0.08)");
-    } else {
-      ctx.strokeStyle = isDark ? "rgba(148,163,184,0.2)" : "rgba(71,85,105,0.22)";
-    }
-    ctx.lineWidth = 3;
-    ctx.moveTo(a.x, a.y + 18);
-    ctx.lineTo(b.x, b.y + 18);
-    ctx.stroke();
-    ctx.restore();
-  });
-
-  // 3. Draw each of the 8 pixel workstations + characters
-  DESK_LAYOUT.forEach((desk) => {
-    const ag = officeState.agents.get(desk.id) || {
-      id: desk.id,
-      name: desk.name,
-      state: "IDLE",
-      task: "Standby",
-    };
-    const st = String(ag.state || "IDLE").toUpperCase();
-    const stColor = STATE_COLORS[st] || "#64748b";
-    const isWorking = st === "WORKING";
-    const isAlert = st === "ALERT";
-    const isOff = st === "OFF";
-    const isSelected = officeState.selectedAgentId === desk.id;
-
-    const cx = desk.x;
-    const cy = desk.y;
-
-    // Desk aura glow when working or alert
-    if (isWorking || isAlert || isSelected) {
-      const pulse = 0.22 + 0.14 * Math.sin(tick * 0.18);
-      ctx.save();
-      ctx.fillStyle = isAlert
-        ? `rgba(239, 68, 68, ${pulse})`
-        : isWorking
-          ? `rgba(56, 189, 248, ${pulse})`
-          : "rgba(56, 189, 248, 0.14)";
-      ctx.beginPath();
-      ctx.roundRect(cx - 88, cy - 58, 176, 134, 12);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Pixel Chair back
-    drawPixelRect(ctx, cx - 16, cy - 36, 32, 22, isDark ? "#1e293b" : "#94a3b8");
-
-    // Pixel Character (bobbing when idle, rapid typing bounce when working)
-    const bobY = isOff ? 2 : isWorking ? Math.sin(tick * 0.55) * 2.5 : Math.sin(tick * 0.08 + cx) * 1.2;
-    const charY = cy - 34 + bobY;
-
-    // Head + Hair
-    drawPixelRect(ctx, cx - 10, charY - 12, 20, 18, isOff ? "#64748b" : "#fde2c4");
-    drawPixelRect(ctx, cx - 11, charY - 15, 22, 6, isOff ? "#475569" : desk.hair);
-    // Eyes
-    if (st === "IDLE" || isOff) {
-      drawPixelRect(ctx, cx - 6, charY - 4, 4, 2, "#0f172a");
-      drawPixelRect(ctx, cx + 2, charY - 4, 4, 2, "#0f172a");
-    } else {
-      drawPixelRect(ctx, cx - 6, charY - 6, 3, 4, "#0f172a");
-      drawPixelRect(ctx, cx + 3, charY - 6, 3, 4, "#0f172a");
-    }
-    // Shirt / Torso
-    drawPixelRect(ctx, cx - 13, charY + 6, 26, 16, isOff ? "#475569" : desk.shirt);
-    // Animated Arms (typing fast when WORKING)
-    const leftArmY = isWorking ? charY + 12 + (tick % 6 < 3 ? -3 : 2) : charY + 14;
-    const rightArmY = isWorking ? charY + 12 + (tick % 6 < 3 ? 2 : -3) : charY + 14;
-    drawPixelRect(ctx, cx - 18, leftArmY, 6, 8, isOff ? "#475569" : desk.shirt);
-    drawPixelRect(ctx, cx + 12, rightArmY, 6, 8, isOff ? "#475569" : desk.shirt);
-
-    // Pixel Desk Surface
-    drawPixelRect(ctx, cx - 62, cy + 12, 124, 26, isDark ? "#1e293b" : "#cbd5e1");
-    drawPixelRect(ctx, cx - 62, cy + 12, 124, 4, isDark ? "#334155" : "#94a3b8");
-    drawPixelRect(ctx, cx - 56, cy + 38, 8, 12, isDark ? "#0f172a" : "#64748b");
-    drawPixelRect(ctx, cx + 48, cy + 38, 8, 12, isDark ? "#0f172a" : "#64748b");
-
-    // Pixel Monitor on Desk
-    drawPixelRect(ctx, cx - 22, cy - 6, 44, 22, "#0f172a");
-    const screenFill = isOff ? "#1e293b" : isAlert ? "#7f1d1d" : isWorking ? "#0c4a6e" : "#111827";
-    drawPixelRect(ctx, cx - 19, cy - 3, 38, 16, screenFill);
-    // Animated chart bars inside monitor
-    if (!isOff) {
-      for (let b = 0; b < 5; b++) {
-        const bh = isWorking
-          ? 4 + Math.abs(Math.sin(tick * 0.28 + b * 1.3)) * 10
-          : 3 + ((b * 3) % 7);
-        const bc = isAlert ? "#ef4444" : b % 2 === 0 ? "#22c55e" : "#38bdf8";
-        drawPixelRect(ctx, cx - 15 + b * 7, cy + 12 - bh, 4, bh, bc);
-      }
-    }
-
-    // Coffee Mug on right side of desk (steaming when IDLE!)
-    drawPixelRect(ctx, cx + 34, cy + 16, 9, 10, "#e2e8f0");
-    if (st === "IDLE") {
-      const steamY = cy + 10 - ((tick * 0.4) % 8);
-      drawPixelRect(ctx, cx + 37, steamY, 2, 3, "rgba(226,232,240,0.45)");
-      // Floating Zzz
-      const zOff = (tick * 0.35) % 14;
-      ctx.font = "bold 10px ui-monospace, monospace";
-      ctx.fillStyle = "rgba(148,163,184,0.75)";
-      ctx.fillText("z", cx + 16, cy - 38 - zOff);
-    }
-
-    // Alert Siren Beacon (BTC_SHOCK / KILL_SWITCH)
-    if (isAlert && tick % 16 < 8) {
-      drawPixelRect(ctx, cx - 44, cy + 4, 12, 10, "#ef4444");
-      drawPixelRect(ctx, cx - 41, cy + 1, 6, 4, "#fca5a5");
-    }
-
-    // Phase 6 Lock icon on Risk & Broker when locked
-    if (st === "LOCKED") {
-      ctx.font = "13px sans-serif";
-      ctx.fillText("🔒", cx - 48, cy + 25);
-    }
-
-    // Agent Nameplate & Status Dot under desk
-    ctx.font = "bold 11.5px -apple-system, BlinkMacSystemFont, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillStyle = isDark ? "#f1f5f9" : "#0f172a";
-    ctx.fillText(ag.name || desk.name, cx, cy + 58);
-
-    // Status or Countdown badge under name
-    const cd = fmtCountdown(ag.next_run_at);
-    const badgeTxt = isWorking
-      ? (ag.symbol || "WORKING")
-      : cd
-        ? `⏱ ${cd}`
-        : st;
-    ctx.font = "bold 10px ui-monospace, Menlo, monospace";
-    const bw = Math.max(54, ctx.measureText(badgeTxt).width + 14);
-    drawRoundedPill(ctx, cx - bw / 2, cy + 63, bw, 16, 8, isDark ? "#0f172a" : "#ffffff", stColor);
-    ctx.fillStyle = stColor;
-    ctx.fillText(badgeTxt, cx, cy + 74);
-
-    // Floating Speech Bubble when WORKING / SUCCESS / WARNING / ALERT
-    if (isWorking || st === "ALERT" || st === "WARNING" || st === "SUCCESS") {
-      const bubbleTxt = (ag.symbol ? `${ag.symbol}: ` : "") + String(ag.task || "");
-      const clipped = bubbleTxt.length > 26 ? `${bubbleTxt.slice(0, 25)}…` : bubbleTxt;
-      ctx.font = "bold 10px -apple-system, sans-serif";
-      const tw = Math.min(182, Math.max(76, ctx.measureText(clipped).width + 14));
-      const bx = Math.max(24, Math.min(W - tw - 24, cx - tw / 2));
-      const by = cy - 72;
-      drawRoundedPill(ctx, bx, by, tw, 20, 6, isDark ? "#0f172a" : "#ffffff", stColor);
-      ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a";
-      ctx.fillText(clipped, bx + tw / 2, by + 13);
-    }
-
-    ctx.textAlign = "left";
-  });
-
-  // 4. Animate Glowing Data Packets along cables
-  for (let i = officeState.packets.length - 1; i >= 0; i--) {
-    const p = officeState.packets[i];
-    p.progress += p.speed;
-    if (p.progress >= 1) {
-      officeState.packets.splice(i, 1);
-      continue;
-    }
-    const px = p.fromX + (p.toX - p.fromX) * p.progress;
-    const py = p.fromY + (p.toY - p.fromY) * p.progress;
-    ctx.save();
-    ctx.fillStyle = p.color;
-    ctx.shadowColor = p.color;
-    ctx.shadowBlur = 10;
-    ctx.beginPath();
-    ctx.arc(px, py, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-    if (p.label) {
-      ctx.shadowBlur = 0;
-      ctx.font = "bold 9.5px ui-monospace, monospace";
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#f8fafc";
-      ctx.fillText(p.label, px, py - 9);
-    }
-    ctx.restore();
-  }
-}
-
 const REDUCED_MOTION = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches || false;
 
 function animationLoop(ts) {
   officeState.rafId = requestAnimationFrame(animationLoop);
-  if (document.hidden || !officeState.canvasVisible) return;
-  // Cap ~24 FPS (atau ~8 FPS bila pengguna memilih reduced motion) supaya CPU & baterai browser tetap ringan
-  const frameMs = REDUCED_MOTION ? 125 : 42;
+  if (document.hidden || !officeState.canvasVisible || officeState.view !== "office" || !window.LiveIso) return;
+  // Kantor: ~12 FPS saat ada handoff berjalan, ~6 FPS saat tenang (cukup untuk lampu/jam/kedipan);
+  // reduced motion: ~4 FPS. Pipeline tidak memakai loop ini sama sekali.
+  const frameMs = REDUCED_MOTION ? 250 : window.LiveIso.hasMotion() ? 80 : 160;
   if (ts - officeState.lastRenderMs < frameMs) return;
   officeState.lastRenderMs = ts;
   officeState.frameTick += 1;
-  drawOfficeCanvas(ts);
+  const canvas = document.getElementById("officeCanvas");
+  if (canvas) window.LiveIso.render(canvas);
 }
 
 /* ==================== INTERACTIVE DEMO SIMULATION ==================== */
@@ -938,7 +933,7 @@ async function runDemoSimulation() {
     const prev = officeState.agents.get(id) || { id, name: deskMeta?.name || id, role: deskMeta?.role || "" };
     const updated = { ...prev, name: prev.name || deskMeta?.name || id, state, task, symbol: sym, updated_at: new Date().toISOString() };
     officeState.agents.set(id, updated);
-    if (handoffTo) spawnPacket(id, handoffTo, handoffLabel || sym, state);
+    if (handoffTo) spawnPacket(id, handoffTo, handoffLabel || sym, state, sym);
     officeState.demoEvents.unshift({
       at: updated.updated_at,
       agent_id: id,
@@ -1063,17 +1058,31 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("officeCanvas")?.addEventListener("click", (e) => {
     const canvas = e.currentTarget;
     const rect = canvas.getBoundingClientRect();
-    const scaleX = CANVAS_W / rect.width;
-    const scaleY = CANVAS_H / rect.height;
-    const mx = (e.clientX - rect.left) * scaleX;
-    const my = (e.clientY - rect.top) * scaleY;
-    for (const d of DESK_LAYOUT) {
-      if (Math.abs(mx - d.x) <= 84 && Math.abs(my - d.y) <= 68) {
-        selectAgent(d.id);
-        return;
-      }
-    }
+    if (!window.LiveIso) return;
+    const mx = (e.clientX - rect.left) * (window.LiveIso.W / rect.width);
+    const my = (e.clientY - rect.top) * (window.LiveIso.H / rect.height);
+    const id = window.LiveIso.hitTest(mx, my);
+    if (id) selectAgent(id);
   });
+
+  // Pemilih tampilan Pipeline / Kantor (diingat di browser)
+  document.querySelectorAll(".office-view-toggle [data-view]").forEach((b) => {
+    b.addEventListener("click", () => setView(b.getAttribute("data-view")));
+  });
+  const pipeWrap = document.getElementById("officePipeline");
+  pipeWrap?.addEventListener("click", (e) => {
+    const node = e.target.closest("[data-pipe-node]");
+    if (node) selectAgent(node.getAttribute("data-pipe-node"));
+  });
+  pipeWrap?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const node = e.target.closest("[data-pipe-node]");
+    if (!node) return;
+    e.preventDefault();
+    selectAgent(node.getAttribute("data-pipe-node"));
+  });
+  if (pipeWrap && "ResizeObserver" in window) new ResizeObserver(() => schedulePipeWires()).observe(pipeWrap);
+  setView(localStorage.getItem(VIEW_STORAGE_KEY) || "pipeline");
 
   // Satu listener (event delegation) untuk semua kartu agen: tidak perlu memasang ulang listener tiap render.
   const grid = document.getElementById("officeAgentsGrid");
