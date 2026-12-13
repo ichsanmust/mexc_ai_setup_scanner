@@ -5570,3 +5570,48 @@ html[data-theme="dark"] .toast {
   color: var(--text-muted, #94a3b8);
   border: 1px solid rgba(148, 163, 184, 0.35);
 }
+
+.quiet-override-hint {
+  display: block;
+  margin-top: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #5b21b6;
+  background: rgba(139, 92, 246, 0.08);
+  border: 1px solid rgba(139, 92, 246, 0.35);
+}
+.quiet-override-hint strong {
+  color: #4c1d95;
+}
+html[data-theme="dark"] .quiet-override-hint {
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.12);
+  border-color: rgba(139, 92, 246, 0.32);
+}
+html[data-theme="dark"] .quiet-override-hint strong {
+  color: #ede9fe;
+}
+
+.badge-quiet {
+  background: rgba(139, 92, 246, 0.12);
+  color: #5b21b6;
+  border: 1px solid rgba(139, 92, 246, 0.4);
+}
+html[data-theme="dark"] .badge-quiet {
+  background: rgba(139, 92, 246, 0.18);
+  color: #ddd6fe;
+  border-color: rgba(139, 92, 246, 0.45);
+}
+.quiet-run-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed rgba(139, 92, 246, 0.4);
+  background: rgba(139, 92, 246, 0.05);
+}
+.quiet-run-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+}

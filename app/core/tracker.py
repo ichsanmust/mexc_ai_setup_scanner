@@ -29,6 +29,10 @@ log = logging.getLogger(__name__)
 tracker_sync_lock = asyncio.Lock()
 
 PNL_TRACKED_STATUSES = ("ENTRY_HIT", "EXTENDED", "MANUAL_TAKEN")
+# Titik 50% menuju TP: dipakai sebagai harga Partial TP opsi order manual "TP50_AND_BEP" dan dicatat
+# sebagai data netral (`tp50_hit_at`) untuk analisa replay. Setting "Saran SL→BEP" sudah dihapus
+# (replay 4–12 Des: memindah SL ke BEP tanpa partial selalu menurunkan hasil).
+TP50_TARGET_PCT = 50
 
 
 def _to_utc_ts(dt: datetime) -> int:
@@ -180,7 +184,7 @@ def evaluate_setup_trace(
     candles_since_open: list[dict[str, Any]],
     now: datetime | None = None,
     candle_interval: str = "Min1",
-    bep_suggest_tp_pct: int = 50,
+    tp_milestone_pct: int = TP50_TARGET_PCT,
 ) -> dict[str, Any]:
     """Chronologically evaluate a setup against candles and live ticker, capturing entry/missed-TP/TP-milestone trace."""
     current_time = now or utcnow()
@@ -199,8 +203,8 @@ def evaluate_setup_trace(
         else None
     )
     tp_milestone_price: float | None = None
-    if bep_suggest_tp_pct and bep_suggest_tp_pct > 0 and eff_entry > 0:
-        tp_milestone_price = round(eff_entry + (float(bep_suggest_tp_pct) / 100.0) * (tp - eff_entry), 8)
+    if tp_milestone_pct and tp_milestone_pct > 0 and eff_entry > 0:
+        tp_milestone_price = round(eff_entry + (float(tp_milestone_pct) / 100.0) * (tp - eff_entry), 8)
     direction = setup.decision
     already_entered = (
         setup.status in ("ENTRY_HIT", "MANUAL_TAKEN")
@@ -491,7 +495,7 @@ async def _sync_mexc_orders_for_setups(
     rt_cfg: dict[str, Any],
     now: datetime,
     stats: dict[str, int],
-    bep_suggest_tp_pct: int,
+    tp_milestone_pct: int = TP50_TARGET_PCT,
     private_client: MexcPrivateClient | None = None,
 ) -> set[int]:
     """Synchronize active MEXC order_executions as source of truth for linked setups.
@@ -612,7 +616,7 @@ async def _sync_mexc_orders_for_setups(
                             price_unit = float(detail.get("priceUnit") or 0.0001)
                             vol_unit = float(detail.get("volUnit") or 1.0)
                             min_vol = float(detail.get("minVol") or 1.0)
-                            tp_pct = bep_suggest_tp_pct if bep_suggest_tp_pct > 0 else 50
+                            tp_pct = TP50_TARGET_PCT
                             tp50_px = compute_tp50_price(fill_px, float(order.take_profit), price_unit, tp_pct=tp_pct)
                             order.tp50_target_price = Decimal(f"{tp50_px:.8f}")
 
@@ -646,12 +650,16 @@ async def _sync_mexc_orders_for_setups(
                                         at_dt=now,
                                     )
                                 else:
+                                    # Tanpa partial, geser SL→BEP 100% posisi = aksi yang ditolak replay -> batalkan otomatisasi.
+                                    order.auto_tp50_mode = "NONE"
+                                    order.auto_tp50_bep = False
+                                    order.tp50_target_price = None
                                     _append_setup_history(
                                         setup,
-                                        event="MEXC_TP50_ORDER_PLACED",
+                                        event="MEXC_TP50_ORDER_SKIPPED",
                                         status=setup.status,
                                         price=tp50_px,
-                                        note=f"Vol ({float(order.vol):g} kontrak) terlalu kecil untuk dibagi 50% — Auto SL→BEP tetap aktif @ {tp50_px:g}",
+                                        note=f"Vol ({float(order.vol):g} kontrak) terlalu kecil untuk dibagi 50% — otomatisasi Partial TP + BEP dibatalkan, SL awal tetap",
                                         at_dt=now,
                                     )
                             elif auto_mode == "SL_BEP_ONLY":
@@ -944,40 +952,32 @@ async def _sync_mexc_orders_for_setups(
                                             event_label="AUTO SL→BEP",
                                             price=float(last_price or bep_px),
                                             bep_price=bep_px,
-                                            pct=bep_suggest_tp_pct if bep_suggest_tp_pct > 0 else 50,
+                                            pct=TP50_TARGET_PCT,
                                         )
                                     except Exception as bep_exc:
                                         log.warning("Tracker failed Auto SL->BEP on MEXC for %s: %s", order.symbol, bep_exc)
 
                     if (
-                        bep_suggest_tp_pct > 0
+                        tp_milestone_pct > 0
                         and pnl_pct is not None
-                        and pnl_pct >= bep_suggest_tp_pct
+                        and pnl_pct >= tp_milestone_pct
                         and setup.tp50_hit_at is None
                         and last_price is not None
                     ):
+                        # Data netral untuk analisa (bukan saran/notifikasi SL→BEP).
                         setup.tp50_hit_at = now
                         setup.tp50_hit_price = Decimal(f"{last_price:.8f}")
-                        setup.tp50_hit_pct = bep_suggest_tp_pct
+                        setup.tp50_hit_pct = tp_milestone_pct
                         stats["tp50_hit"] += 1
                         _append_setup_history(
                             setup,
                             event="TP_MILESTONE_HIT",
                             status=setup.status,
                             price=last_price,
-                            note=f"Posisi MEXC mencapai ≥{bep_suggest_tp_pct}% menuju TP ({last_price:g}) — Saran pindahkan SL ke BEP",
+                            note=f"Posisi MEXC mencapai ≥{tp_milestone_pct}% menuju TP ({last_price:g})",
                             at_dt=now,
                         )
                         setup.updated_at = now
-                        await notify_mexc_tp50_bep(
-                            rt_cfg,
-                            symbol=setup.symbol,
-                            decision=setup.decision,
-                            event_label="TP50 MILESTONE",
-                            price=float(last_price),
-                            bep_price=(float(setup.sl_bep_price) if setup.sl_bep_price is not None else None),
-                            pct=bep_suggest_tp_pct,
-                        )
                     continue
 
                 # Position no longer open on MEXC -> fetch closed position history & resolve setup
@@ -1118,7 +1118,6 @@ async def check_open_setups(
         return {"checked": 0, "entry_hit": 0, "tp50_hit": 0, "hit_tp": 0, "hit_sl": 0, "hit_bep": 0, "expired": 0}
 
     rt_cfg = resolve_runtime_settings(db)
-    bep_suggest_tp_pct = int(rt_cfg.get("bep_suggest_tp_pct", 50))
 
     tickers = await mexc_client.get_all_tickers()
     now = utcnow()
@@ -1132,7 +1131,6 @@ async def check_open_setups(
         rt_cfg=rt_cfg,
         now=now,
         stats=stats,
-        bep_suggest_tp_pct=bep_suggest_tp_pct,
         private_client=private_client,
     )
 
@@ -1169,7 +1167,6 @@ async def check_open_setups(
             candles_since_open=candles,
             now=now,
             candle_interval=interval_by_symbol.get(setup.symbol, "Min1"),
-            bep_suggest_tp_pct=bep_suggest_tp_pct,
         )
 
         # Record intermediate events even if overall status remains OPEN
@@ -1208,25 +1205,21 @@ async def check_open_setups(
             )
             setup.updated_at = now
 
-        if (
-            bep_suggest_tp_pct > 0
-            and trace.get("tp50_hit_dt") is not None
-            and setup.tp50_hit_at is None
-        ):
+        if trace.get("tp50_hit_dt") is not None and setup.tp50_hit_at is None:
+            # Data netral untuk analisa (bukan saran SL→BEP).
             tp50_px = trace["tp50_hit_price"]
             setup.tp50_hit_at = trace["tp50_hit_dt"]
             setup.tp50_hit_price = Decimal(f"{tp50_px:.8f}") if tp50_px is not None else None
-            setup.tp50_hit_pct = bep_suggest_tp_pct
+            setup.tp50_hit_pct = TP50_TARGET_PCT
             _append_setup_history(
                 setup,
                 event="TP_50_REACHED",
                 status=trace["new_status"] if trace["new_status"] == "ENTRY_HIT" else setup.status,
                 price=tp50_px,
                 note=(
-                    f"Sudah mencapai {bep_suggest_tp_pct}% menuju TP ({float(tp50_px):g}) — "
-                    "Saran: Pindahkan SL ke BEP"
+                    f"Sudah mencapai {TP50_TARGET_PCT}% menuju TP ({float(tp50_px):g})"
                     if tp50_px is not None
-                    else f"Sudah mencapai {bep_suggest_tp_pct}% menuju TP — Saran: Pindahkan SL ke BEP"
+                    else f"Sudah mencapai {TP50_TARGET_PCT}% menuju TP"
                 ),
                 at_dt=trace["tp50_hit_dt"],
             )

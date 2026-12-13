@@ -106,7 +106,6 @@ class Settings(BaseSettings):
     tracker_interval_seconds: int = 60
     invalidation_check_enabled: bool = True
     invalidation_check_interval_seconds: int = 300
-    bep_suggest_tp_pct: int = 50
     setup_expiry_hours: int = 12
     active_strategies: str = "TREND_PULLBACK,BREAKOUT_MOMENTUM,MEAN_REVERSION_SCALP"
 
@@ -156,6 +155,7 @@ class Settings(BaseSettings):
     btc_reversal_alert_ttl_minutes: int = 45
     btc_reversal_cooldown_minutes: int = 30
     btc_mover_auto_interval_minutes: int = 15
+    btc_radar_poll_seconds: int = 60  # interval loop BTC Intraday Reversal Radar (15-300 detik)
     # BTC regime alignment gate (validator): OFF | SOFT (block counter-BTC-HTF, neutral BTC needs high conf) | STRICT
     btc_alignment_mode: str = "SOFT"
     btc_alignment_neutral_min_confidence: int = 85

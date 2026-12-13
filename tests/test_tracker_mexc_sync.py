@@ -68,6 +68,16 @@ class FakePrivateClient:
         return {"ok": True}
 
 
+
+def _enable_mexc_trading(db):
+    from app.models import AppSetting
+
+    row = db.query(AppSetting).filter(AppSetting.key == "mexc_trading_enabled").first()
+    if row:
+        row.value = "true"
+    else:
+        db.add(AppSetting(key="mexc_trading_enabled", value="true"))
+
 def _make_setup_with_order(db, *, setup_status="OPEN", order_status="LIMIT_PENDING", sl_bep=None):
     now = utcnow()
     setup = TradeSetup(
@@ -262,7 +272,7 @@ async def test_tracker_opsi_b_places_tp50_limit_on_fill_and_auto_moves_sl_to_bep
     from app.models import AppSetting
 
     db, _, _ = db_session
-    db.add(AppSetting(key="mexc_trading_enabled", value="true"))
+    _enable_mexc_trading(db)
     db.commit()
     setup, order = _make_setup_with_order(db, setup_status="OPEN", order_status="LIMIT_PENDING")
     order.auto_tp50_bep = True
@@ -306,7 +316,7 @@ async def test_tracker_sl_bep_only_never_places_limit_tp50_and_moves_sl_to_bep_o
     from app.models import AppSetting
 
     db, _, _ = db_session
-    db.add(AppSetting(key="mexc_trading_enabled", value="true"))
+    _enable_mexc_trading(db)
     db.commit()
     setup, order = _make_setup_with_order(db, setup_status="OPEN", order_status="LIMIT_PENDING")
     order.auto_tp50_bep = True

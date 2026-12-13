@@ -452,7 +452,6 @@ INSERT IGNORE INTO `app_settings` (`key`, `value`, `description`) VALUES
 ('tracker_interval_seconds', '60', 'Interval pengecekan outcome setup OPEN (detik)'),
 ('invalidation_check_enabled', 'true', 'Aktifkan auto cek invalidasi setup aktif berbasis candle live (gratis/non-AI)'),
 ('invalidation_check_interval_seconds', '300', 'Interval auto cek invalidasi setup aktif dalam detik (30-3600)'),
-('bep_suggest_tp_pct', '50', 'Persentase progres menuju TP (0-95%) untuk penanda & saran pindahkan SL ke BEP'),
 ('active_strategies', 'INTRADAY_BREAKOUT_RETEST', 'Daftar strategi aktif'),
 ('min_24h_quote_volume', '5000000', 'Filter minimal volume quote 24 jam (USDT)'),
 ('max_24h_quote_volume', '0', 'Filter maksimal volume quote 24 jam (USDT, 0 = tanpa batas)'),
@@ -487,7 +486,8 @@ INSERT IGNORE INTO `app_settings` (`key`, `value`, `description`) VALUES
 ('btc_reversal_guard_enabled', 'true', 'Aktifkan BTC Intraday Reversal Radar & Gate (alert Telegram/dashboard, WARNING invalidation Auto/AI, & tahan setup baru melawan balik arah BTC)'),
 ('btc_reversal_pct_threshold', '1.5', 'Ambang ALARM BTC Intraday Reversal (persen 15m-1H, 0.3-5.0): Telegram, banner, WARNING setup/posisi berlawanan'),
 ('btc_reversal_gate_pct_threshold', '1.0', 'Ambang GATE BTC Intraday Reversal (persen, 0.3-5.0): tahan setup baru yang melawan arus balik BTC'),
-('btc_mover_auto_interval_minutes', '15', 'Interval refresh otomatis laporan BTC Market Mover di background dalam menit (0 = manual saja, 0 token AI)');
+('btc_mover_auto_interval_minutes', '15', 'Interval refresh otomatis laporan BTC Market Mover di background dalam menit (0 = manual saja, 0 token AI)'),
+('btc_radar_poll_seconds', '60', 'Interval cek BTC Intraday Reversal Radar di background dalam detik (15-300, 0 token AI)');
 
 -- Seed awal strategi bawaan & kustom (sinkron dengan database saat ini)
 -- Catatan Snapshot AI: Setiap strategi selalu memakai `suggested_htf`, `suggested_ltf`, `suggested_kline_limit`, & `suggested_expiry_hours` masing-masing,

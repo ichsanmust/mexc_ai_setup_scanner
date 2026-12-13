@@ -31,7 +31,6 @@ RUNTIME_SETTING_KEYS = [
     "tracker_interval_seconds",
     "invalidation_check_enabled",
     "invalidation_check_interval_seconds",
-    "bep_suggest_tp_pct",
     "active_strategies",
     "min_24h_quote_volume",
     "max_24h_quote_volume",
@@ -50,6 +49,7 @@ RUNTIME_SETTING_KEYS = [
     "btc_reversal_alert_ttl_minutes",
     "btc_reversal_cooldown_minutes",
     "btc_mover_auto_interval_minutes",
+    "btc_radar_poll_seconds",
     "btc_alignment_mode",
     "btc_alignment_neutral_min_confidence",
     "tp_max_rr",
@@ -199,6 +199,18 @@ def parse_selected_pairs(raw: Optional[str | list[str]]) -> list[str]:
     return result
 
 
+def quiet_market_preset_info() -> dict[str, Any]:
+    """Preset Mode Market Sepi untuk UI (info nilai efektif per field Settings)."""
+    return {
+        "loosen_down": dict(QUIET_MARKET_LOOSEN_DOWN),
+        "loosen_up": dict(QUIET_MARKET_LOOSEN_UP),
+        "router_strategies": list(QUIET_MARKET_ROUTER_STRATEGIES),
+        "auto_min_range_pct": QUIET_MARKET_AUTO_MIN_RANGE_PCT,
+        "min_rr_relax": QUIET_MARKET_MIN_RR_RELAX,
+        "min_rr_floor": QUIET_MARKET_MIN_RR_FLOOR,
+    }
+
+
 def apply_quiet_market_overlay(
     rt: dict[str, Any], available_strategies: Optional[list[str]] = None
 ) -> dict[str, Any]:
@@ -334,9 +346,6 @@ def _resolve_base_runtime_settings(db: Optional[Session] = None) -> dict[str, An
             30,
             3600,
         ),
-        "bep_suggest_tp_pct": _parse_int(
-            rows.get("bep_suggest_tp_pct"), settings.bep_suggest_tp_pct, 0, 95
-        ),
         "active_strategies": strategies,
         "min_24h_quote_volume": _parse_float(
             rows.get("min_24h_quote_volume"), settings.min_24h_quote_volume, 0.0, 1e13
@@ -437,6 +446,9 @@ def _resolve_base_runtime_settings(db: Optional[Session] = None) -> dict[str, An
         ),
         "btc_mover_auto_interval_minutes": _parse_int(
             rows.get("btc_mover_auto_interval_minutes"), settings.btc_mover_auto_interval_minutes, 0, 240
+        ),
+        "btc_radar_poll_seconds": _parse_int(
+            rows.get("btc_radar_poll_seconds"), settings.btc_radar_poll_seconds, 15, 300
         ),
         "btc_alignment_mode": _parse_btc_alignment_mode(rows.get("btc_alignment_mode"), settings.btc_alignment_mode),
         "btc_alignment_neutral_min_confidence": _parse_int(

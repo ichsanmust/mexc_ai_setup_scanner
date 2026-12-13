@@ -642,10 +642,8 @@ async def test_tp50_milestone_detected_on_entered_setups_and_persisted(db_sessio
     from datetime import timedelta
     from app.models import utcnow
 
-    # Verify setting can be updated via API (e.g. 50%)
-    r_set = api_client.post("/api/scanner/settings", json={"bep_suggest_tp_pct": 50})
-    assert r_set.status_code == 200
-    assert r_set.json()["bep_suggest_tp_pct"] == 50
+    # Setting "Saran SL→BEP" sudah dihapus; titik 50% menuju TP tetap dicatat sebagai data netral.
+    assert "bep_suggest_tp_pct" not in api_client.get("/api/scanner/settings").json()
 
     db, _, _ = db_session
     now = utcnow()

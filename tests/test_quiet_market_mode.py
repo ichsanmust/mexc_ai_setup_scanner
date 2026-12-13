@@ -207,3 +207,13 @@ async def test_pipeline_uses_quiet_pool_rules_and_records_profile(autopilot_env,
     run = db.query(ScanRun).order_by(ScanRun.id.desc()).first()
     db.refresh(run)
     assert run.settings_snapshot["quiet_market_mode"] is True
+
+
+def test_settings_api_exposes_quiet_preset_for_ui_hints(api_client):
+    cfg = api_client.get("/api/scanner/settings").json()
+    preset = cfg["quiet_market_preset"]
+    assert preset["loosen_down"]["min_atr_pct"] == 0.10
+    assert preset["loosen_down"]["min_confidence"] == 70
+    assert preset["loosen_up"]["autopilot_max_picks"] == 12
+    assert preset["min_rr_relax"] == 0.2
+    assert "MEAN_REVERSION_SCALP" in preset["router_strategies"]

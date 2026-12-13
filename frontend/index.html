@@ -16,7 +16,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261212c" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261213b" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -410,6 +410,7 @@
               <span id="btc-mover-price-pill" class="badge badge-neutral">Belum discan</span>
               <span id="btc-mover-regime-pill" class="badge badge-neutral hidden">-</span>
               <span id="btc-mover-align-pill" class="badge badge-neutral hidden">-</span>
+              <span id="btc-mover-quiet-pill" class="badge badge-quiet hidden" title="Mode Market Sepi aktif: aturan scan dilonggarkan (pool $500K, ATR% min 0.10, confidence min 70, R:R -0.2) dan Router AI ikut memakai strategi Mean Reversion &amp; Contrarian Squeeze. Ubah di Settings.">&#127769; Mode Market Sepi</span>
             </div>
             <span id="btc-mover-subtitle" class="subtitle-sm">Pantau arah BTC_USDT (Scalp, Intraday, Swing). Strategi per pair dipilih otomatis oleh Router AI sesuai kondisi BTC.</span>
           </div>
@@ -943,14 +944,6 @@
                   </label>
                   <input id="cfg-tracker-interval" type="number" min="15" max="3600" value="60" />
                 </div>
-                <div>
-                  <label for="cfg-bep-suggest-tp-pct">
-                    Saran SL&rarr;BEP (% to TP)
-                    <button type="button" class="info-btn" data-info-title="Saran SL ke BEP (% to TP)" data-info="Persentase progres menuju TP (0–95%) untuk memicu penanda, notifikasi, dan saran memindahkan SL ke BEP pada posisi yang sudah Entry (ENTRY_HIT, EXTENDED, MANUAL_TAKEN). Isi 0 untuk menonaktifkan.">i</button>
-                    <span class="auto-hint-pill is-fallback auto-active-only hidden" title="Untuk posisi AI Automation, geser SL ke BEP & Partial TP diatur dinamis oleh AI Position Manager.">Fallback Manual</span>
-                  </label>
-                  <input id="cfg-bep-suggest-tp-pct" type="number" min="0" max="95" value="50" />
-                </div>
               </div>
               <div class="settings-row-2" style="margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border);">
                 <div>
@@ -1254,6 +1247,13 @@
                       <button type="button" class="info-btn" data-info-title="Ambang Balik Arah BTC (%)" data-info="Besar pergerakan cepat BTC_USDT dalam 15m–1H (0.3–5.0%, default 1.5%) yang memicu ALARM: Telegram + banner dan tanda WARNING pada setup/posisi yang berlawanan dengan BTC.">i</button>
                     </label>
                     <input id="cfg-btc-reversal-pct-threshold" type="number" step="0.1" min="0.3" max="5" value="1.5" />
+                  </div>
+                  <div>
+                    <label for="cfg-btc-radar-poll-seconds">
+                      Interval Cek BTC Radar (Detik)
+                      <button type="button" class="info-btn" data-info-title="Interval Cek BTC Radar (Detik)" data-info="Seberapa sering BTC Intraday Reversal Radar memeriksa BTC_USDT di background (15–300 detik, default 60, 0 token AI). Alert radar dipakai Position Manager AI Automation sebagai pemicu kritis BTC_SHOCK, jadi interval lebih pendek = reaksi lebih cepat. Tiap cek memakai 2 kline BTC + 1 daftar ticker MEXC publik; terlalu pendek menambah request ke MEXC. Auto-Refresh BTC Mover ikut dicek di putaran yang sama.">i</button>
+                    </label>
+                    <input id="cfg-btc-radar-poll-seconds" type="number" min="15" max="300" step="5" value="60" />
                   </div>
                   <div>
                     <label for="cfg-btc-reversal-gate-pct-threshold">
@@ -1950,7 +1950,7 @@
           </div>
           <div id="qc-tp50-row" class="quick-copy-row hidden">
             <div>
-              <span id="qc-tp50-label" class="subtitle-sm">TP 50% (Saran SL&rarr;BEP)</span>
+              <span id="qc-tp50-label" class="subtitle-sm">TP 50%</span>
               <div><strong id="qc-tp50" class="text-amber">-</strong></div>
             </div>
             <button type="button" class="copy-btn" data-copy-field="tp_milestone_price">Copy</button>
@@ -2042,26 +2042,19 @@
         </div>
 
         <div class="mexc-auto-mode-group" role="radiogroup" aria-label="Opsi Otomatisasi Target TP">
-          <div class="mexc-auto-mode-title">Otomatisasi Target <span id="mo-auto-pct-label">TP 50%</span> (Opsional — pilih salah satu atau biarkan Manual)</div>
+          <div class="mexc-auto-mode-title">Manajemen Posisi Otomatis <span id="mo-auto-pct-label">(Partial di 50% menuju TP)</span> — opsional</div>
           <label class="mexc-auto-radio">
             <input type="radio" name="mo-auto-mode" value="NONE" checked />
             <div>
               <strong>Tidak ada (Manual)</strong>
-              <div class="mexc-field-help">Hanya pasang Entry, SL awal, &amp; TP 100% di MEXC.</div>
-            </div>
-          </label>
-          <label class="mexc-auto-radio" id="mo-radio-sl-bep-wrap">
-            <input type="radio" name="mo-auto-mode" value="SL_BEP_ONLY" id="mo-radio-sl-bep" />
-            <div>
-              <strong>Auto SL &rarr; BEP saja</strong>
-              <div id="mo-auto-bep-only-info" class="mexc-field-help">Tanpa Limit Partial TP di MEXC; saat harga sentuh target, Tracker otomatis geser SL ke BEP (+0.1% fee) untuk 100% posisi.</div>
+              <div class="mexc-field-help">Hanya pasang Entry, SL awal, &amp; TP 100% di MEXC — tahan sampai SL/TP.</div>
             </div>
           </label>
           <label class="mexc-auto-radio" id="mo-radio-tp50-bep-wrap">
             <input type="radio" name="mo-auto-mode" value="TP50_AND_BEP" id="mo-radio-tp50-bep" />
             <div>
               <strong>Auto Partial TP 50% (Limit di MEXC) + Auto SL &rarr; BEP</strong>
-              <div id="mo-auto-tp50-info" class="mexc-field-help">Saat posisi terisi, pasang Limit Close 50% di MEXC + otomatis geser SL sisa 50% ke BEP (+0.1% fee).</div>
+              <div id="mo-auto-tp50-info" class="mexc-field-help">Saat posisi terisi, pasang Limit Close 50% di 50% menuju TP + otomatis geser SL sisa 50% ke BEP (+0.1% fee).</div>
             </div>
           </label>
         </div>
@@ -2138,6 +2131,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261212d"></script>
+  <script src="/static/app.js?v=20261213c"></script>
 </body>
 </html>

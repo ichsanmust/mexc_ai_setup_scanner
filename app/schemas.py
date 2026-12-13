@@ -454,6 +454,7 @@ class ScannerSettingsOut(BaseModel):
     autopilot_auto_adapt_btc: bool = True
     autopilot_event_radar_enabled: bool = False
     quiet_market_mode_enabled: bool = False
+    quiet_market_preset: dict[str, Any] = Field(default_factory=dict)
     manual_ai_routing: bool = True
     autopilot_triage_model_id: str = ""
     event_radar_poll_seconds: int = 20
@@ -475,7 +476,6 @@ class ScannerSettingsOut(BaseModel):
     tracker_interval_seconds: int
     invalidation_check_enabled: bool = True
     invalidation_check_interval_seconds: int = 300
-    bep_suggest_tp_pct: int = 50
     active_strategies: list[str]
     min_24h_quote_volume: float
     max_24h_quote_volume: float = 0.0
@@ -494,6 +494,7 @@ class ScannerSettingsOut(BaseModel):
     btc_reversal_alert_ttl_minutes: int = 45
     btc_reversal_cooldown_minutes: int = 30
     btc_mover_auto_interval_minutes: int = 15
+    btc_radar_poll_seconds: int = 60
     btc_alignment_mode: Literal["OFF", "SOFT", "STRICT"] = "SOFT"
     btc_alignment_neutral_min_confidence: int = 85
     tp_max_rr: float = 2.0
@@ -549,7 +550,6 @@ class ScannerSettingsUpdate(BaseModel):
     tracker_interval_seconds: Optional[int] = Field(default=None, ge=15, le=3600)
     invalidation_check_enabled: Optional[bool] = None
     invalidation_check_interval_seconds: Optional[int] = Field(default=None, ge=30, le=3600)
-    bep_suggest_tp_pct: Optional[int] = Field(default=None, ge=0, le=95)
     active_strategies: Optional[list[str]] = None
     min_24h_quote_volume: Optional[float] = Field(default=None, ge=0.0)
     max_24h_quote_volume: Optional[float] = Field(default=None, ge=0.0)
@@ -568,6 +568,7 @@ class ScannerSettingsUpdate(BaseModel):
     btc_reversal_alert_ttl_minutes: Optional[int] = Field(default=None, ge=5, le=240)
     btc_reversal_cooldown_minutes: Optional[int] = Field(default=None, ge=5, le=240)
     btc_mover_auto_interval_minutes: Optional[int] = Field(default=None, ge=0, le=240)
+    btc_radar_poll_seconds: Optional[int] = Field(default=None, ge=15, le=300)
     btc_alignment_mode: Optional[Literal["OFF", "SOFT", "STRICT"]] = None
     btc_alignment_neutral_min_confidence: Optional[int] = Field(default=None, ge=0, le=100)
     tp_max_rr: Optional[float] = Field(default=None, ge=0.0, le=10.0)
@@ -774,9 +775,13 @@ class OrderExecuteRequest(OrderPreviewRequest):
         default=False,
         description="Legacy flag (setara auto_tp50_mode='TP50_AND_BEP').",
     )
-    auto_tp50_mode: Literal["NONE", "SL_BEP_ONLY", "TP50_AND_BEP"] = Field(
+    auto_tp50_mode: Literal["NONE", "TP50_AND_BEP"] = Field(
         default="NONE",
-        description="NONE=manual, SL_BEP_ONLY=auto SL->BEP tanpa Limit TP50, TP50_AND_BEP=Limit Close 50% + auto SL->BEP.",
+        description=(
+            "NONE=manual (SL & TP awal), TP50_AND_BEP=Limit Close 50% di 50% menuju TP + auto SL->BEP sisa posisi. "
+            "SL_BEP_ONLY dihapus untuk order baru (replay: SL->BEP tanpa partial menurunkan hasil); "
+            "order lama dengan mode itu tetap dipantau tracker."
+        ),
     )
 
 

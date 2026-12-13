@@ -750,8 +750,8 @@ async function loadHealthAndStatus() {
     apiRequest("/api/scanner/status"),
     loadScanRuns(),
   ]);
-  if (scannerStatus && scannerStatus.bep_suggest_tp_pct !== undefined) {
-    state.bepSuggestTpPct = scannerStatus.bep_suggest_tp_pct;
+  if (scannerStatus && scannerStatus.quiet_market_mode_enabled !== undefined) {
+    syncQuietModeIndicators(Boolean(scannerStatus.quiet_market_mode_enabled));
   }
   if (scannerStatus && scannerStatus.last_btc_reversal_alert) {
     showBtcReversalBanner(scannerStatus.last_btc_reversal_alert);
@@ -1321,6 +1321,7 @@ async function fetchAndRenderScanEvaluations(runId, { preserveFilter = false } =
       <div class="eval-metric"><span>Dianalisis AI</span><b>${r.ai_analyzed_count ?? "-"}</b></div>
       <div class="eval-metric"><span>Setup Masuk</span><b>${r.setups_created_count ?? "-"}</b></div>
     </div>
+    ${buildQuietModeRunHtml(cfg)}
     ${settingsHtml}
     ${setupNames ? `<div class="eval-summary-row"><strong>Setup Terbuat:</strong> ${escapeHtml(setupNames)}</div>` : ""}
     ${r.error_message ? `<div class="eval-summary-row text-red"><strong>Error:</strong> ${escapeHtml(r.error_message)}</div>` : ""}
@@ -2265,9 +2266,12 @@ function wireRecentChangesToggle() {
   });
 }
 
+// Titik 50% menuju TP: harga Partial TP opsi order manual & data netral `tp50_hit_at` (bukan saran SL→BEP).
+const TP50_TARGET_PCT = 50;
+
 function computeSetupTpMilestone(setup) {
   if (!setup) return null;
-  const pct = Number(setup.tp50_hit_pct ?? state.bepSuggestTpPct ?? 50);
+  const pct = Number(setup.tp50_hit_pct ?? TP50_TARGET_PCT);
   if (!Number.isFinite(pct) || pct <= 0) return null;
   if (setup.tp50_hit_price !== null && setup.tp50_hit_price !== undefined && Number(setup.tp50_hit_price) > 0) {
     return { pct, price: Number(setup.tp50_hit_price) };
@@ -2310,7 +2314,7 @@ function renderRecentChangesStrip(changes = []) {
         c.event === "TP_BEFORE_ENTRY" && c.to_status === "OPEN"
           ? "TP NO ENTRY"
           : c.event === "TP_50_REACHED"
-            ? "≥TP • Saran SL→BEP"
+            ? "≥50% TP"
             : c.to_status;
       const rel = formatRelativeTimeId(c.at);
       return `
@@ -2391,10 +2395,9 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
     data = await apiRequest(`/api/setups?${params.toString()}`);
   }
 
-  // Detect live status transitions & TP milestone (Saran SL->BEP) across refreshes or manual tracker runs
+  // Detect live status transitions across refreshes or manual tracker runs
   const liveTransitions = [];
   const liveNewSetups = [];
-  const liveTp50Alerts = [];
   const nextKnown = { ...state.knownSetupStatuses };
   const prevKnownTp50 = state.knownSetupTp50 || {};
   const nextKnownTp50 = { ...prevKnownTp50 };
@@ -2407,16 +2410,6 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
       // Setup baru masuk dari run scan (termasuk saat scan masih RUNNING): tandai sebagai baru.
       state.justChangedSetups[s.id] = { fromStatus: null, toStatus: s.status, atMs: Date.now(), isNew: true };
       liveNewSetups.push(`${s.symbol} ${s.decision}`);
-    }
-    if (
-      state.hasLoadedSetupsOnce &&
-      s.tp50_hit_at &&
-      !prevKnownTp50[s.id] &&
-      !s.sl_bep_price &&
-      ACTIVE_STATUS_SET.has(s.status)
-    ) {
-      const pctTxt = s.tp50_hit_pct || 50;
-      liveTp50Alerts.push(`${s.symbol} (≥${pctTxt}% TP)`);
     }
     nextKnown[s.id] = s.status;
     if (s.tp50_hit_at) nextKnownTp50[s.id] = s.tp50_hit_at;
@@ -2442,14 +2435,6 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
     showToast(`Perubahan status: ${preview}${extra}`);
     if (!silentSound) {
       playNotificationSound(resolveTransitionSoundKind(liveTransitions));
-    }
-  }
-  if (liveTp50Alerts.length) {
-    const preview = liveTp50Alerts.slice(0, 2).join(", ");
-    const extra = liveTp50Alerts.length > 2 ? ` (+${liveTp50Alerts.length - 2} lagi)` : "";
-    showToast(`Saran SL \u2192 BEP: ${preview}${extra}`);
-    if (!silentSound && !liveTransitions.length) {
-      playNotificationSound("tp");
     }
   }
   if (liveNewSetups.length) {
@@ -2518,10 +2503,7 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
       } else if (!rowAiMeta.isAiManaged && s.tp50_hit_at) {
         const pctLbl = s.tp50_hit_pct || 50;
         const hitTime = formatJakartaShortTime(s.tp50_hit_at);
-        const needsBep = !s.sl_bep_price && ACTIVE_STATUS_SET.has(s.status);
-        tp50Html = needsBep
-          ? `<div class="tp50-row-alert" title="Sudah mencapai ${pctLbl}% menuju TP pada ${escapeHtml(formatJakartaDateTime(s.tp50_hit_at))}. Disarankan pindahkan SL ke BEP."><span class="badge badge-tp50">&ge;${pctLbl}% TP &bull; Saran SL&rarr;BEP</span><span class="subtitle-sm">${escapeHtml(hitTime)}</span></div>`
-          : `<div class="tp50-row-alert" title="Pernah mencapai ${pctLbl}% menuju TP pada ${escapeHtml(formatJakartaDateTime(s.tp50_hit_at))}."><span class="badge badge-tp50-done">&ge;${pctLbl}% TP (${escapeHtml(hitTime)})</span></div>`;
+        tp50Html = `<div class="tp50-row-alert" title="Pernah mencapai ${pctLbl}% menuju TP pada ${escapeHtml(formatJakartaDateTime(s.tp50_hit_at))}."><span class="badge badge-tp50-done">&ge;${pctLbl}% TP (${escapeHtml(hitTime)})</span></div>`;
       }
       const meta = resolveSetupStrategyMeta(s);
       const holdHtml = meta.holdingPeriod
@@ -3754,31 +3736,17 @@ function selectSetup(setup) {
       const pctLbl = setup.tp50_hit_pct || 50;
       const pxStr = setup.tp50_hit_price ? ` (${fmtPrice(setup.tp50_hit_price)})` : "";
       const timeStr = formatJakartaDateTime(setup.tp50_hit_at);
-      const needsBep = !setup.sl_bep_price && ACTIVE_STATUS_SET.has(setup.status);
       bepBanner.classList.remove("hidden");
-      bepBanner.classList.toggle("is-done", !needsBep);
-      if (needsBep) {
-        bepBanner.innerHTML = `
-          <div class="bep-suggest-text">
-            <strong>Sudah pernah mencapai &ge;${pctLbl}% to TP${escapeHtml(pxStr)}</strong>
-            <span>Tercapai pada <b>${escapeHtml(timeStr)}</b> &bull; Saran tindakan: pindahkan Stop Loss ke BEP.</span>
-          </div>
-          <button type="button" id="btn-quick-move-bep" class="btn btn-primary btn-sm">Pindahkan SL ke BEP</button>
-        `;
-        document.getElementById("btn-quick-move-bep")?.addEventListener("click", () => {
-          openEditStatusModal(setup, "MOVE_SL_BEP");
-        });
-      } else {
-        const bepDoneTxt = setup.sl_bep_price
-          ? ` &bull; SL-BEP sudah terpasang (${fmtPrice(setup.sl_bep_price)})`
-          : "";
-        bepBanner.innerHTML = `
-          <div class="bep-suggest-text">
-            <strong>Pernah mencapai &ge;${pctLbl}% to TP${escapeHtml(pxStr)}</strong>
-            <span>Tercapai pada <b>${escapeHtml(timeStr)}</b>${escapeHtml(bepDoneTxt)}</span>
-          </div>
-        `;
-      }
+      bepBanner.classList.add("is-done");
+      const bepDoneTxt = setup.sl_bep_price
+        ? ` \u2022 SL-BEP terpasang (${fmtPrice(setup.sl_bep_price)})`
+        : "";
+      bepBanner.innerHTML = `
+        <div class="bep-suggest-text">
+          <strong>Pernah mencapai &ge;${pctLbl}% to TP${escapeHtml(pxStr)}</strong>
+          <span>Tercapai pada <b>${escapeHtml(timeStr)}</b>${escapeHtml(bepDoneTxt)}</span>
+        </div>
+      `;
     } else {
       bepBanner.classList.add("hidden");
       bepBanner.innerHTML = "";
@@ -5004,6 +4972,7 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   if (apHybridRadarEl) apHybridRadarEl.checked = Boolean(scannerCfg.autopilot_event_radar_enabled);
   const quietModeEl = document.getElementById("cfg-quiet-market-mode");
   if (quietModeEl) quietModeEl.checked = Boolean(scannerCfg.quiet_market_mode_enabled);
+  syncQuietModeIndicators(Boolean(scannerCfg.quiet_market_mode_enabled));
   const manualRoutingEl = document.getElementById("cfg-manual-ai-routing");
   if (manualRoutingEl) manualRoutingEl.checked = scannerCfg.manual_ai_routing !== false;
   state.selectedPairs = Array.isArray(scannerCfg.selected_pairs) ? [...scannerCfg.selected_pairs] : [];
@@ -5027,9 +4996,6 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
     invIntervalEl.value = scannerCfg.invalidation_check_interval_seconds ?? 300;
     invIntervalEl.disabled = invEnabledEl ? !invEnabledEl.checked : false;
   }
-  const bepPctEl = document.getElementById("cfg-bep-suggest-tp-pct");
-  state.bepSuggestTpPct = scannerCfg.bep_suggest_tp_pct ?? 50;
-  if (bepPctEl) bepPctEl.value = state.bepSuggestTpPct;
   document.getElementById("cfg-mexc-base-url").value = scannerCfg.mexc_base_url || "";
   document.getElementById("cfg-mexc-proxy-url").value = scannerCfg.mexc_proxy_url || "";
   document.getElementById("cfg-mexc-concurrency").value = scannerCfg.mexc_max_concurrency;
@@ -5096,6 +5062,8 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   if (btcThrEl) btcThrEl.value = scannerCfg.btc_reversal_pct_threshold ?? 1.5;
   const btcGateThrEl = document.getElementById("cfg-btc-reversal-gate-pct-threshold");
   if (btcGateThrEl) btcGateThrEl.value = scannerCfg.btc_reversal_gate_pct_threshold ?? 1.0;
+  const btcRadarPollEl = document.getElementById("cfg-btc-radar-poll-seconds");
+  if (btcRadarPollEl) btcRadarPollEl.value = scannerCfg.btc_radar_poll_seconds ?? 60;
   const btcMoverIntEl = document.getElementById("cfg-btc-mover-auto-interval");
   if (btcMoverIntEl) btcMoverIntEl.value = scannerCfg.btc_mover_auto_interval_minutes ?? 15;
   const btcAlertTtlEl = document.getElementById("cfg-btc-reversal-alert-ttl");
@@ -5151,7 +5119,157 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
     : "(belum diisi)";
 
   renderAIModelsTable();
+  renderQuietOverrideHints();
 }
+
+// Badge "Mode Market Sepi" di halaman depan (panel BTC Market Mover) mengikuti setting tersimpan.
+function syncQuietModeIndicators(enabled) {
+  document.getElementById("btc-mover-quiet-pill")?.classList.toggle("hidden", !enabled);
+}
+
+const QUIET_OVERRIDE_LABELS = {
+  auto_pair_min_volume: "Volume min pool",
+  min_atr_pct: "Min ATR%",
+  min_confidence: "Min confidence",
+  event_price_burst_pct: "Radar price burst",
+  event_oi_spike_pct: "Radar OI spike",
+  event_btc_shock_pct: "Radar BTC shock",
+  autopilot_pool_size: "Pool Stage-1",
+  autopilot_max_picks: "Maks kandidat",
+  active_strategies: "Strategi",
+};
+
+// Ringkasan Mode Market Sepi untuk satu scan run (dari settings_snapshot run tersebut).
+function buildQuietModeRunHtml(cfg) {
+  if (!cfg || !cfg.quiet_market_mode) return "";
+  const ov = cfg.quiet_market_overrides || {};
+  const fmtVal = (key, v) => {
+    if (Array.isArray(v)) return v.join(", ");
+    if (key === "auto_pair_min_volume") {
+      const n = Number(v);
+      return n >= 1e6 ? `$${(n / 1e6).toLocaleString("id-ID", { maximumFractionDigits: 2 })}Jt` : `$${(n / 1e3).toLocaleString("id-ID", { maximumFractionDigits: 0 })}rb`;
+    }
+    return Number(v).toLocaleString("id-ID", { maximumFractionDigits: 2 });
+  };
+  const items = Object.entries(ov).map(([key, val]) => {
+    const label = QUIET_OVERRIDE_LABELS[key] || key;
+    if (key === "active_strategies") {
+      const added = (val.to || []).filter((s) => !(val.from || []).includes(s));
+      return `<li>${escapeHtml(label)}: + ${escapeHtml(added.join(", ") || "-")}</li>`;
+    }
+    return `<li>${escapeHtml(label)}: ${escapeHtml(fmtVal(key, val.from))} &rarr; <b>${escapeHtml(fmtVal(key, val.to))}</b></li>`;
+  });
+  const listHtml = items.length
+    ? `<ul class="quiet-run-list">${items.join("")}</ul>`
+    : `<div class="subtitle-sm">Tidak ada nilai yang diganti (setting Anda sudah lebih longgar dari preset).</div>`;
+  return `<div class="eval-summary-row quiet-run-box"><span class="badge badge-quiet">&#127769; Mode Market Sepi</span> Scan ini memakai aturan longgar (juga range 24h min 0,5%, penalti ATR kecil/choppy Stage-1 off, R:R minimal &minus;0,2).${listHtml}</div>`;
+}
+
+// --- Mode Market Sepi: info nilai efektif per field (preset dari server, nilai user tidak ditimpa) ---
+const QUIET_HINT_FIELDS = [
+  { id: "cfg-auto-min-vol", key: "auto_pair_min_volume", dir: "down", money: true },
+  { id: "cfg-autopilot-pool-size", key: "autopilot_pool_size", dir: "up" },
+  { id: "cfg-autopilot-max-picks", key: "autopilot_max_picks", dir: "up" },
+  { id: "cfg-event-price-burst", key: "event_price_burst_pct", dir: "down", suffix: "%" },
+  { id: "cfg-event-oi-spike", key: "event_oi_spike_pct", dir: "down", suffix: "%" },
+  { id: "cfg-event-btc-shock", key: "event_btc_shock_pct", dir: "down", suffix: "%" },
+  { id: "cfg-min-atr", key: "min_atr_pct", dir: "down", suffix: "%" },
+  { id: "cfg-min-confidence", key: "min_confidence", dir: "down", suffix: "%" },
+];
+const QUIET_HINT_WATCH_IDS = new Set([
+  "cfg-quiet-market-mode",
+  "cfg-risk-profile",
+  ...QUIET_HINT_FIELDS.map((f) => f.id),
+]);
+
+function fmtQuietNum(val, field) {
+  if (field.money) {
+    const n = Number(val);
+    if (n >= 1e6) return `$${(n / 1e6).toLocaleString("id-ID", { maximumFractionDigits: 2 })} Juta`;
+    return `$${(n / 1e3).toLocaleString("id-ID", { maximumFractionDigits: 0 })} Ribu`;
+  }
+  return `${Number(val).toLocaleString("id-ID", { maximumFractionDigits: 2 })}${field.suffix || ""}`;
+}
+
+function quietHintEl(anchorId, hintId) {
+  let el = document.getElementById(hintId);
+  if (el) return el;
+  const anchor = document.getElementById(anchorId);
+  if (!anchor) return null;
+  el = document.createElement("small");
+  el.id = hintId;
+  el.className = "quiet-override-hint hidden";
+  // Taruh setelah hint angka bawaan (mis. "$2 Juta USDT") bila ada, agar urutan rapi.
+  const after = document.getElementById(`${anchorId}-hint`) || anchor;
+  after.insertAdjacentElement("afterend", el);
+  return el;
+}
+
+function renderQuietOverrideHints() {
+  const on = Boolean(document.getElementById("cfg-quiet-market-mode")?.checked);
+  const preset = (state.scannerSettings && state.scannerSettings.quiet_market_preset) || {};
+  const down = preset.loosen_down || {};
+  const up = preset.loosen_up || {};
+
+  QUIET_HINT_FIELDS.forEach((f) => {
+    const el = quietHintEl(f.id, `${f.id}-quiet-hint`);
+    if (!el) return;
+    const presetVal = f.dir === "down" ? down[f.key] : up[f.key];
+    if (!on || presetVal === undefined) {
+      el.classList.add("hidden");
+      return;
+    }
+    const raw = document.getElementById(f.id)?.value;
+    const userVal = f.money ? parseGroupedInt(raw, 0) : Number(String(raw ?? "").replace(",", "."));
+    if (!Number.isFinite(userVal)) {
+      el.classList.add("hidden");
+      return;
+    }
+    const eff = f.dir === "down" ? Math.min(userVal, presetVal) : Math.max(userVal, presetVal);
+    let extra = "";
+    if (f.id === "cfg-auto-min-vol" && preset.auto_min_range_pct !== undefined) {
+      extra = ` &bull; range 24h min ${fmtQuietNum(preset.auto_min_range_pct, { suffix: "%" })} (normal 1,5%)`;
+    }
+    el.innerHTML =
+      eff !== userVal
+        ? `&#127769; Mode Sepi aktif: dipakai <strong>${fmtQuietNum(eff, f)}</strong> (setting Anda ${fmtQuietNum(userVal, f)} tetap tersimpan)${extra}`
+        : `&#127769; Mode Sepi aktif: tetap <strong>${fmtQuietNum(userVal, f)}</strong> (setting Anda sudah lebih longgar dari preset ${fmtQuietNum(presetVal, f)})${extra}`;
+    el.classList.remove("hidden");
+  });
+
+  const riskEl = quietHintEl("cfg-risk-profile", "cfg-risk-profile-quiet-hint");
+  if (riskEl) {
+    const relax = Number(preset.min_rr_relax ?? 0);
+    if (!on || !relax) {
+      riskEl.classList.add("hidden");
+    } else {
+      const profile = document.getElementById("cfg-risk-profile")?.value || "CONSERVATIVE";
+      const profRelax = { CONSERVATIVE: 0, MODERATE: 0.2, AGGRESSIVE: 0.3 }[profile] ?? 0;
+      const total = (profRelax + relax).toLocaleString("id-ID", { maximumFractionDigits: 1 });
+      const floor = Number(preset.min_rr_floor ?? 1.3).toLocaleString("id-ID", { maximumFractionDigits: 1 });
+      riskEl.innerHTML = `&#127769; Mode Sepi aktif: R:R minimal tiap strategi dikurangi <strong>${relax.toLocaleString("id-ID")}</strong> lagi (total <strong>&minus;${total}</strong> dengan profil ini, paling rendah ${floor}). Profil tersimpan tidak berubah.`;
+      riskEl.classList.remove("hidden");
+    }
+  }
+
+  const stratEl = quietHintEl("cfg-strategy-list", "cfg-strategy-list-quiet-hint");
+  if (stratEl) {
+    const extraStrats = Array.isArray(preset.router_strategies) ? preset.router_strategies : [];
+    if (!on || !extraStrats.length) {
+      stratEl.classList.add("hidden");
+    } else {
+      stratEl.innerHTML = `&#127769; Mode Sepi aktif: <strong>${extraStrats.map(escapeHtml).join(", ")}</strong> ikut di-scan &amp; dirouting walau tidak dicentang / router OFF. Centang strategi Anda tidak berubah.`;
+      stratEl.classList.remove("hidden");
+    }
+  }
+}
+
+document.addEventListener("input", (ev) => {
+  if (ev.target && QUIET_HINT_WATCH_IDS.has(ev.target.id)) renderQuietOverrideHints();
+});
+document.addEventListener("change", (ev) => {
+  if (ev.target && QUIET_HINT_WATCH_IDS.has(ev.target.id)) renderQuietOverrideHints();
+});
 
 function isFreeModel(m) {
   const mid = (m.model_id || "").toLowerCase();
@@ -5673,7 +5791,6 @@ async function saveScannerSettings() {
     tracker_interval_seconds: parseNumField("cfg-tracker-interval"),
     invalidation_check_enabled: document.getElementById("cfg-invalidation-check-enabled")?.checked ?? true,
     invalidation_check_interval_seconds: parseNumField("cfg-invalidation-check-interval"),
-    bep_suggest_tp_pct: parseNumField("cfg-bep-suggest-tp-pct"),
     pair_selection_mode: pairSelectionMode,
     selected_pairs: state.selectedPairs,
     auto_pair_min_volume: parseGroupedInt(document.getElementById("cfg-auto-min-vol")?.value, 2000000),
@@ -5728,6 +5845,7 @@ async function saveScannerSettings() {
     btc_reversal_alert_ttl_minutes: parseNumField("cfg-btc-reversal-alert-ttl"),
     btc_reversal_cooldown_minutes: parseNumField("cfg-btc-reversal-cooldown"),
     btc_mover_auto_interval_minutes: parseNumField("cfg-btc-mover-auto-interval"),
+    btc_radar_poll_seconds: parseNumField("cfg-btc-radar-poll-seconds"),
     min_atr_pct: parseNumField("cfg-min-atr"),
     max_atr_pct: parseNumField("cfg-max-atr"),
   };
@@ -5757,7 +5875,6 @@ async function saveScannerSettings() {
       body: JSON.stringify(payload),
     });
     state.scannerSettings = saved;
-    state.bepSuggestTpPct = saved.bep_suggest_tp_pct ?? 50;
     syncMexcCredentialFieldsUI(saved);
     syncTelegramFieldsUI(saved);
     loadMexcAccountStatus();
@@ -6204,7 +6321,7 @@ function wireEvents() {
     const qcTpMs = computeSetupTpMilestone(s);
     if (qcTp50Row && qcTp50Val) {
       if (qcTpMs) {
-        if (qcTp50Label) qcTp50Label.textContent = `TP ${qcTpMs.pct}% (Saran SL→BEP)`;
+        if (qcTp50Label) qcTp50Label.textContent = `TP ${qcTpMs.pct}%`;
         qcTp50Val.textContent = fmtPrice(qcTpMs.price);
         qcTp50Row.classList.remove("hidden");
       } else {
@@ -9027,26 +9144,27 @@ async function refreshMexcOrderPreview(force = false) {
     }
 
     const pctLblEl = document.getElementById("mo-auto-pct-label");
-    const bepOnlyInfo = document.getElementById("mo-auto-bep-only-info");
     const tp50Info = document.getElementById("mo-auto-tp50-info");
     const tp50Radio = document.getElementById("mo-radio-tp50-bep");
     const tp50Wrap = document.getElementById("mo-radio-tp50-bep-wrap");
     if (p) {
-      const pct = Number(state.bepSuggestTpPct || 50) || 50;
+      const pct = TP50_TARGET_PCT;
       const tp50Px = p.exec_entry_price + (p.take_profit - p.exec_entry_price) * (pct / 100);
+      const riskDist = Math.abs(Number(p.exec_entry_price) - Number(p.stop_loss));
+      const fullRr = riskDist > 0 ? Math.abs(Number(p.take_profit) - Number(p.exec_entry_price)) / riskDist : null;
+      const fmtR = (v) => `${v >= 0 ? "+" : ""}${v.toLocaleString("id-ID", { maximumFractionDigits: 2 })}R`;
+      const rrHint = fullRr
+        ? `<br>Partial di <strong>${fmtR(fullRr * pct / 100)}</strong> &bull; kena TP: <strong>${fmtR(0.5 * fullRr * pct / 100 + 0.5 * fullRr)}</strong> (tanpa partial ${fmtR(fullRr)}) &bull; berbalik setelah partial: <strong>${fmtR(0.5 * fullRr * pct / 100)}</strong> (tanpa partial &minus;1R)`
+        : "";
       const halfVol = Math.floor(Number(p.vol || 0) / 2);
       const canSplit = halfVol >= Number(p.min_vol || 1) && halfVol < Number(p.vol || 0);
-      if (pctLblEl) pctLblEl.textContent = `TP ${pct}%`;
-      if (bepOnlyInfo) {
-        bepOnlyInfo.innerHTML =
-          `Target TP ${pct}%: <strong>${fmtPrice(tp50Px)}</strong> &bull; Tanpa Limit Partial TP di MEXC; Tracker geser SL ke BEP (+0.1% fee) untuk 100% posisi.`;
-      }
+      if (pctLblEl) pctLblEl.textContent = `(Partial di ${pct}% menuju TP)`;
       if (tp50Info) {
         if (canSplit) {
           if (tp50Radio) tp50Radio.disabled = false;
           if (tp50Wrap) tp50Wrap.classList.remove("is-disabled");
           tp50Info.innerHTML =
-            `Target TP ${pct}%: <strong>${fmtPrice(tp50Px)}</strong> &bull; Pasang Limit Close <strong>${halfVol} kontrak</strong> (50%) di MEXC + geser SL sisa 50% ke BEP (+0.1% fee).`;
+            `Target ${pct}% menuju TP: <strong>${fmtPrice(tp50Px)}</strong> &bull; Pasang Limit Close <strong>${halfVol} kontrak</strong> (50%) di MEXC + geser SL sisa 50% ke BEP (+0.1% fee).${rrHint}`;
         } else {
           if (tp50Radio) {
             if (tp50Radio.checked) {
@@ -9057,7 +9175,7 @@ async function refreshMexcOrderPreview(force = false) {
           }
           if (tp50Wrap) tp50Wrap.classList.add("is-disabled");
           tp50Info.innerHTML =
-            `Tidak tersedia karena ukuran hanya <strong>${Number(p.vol || 0)} kontrak</strong> (minimal 2 kontrak; gunakan opsi <strong>Auto SL &rarr; BEP saja</strong>).`;
+            `Tidak tersedia karena ukuran hanya <strong>${Number(p.vol || 0)} kontrak</strong> (minimal 2 kontrak). Order dikirim dengan SL &amp; TP awal saja.`;
         }
       }
     }

@@ -300,7 +300,8 @@ def test_market_order_with_auto_tp50_bep_places_limit_close_50pct_on_mexc(api_cl
     assert submitted_calls[1]["vol"] == float(int(data["vol"] // 2))
 
 
-def test_market_order_with_sl_bep_only_does_not_place_limit_close_on_mexc(api_client, db_session, monkeypatch):
+def test_tp50_limit_failure_disables_auto_bep_instead_of_moving_full_position(api_client, db_session, monkeypatch):
+    """Tanpa Limit Partial TP, SL tidak boleh digeser ke BEP untuk 100% posisi (aksi yang ditolak replay)."""
     db, _, _ = db_session
     setup = _create_setup(db, status="ENTRY_HIT")
     _patch_common_mexc(monkeypatch, db=db, last_price=60050.0)
@@ -309,7 +310,9 @@ def test_market_order_with_sl_bep_only_does_not_place_limit_close_on_mexc(api_cl
 
     async def fake_submit(self, **kwargs):
         submitted_calls.append(kwargs)
-        return "main_order_sl_bep_only"
+        if len(submitted_calls) == 1:
+            return "main_order_1"
+        raise RuntimeError("limit rejected")
 
     async def fake_get_order(self, order_id):
         return {"orderId": order_id, "state": 3, "dealAvgPrice": 60050.0}
@@ -325,14 +328,41 @@ def test_market_order_with_sl_bep_only_does_not_place_limit_close_on_mexc(api_cl
             "leverage": 10,
             "order_type": "AUTO",
             "confirm_execute": True,
-            "auto_tp50_mode": "SL_BEP_ONLY",
+            "auto_tp50_mode": "TP50_AND_BEP",
         },
     )
     assert resp.status_code == 200, resp.text
     data = resp.json()
-    assert data["auto_tp50_mode"] == "SL_BEP_ONLY"
-    assert data["auto_tp50_bep"] is True
-    assert data["tp50_order_id"] is None
-    assert data["tp50_target_price"] == pytest.approx(61025.0)
-    # Only the main MARKET order was submitted; NO Limit Close 50% order!
-    assert len(submitted_calls) == 1
+    assert data["auto_tp50_mode"] == "NONE"
+    assert data["auto_tp50_bep"] is False
+    assert data["tp50_target_price"] is None
+    assert len(submitted_calls) == 2
+
+
+def test_sl_bep_only_mode_is_rejected_for_new_orders(api_client, db_session, monkeypatch):
+    """Opsi "Auto SL→BEP saja" dihapus: replay menunjukkan SL→BEP tanpa partial menurunkan hasil."""
+    db, _, _ = db_session
+    setup = _create_setup(db, status="ENTRY_HIT")
+    _patch_common_mexc(monkeypatch, db=db, last_price=60050.0)
+
+    submitted_calls: list[dict] = []
+
+    async def fake_submit(self, **kwargs):
+        submitted_calls.append(kwargs)
+        return "main_order_sl_bep_only"
+
+    monkeypatch.setattr(MexcPrivateClient, "submit_order", fake_submit)
+
+    resp = api_client.post(
+        f"/api/setups/{setup.id}/order",
+        json={
+            "sizing_mode": "RISK_USDT",
+            "amount_usdt": 10.0,
+            "leverage": 10,
+            "order_type": "AUTO",
+            "confirm_execute": True,
+            "auto_tp50_mode": "SL_BEP_ONLY",
+        },
+    )
+    assert resp.status_code == 422, resp.text
+    assert submitted_calls == []

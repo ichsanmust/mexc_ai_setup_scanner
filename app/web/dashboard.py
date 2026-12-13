@@ -51,10 +51,21 @@ from ..core.order_sizing import (
     round_price_to_step,
 )
 from ..core.pipeline import scan_pipeline
-from ..core.runtime_settings import is_event_radar_active, parse_selected_pairs, resolve_runtime_settings
+from ..core.runtime_settings import (
+    is_event_radar_active,
+    parse_selected_pairs,
+    quiet_market_preset_info,
+    resolve_runtime_settings,
+)
 from ..core.secrets_crypto import encrypt_secret
 from ..core.telegram_notifier import notify_btc_reversal, notify_mexc_position_closed, test_telegram_connection
-from ..core.tracker import check_open_setups, compute_mexc_position_pnl, ensure_created_history, tracker_sync_lock
+from ..core.tracker import (
+    TP50_TARGET_PCT,
+    check_open_setups,
+    compute_mexc_position_pnl,
+    ensure_created_history,
+    tracker_sync_lock,
+)
 from ..database import Base, SessionLocal, engine, get_db
 from ..models import AIModel, AppSetting, OrderExecution, ScanEvaluation, ScanRun, Strategy, TradeSetup, User, utcnow
 from ..scanner.features import compute_indicators_df, summarize_timeframe
@@ -300,10 +311,20 @@ def get_active_btc_reversal_alert(max_age_seconds: float = BTC_REVERSAL_ALERT_TT
     return _last_btc_reversal_alert
 
 
+def btc_radar_poll_interval(rt_cfg: Optional[dict[str, Any]]) -> int:
+    """Interval loop BTC Radar (detik) dari setting `btc_radar_poll_seconds`, dijepit 15-300 (default 60)."""
+    try:
+        val = int((rt_cfg or {}).get("btc_radar_poll_seconds") or 60)
+    except (TypeError, ValueError):
+        val = 60
+    return max(15, min(300, val))
+
+
 async def _btc_radar_and_mover_loop() -> None:
     """Hybrid background loop: periodic BTC Market Mover refresh + 24/7 BTC Intraday Reversal Radar (0 LLM tokens)."""
     global _last_btc_reversal_alert, _last_btc_reversal_alert_mono, _last_btc_reversal_dir
     last_mover_scan_mono = 0.0
+    rt_cfg: dict[str, Any] = {}
     await asyncio.sleep(15)
     while True:
         try:
@@ -470,8 +491,9 @@ async def _btc_radar_and_mover_loop() -> None:
                     emit_agent_event("btc_radar", "IDLE", "Standby", symbol="", log_event=False)
         except Exception:
             pass
-        agent_hub.set_next_run("btc_radar", iso_in_seconds(60))
-        await asyncio.sleep(60)
+        poll_s = btc_radar_poll_interval(rt_cfg)
+        agent_hub.set_next_run("btc_radar", iso_in_seconds(poll_s))
+        await asyncio.sleep(poll_s)
 
 
 async def _scheduler_scan_loop() -> None:
@@ -694,6 +716,7 @@ def _build_scanner_settings_out(db: Session) -> ScannerSettingsOut:
         has_mexc_api_secret=bool(api_secret),
         telegram_bot_token_masked=_mask_api_key(tg_token),
         has_telegram_bot_token=bool(tg_token),
+        quiet_market_preset=quiet_market_preset_info(),
     )
 
 
@@ -1349,6 +1372,7 @@ def get_scanner_status(db: Session = Depends(get_db)):
         "auto_scan_enabled": rt_cfg["auto_scan_enabled"],
         "scan_mode": rt_cfg["scan_mode"],
         "pair_selection_mode": rt_cfg.get("pair_selection_mode", "AI_AUTOPILOT"),
+        "quiet_market_mode_enabled": bool(rt_cfg.get("quiet_market_mode_enabled")),
         "event_radar": event_radar.get_status(active=is_event_radar_active(rt_cfg)),
         "scan_interval_minutes": rt_cfg["scan_interval_minutes"],
         "top_n_pairs": rt_cfg["top_n_pairs"],
@@ -1357,7 +1381,6 @@ def get_scanner_status(db: Session = Depends(get_db)):
         "mexc_private_ws_connected": mexc_private_ws_client.is_connected,
         "invalidation_check_enabled": rt_cfg["invalidation_check_enabled"],
         "invalidation_check_interval_seconds": rt_cfg["invalidation_check_interval_seconds"],
-        "bep_suggest_tp_pct": rt_cfg["bep_suggest_tp_pct"],
         "last_btc_reversal_alert": get_active_btc_reversal_alert(
             max_age_seconds=float(rt_cfg.get("btc_reversal_alert_ttl_minutes", 45)) * 60.0
         ),
@@ -1672,8 +1695,6 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
             "invalidation_check_interval_seconds",
             str(body.invalidation_check_interval_seconds),
         )
-    if body.bep_suggest_tp_pct is not None:
-        _upsert_setting(db, "bep_suggest_tp_pct", str(body.bep_suggest_tp_pct))
     if body.active_strategies is not None:
         selected_upper = [s.strip().upper() for s in body.active_strategies if s.strip()]
         if not selected_upper:
@@ -1747,6 +1768,8 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
         _upsert_setting(db, "btc_reversal_cooldown_minutes", str(body.btc_reversal_cooldown_minutes))
     if body.btc_mover_auto_interval_minutes is not None:
         _upsert_setting(db, "btc_mover_auto_interval_minutes", str(body.btc_mover_auto_interval_minutes))
+    if body.btc_radar_poll_seconds is not None:
+        _upsert_setting(db, "btc_radar_poll_seconds", str(body.btc_radar_poll_seconds))
     if body.btc_alignment_mode is not None:
         _upsert_setting(db, "btc_alignment_mode", body.btc_alignment_mode)
     if body.btc_alignment_neutral_min_confidence is not None:
@@ -2257,22 +2280,9 @@ async def execute_setup_order(
                 requested_mode = "TP50_AND_BEP"
 
             effective_auto_mode = "NONE"
-            bep_pct = int(rt_cfg.get("bep_suggest_tp_pct") or 50)
-            target_pct = bep_pct if bep_pct > 0 else 50
+            target_pct = TP50_TARGET_PCT  # Partial TP selalu di 50% menuju TP (setting Saran SL→BEP dihapus)
 
-            if requested_mode == "SL_BEP_ONLY":
-                effective_auto_mode = "SL_BEP_ONLY"
-                tp50_target_px = compute_tp50_price(
-                    eff_fill_px,
-                    preview.take_profit,
-                    preview.price_unit,
-                    tp_pct=target_pct,
-                )
-                if is_filled:
-                    tp50_note = (
-                        f"Auto SL→BEP aktif (tanpa Limit Partial TP) — target TP {target_pct}% @ {tp50_target_px:g}"
-                    )
-            elif requested_mode == "TP50_AND_BEP":
+            if requested_mode == "TP50_AND_BEP":
                 close_vol = compute_partial_close_vol(preview.vol, preview.vol_unit, preview.min_vol)
                 if close_vol > 0:
                     effective_auto_mode = "TP50_AND_BEP"
@@ -2306,7 +2316,13 @@ async def execute_setup_order(
                             )
                         except Exception as tp50_exc:
                             log.warning("Failed to place Auto TP 50%% limit order for %s: %s", setup.symbol, tp50_exc)
-                            tp50_note = f"Gagal pasang Limit Partial TP 50% di MEXC ({tp50_exc}); Auto SL→BEP tetap aktif."
+                            # Tanpa partial, SL tidak digeser ke BEP (replay: SL→BEP saja menurunkan hasil).
+                            effective_auto_mode = "NONE"
+                            tp50_target_px = None
+                            tp50_note = (
+                                f"Gagal pasang Limit Partial TP 50% di MEXC ({tp50_exc}); "
+                                "otomatisasi dibatalkan, SL awal tetap."
+                            )
 
             effective_auto_tp50_bep = effective_auto_mode != "NONE"
 
@@ -2372,13 +2388,9 @@ async def execute_setup_order(
                     )
             else:
                 auto_lbl = (
-                    f" • Auto SL→BEP aktif (target {tp50_target_px:g})"
-                    if effective_auto_mode == "SL_BEP_ONLY" and tp50_target_px
-                    else (
-                        f" • Auto TP50+BEP aktif (target {tp50_target_px:g})"
-                        if effective_auto_mode == "TP50_AND_BEP" and tp50_target_px
-                        else ""
-                    )
+                    f" • Auto TP50+BEP aktif (target {tp50_target_px:g})"
+                    if effective_auto_mode == "TP50_AND_BEP" and tp50_target_px
+                    else ""
                 )
                 hist.append(
                     {
