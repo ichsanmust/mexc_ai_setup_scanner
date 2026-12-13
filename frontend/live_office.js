@@ -81,6 +81,61 @@ let live3dPromise = null;
 const LIVE_VIEWS = ["pipeline", "office", "office3d"];
 const L3D_QUALITY_KEY = "mexc_live3d_quality";
 
+function is3dFullscreen() {
+  const host = document.getElementById("office3dHost");
+  const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+  return Boolean(host && (fsEl === host || host.classList.contains("is-pseudo-fs")));
+}
+
+function sync3dFullscreenButton() {
+  const btn = document.getElementById("btn3dFullscreen");
+  if (!btn) return;
+  const on = is3dFullscreen();
+  btn.setAttribute("aria-pressed", String(on));
+  btn.setAttribute("aria-label", on ? "Keluar layar penuh" : "Layar penuh");
+  btn.title = on ? "Keluar layar penuh (Esc)" : "Layar penuh (F) · Esc untuk keluar";
+  btn.querySelector("use")?.setAttribute("href", on ? "#i-shrink" : "#i-expand");
+}
+
+// Fullscreen API bila tersedia; jika tidak (iPhone Safari), kanvas dibentangkan menutupi layar lewat CSS.
+async function toggle3dFullscreen(force) {
+  const host = document.getElementById("office3dHost");
+  if (!host) return;
+  const want = typeof force === "boolean" ? force : !is3dFullscreen();
+  const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+  if (want) {
+    const req = host.requestFullscreen || host.webkitRequestFullscreen;
+    let ok = false;
+    if (req) {
+      try {
+        // Beberapa browser tertanam tidak pernah menyelesaikan permintaan ini; batasi 800 ms lalu pakai fallback.
+        const res = req.call(host);
+        await Promise.race([Promise.resolve(res), new Promise((r) => setTimeout(r, 800))]);
+        ok = (document.fullscreenElement || document.webkitFullscreenElement) === host;
+      } catch (_) {
+        ok = false;
+      }
+    }
+    if (!ok) {
+      host.classList.add("is-pseudo-fs");
+      document.documentElement.classList.add("l3d-noscroll");
+    }
+  } else {
+    if (fsEl) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      try {
+        await exit?.call(document);
+      } catch (_) {
+        /* sudah keluar */
+      }
+    }
+    host.classList.remove("is-pseudo-fs");
+    document.documentElement.classList.remove("l3d-noscroll");
+  }
+  sync3dFullscreenButton();
+  live3d?.refresh();
+}
+
 function render3dQualityButton(q, auto) {
   const btn = document.getElementById("btn3dQuality");
   if (btn) {
@@ -896,6 +951,7 @@ function pipeSpawnPacket(fromId, toId, label, state) {
 function setView(view) {
   const v = LIVE_VIEWS.includes(view) ? view : "pipeline";
   officeState.view = v;
+  if (v !== "office3d" && is3dFullscreen()) toggle3dFullscreen(false);
   localStorage.setItem(VIEW_STORAGE_KEY, v);
   document.querySelectorAll(".office-view-toggle [data-view]").forEach((b) => {
     b.setAttribute("aria-selected", String(b.getAttribute("data-view") === v));
@@ -1159,6 +1215,22 @@ document.addEventListener("DOMContentLoaded", async () => {
     const q = live3d.setQuality(live3d.getQuality() === "eco" ? "high" : "eco");
     localStorage.setItem(L3D_QUALITY_KEY, q);
     render3dQualityButton(q, false);
+  });
+
+  // Layar penuh Kantor 3D: tombol, tombol F, Esc untuk keluar.
+  document.getElementById("btn3dFullscreen")?.addEventListener("click", () => toggle3dFullscreen());
+  document.addEventListener("fullscreenchange", sync3dFullscreenButton);
+  document.addEventListener("webkitfullscreenchange", sync3dFullscreenButton);
+  document.addEventListener("keydown", (e) => {
+    if (officeState.view !== "office3d" || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = (e.target?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+    if (e.key === "f" || e.key === "F") {
+      e.preventDefault();
+      toggle3dFullscreen();
+    } else if (e.key === "Escape" && document.getElementById("office3dHost")?.classList.contains("is-pseudo-fs")) {
+      toggle3dFullscreen(false);
+    }
   });
 
   // Pemilih tampilan Pipeline / Kantor / Kantor 3D (diingat di browser)

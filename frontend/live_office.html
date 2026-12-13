@@ -104,6 +104,12 @@
     .l3d-loading { position: absolute; inset: 0; display: grid; place-items: center; z-index: 2; color: var(--ui-muted); font-size: var(--ui-fs-sm); }
     .l3d-loading.is-error { color: var(--ui-danger-fg, #f87171); padding: 24px; text-align: center; }
     .l3d-host.is-engaged { border-color: color-mix(in srgb, var(--ui-accent) 45%, var(--ui-border)); }
+    /* Layar penuh: Fullscreen API (laptop/Android) atau fallback CSS (iPhone Safari tidak mendukung fullscreen elemen). */
+    .l3d-host:fullscreen, .l3d-host.is-pseudo-fs { aspect-ratio: auto; width: 100vw; height: 100vh; max-height: none; min-height: 0; border: 0; border-radius: 0; }
+    .l3d-host.is-pseudo-fs { position: fixed; inset: 0; z-index: 1000; height: 100dvh; }
+    html.l3d-noscroll, html.l3d-noscroll body { overflow: hidden; }
+    .l3d-host:fullscreen .l3d-toolbar, .l3d-host.is-pseudo-fs .l3d-toolbar { top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
+    .l3d-host:fullscreen .l3d-tag, .l3d-host.is-pseudo-fs .l3d-tag { font-size: 12px; }
     .l3d-note { margin: 8px 0 0; font-size: var(--ui-fs-xs); color: var(--ui-warn-fg); }
     .l3d-hint { margin: 8px 0 0; font-size: var(--ui-fs-xs); color: var(--ui-muted); }
     .l3d-anchor { --st: #64748b; position: relative; width: 0; height: 0; }
@@ -276,6 +282,8 @@
     <symbol id="i-bot" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 4v4"/><circle cx="12" cy="3.5" r="0.8"/><path d="M9.5 13h.01M14.5 13h.01"/><path d="M9.5 16.2h5"/></symbol>
     <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V5.5A1.5 1.5 0 0 0 17.5 4h-12A2.5 2.5 0 0 0 3 6.5v11A2.5 2.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/><path d="M21 9.5h-5a2.5 2.5 0 0 0 0 5h5z"/></symbol>
     <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+    <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5.5v13l11-6.5z"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 20v-4h-4"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
@@ -382,6 +390,7 @@
             <button type="button" class="ui-btn ui-btn-sm" id="btn3dRotate" aria-pressed="false" title="Kamera berputar pelan mengelilingi kantor">Putar otomatis</button>
             <button type="button" class="ui-btn ui-btn-sm" id="btn3dReset" title="Kembalikan sudut kamera awal">Reset kamera</button>
             <button type="button" class="ui-btn ui-btn-sm" id="btn3dQuality">Kualitas: Tinggi</button>
+            <button type="button" class="ui-btn ui-btn-sm ui-btn-icon" id="btn3dFullscreen" aria-pressed="false" aria-label="Layar penuh" title="Layar penuh (F) · Esc untuk keluar"><svg class="ui-icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
           </div>
           <div class="l3d-loading" id="office3dLoading">Memuat kantor 3D…</div>
         </div>
@@ -415,6 +424,6 @@
     </section>
   </main>
 
-  <script src="/static/live_office.js?v=20261213-live27"></script>
+  <script src="/static/live_office.js?v=20261213-live29"></script>
 </body>
 </html>
