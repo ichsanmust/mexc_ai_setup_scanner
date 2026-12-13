@@ -17,6 +17,9 @@
   const FY = 420; // lebar lantai (sumbu y, ke kiri-bawah) — lebih dalam agar baris depan tidak tertutup label baris belakang
   const WALL = 112;
 
+  const UI_FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  const UI_MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+
   const P = (x, y, z = 0) => [OX + (x - y) * KX, OY + (x + y) * KY - z];
 
   // Posisi meja tiap agen (koordinat lantai). Orang duduk di belakang meja (y lebih kecil) menghadap penonton.
@@ -229,7 +232,7 @@
     // Karpet zona + label di lantai
     ZONES.forEach((zn) => {
       floorRect(c, zn.x0, zn.y0, zn.x1, zn.y1, `rgba(${zn.tint},${k.rugA})`, `rgba(${zn.tint},${k.rugLine})`);
-      floorText(c, dpr, zn.label, zn.x0 + 8, zn.y0 + 16, "bold 12px ui-monospace, Menlo, monospace", k.label);
+      floorText(c, dpr, zn.label, zn.x0 + 8, zn.y0 + 16, `bold 12px ${UI_MONO}`, k.label);
     });
 
     // Malam / senja: kantor menyalakan lampu → kolam cahaya hangat di lantai tiap area,
@@ -318,7 +321,7 @@
     c.lineTo(r2x, r2y);
     c.stroke();
     c.restore();
-    backWallText(c, dpr, "SETUP PIPELINE", 404, 52, "bold 8px ui-monospace, Menlo, monospace", "#64748b");
+    backWallText(c, dpr, "SETUP PIPELINE", 404, 52, `bold 8px ${UI_MONO}`, "#64748b");
     [[536, 600], [606, 670], [676, 740]].forEach(([x0, x1]) => backWallRect(c, x0, x1, 46, 94, "#0b1120", k.monEdge, 2));
 
     // Dekorasi lantai (diletakkan di area yang tidak menutupi meja agen)
@@ -391,6 +394,9 @@
   }
 
   let killSwitchOn = false;
+  // Skala teks: canvas di tablet/HP tampil < 1100px CSS, jadi teks diperbesar (maks 1,25×) agar tetap terbaca.
+  let textScale = 1;
+  const fs = (px) => `${(px * textScale).toFixed(1)}px`;
 
   // Pose orang mengikuti status agen; saat IDLE bergiliran minum kopi / meregangkan badan / santai.
   function poseFor(id, st, t) {
@@ -531,7 +537,7 @@
     c.arc(bx, by, 8, 0, Math.PI * 2);
     c.fill();
     c.fillStyle = "#ffffff";
-    c.font = "bold 10px Inter, -apple-system, sans-serif";
+    c.font = `bold 10px ${UI_FONT}`;
     c.textAlign = "center";
     c.fillText(n > 99 ? "99+" : String(n), bx, by + 3.5);
     c.textAlign = "left";
@@ -609,7 +615,7 @@
         box(c, x + 60, y + 2, 38, 2, 10, 6, "#ef4444", "#b91c1c", "#dc2626");
       } else {
         const [tx, ty] = P(x + 51, y + 12, 20);
-        c.font = "bold 7px ui-monospace, Menlo, monospace";
+        c.font = `bold 7px ${UI_MONO}`;
         c.fillStyle = "#f8fafc";
         c.textAlign = "center";
         c.fillText("TUTUP", tx, ty);
@@ -653,16 +659,17 @@
     const stColor = STATE_COLORS[st] || "#64748b";
     const [nx, ny] = P(x, y + 30, 0);
     c.textAlign = "center";
-    c.font = "bold 10px Inter, -apple-system, sans-serif";
+    c.font = `650 ${fs(10)} ${UI_FONT}`;
     c.fillStyle = k.text;
-    c.fillText(ag.name || desk.name, nx, ny + 12);
+    c.fillText(ag.name || desk.name, nx, ny + 12 * textScale);
     const cd = fmtCountdown(ag.next_run_at);
     const chip = st === "IDLE" && cd ? `⏱ ${cd}` : st;
-    c.font = "bold 8.5px ui-monospace, Menlo, monospace";
-    const w = Math.max(40, c.measureText(chip).width + 12);
-    pill(c, nx - w / 2, ny + 16, w, 13, 6.5, k.plate, st === "IDLE" && cd ? (dark ? "#38bdf8" : "#0284c7") : stColor);
+    c.font = `700 ${fs(8.5)} ${UI_MONO}`;
+    const ts = textScale;
+    const w = Math.max(40 * ts, c.measureText(chip).width + 12 * ts);
+    pill(c, nx - w / 2, ny + 16 * ts, w, 13 * ts, 6.5 * ts, k.plate, st === "IDLE" && cd ? (dark ? "#38bdf8" : "#0284c7") : stColor);
     c.fillStyle = st === "IDLE" && cd ? (dark ? "#7dd3fc" : "#0369a1") : stColor;
-    c.fillText(chip, nx, ny + 25.5);
+    c.fillText(chip, nx, ny + 25.5 * ts);
     c.textAlign = "left";
   }
 
@@ -674,8 +681,10 @@
     const raw = (ag.symbol ? `${ag.symbol}: ` : "") + String(ag.task || st);
     const txt = raw.length > 26 ? `${raw.slice(0, 25)}…` : raw;
     const [hx, hy] = P(x + 1, y - 29, 86);
-    c.font = "600 9px Inter, -apple-system, sans-serif";
-    const w = Math.min(170, c.measureText(txt).width + 14);
+    c.font = `600 ${fs(9)} ${UI_FONT}`;
+    const ts = textScale;
+    const bh = 16 * ts;
+    const w = Math.min(170 * ts, c.measureText(txt).width + 14 * ts);
     let bx;
     let by;
     if (DESKS[id].variant) {
@@ -683,30 +692,30 @@
       // menutupi papan nama meja baris belakang.
       const [sx, sy] = P(x + 1, y - 29, 74);
       bx = Math.max(8, sx - 16 - w);
-      by = sy - 10;
-      pill(c, bx, by, w, 16, 6, k.plate, stColor);
+      by = sy - 10 * ts;
+      pill(c, bx, by, w, bh, 6, k.plate, stColor);
       c.fillStyle = k.plate;
       c.beginPath();
-      c.moveTo(bx + w - 1, by + 4);
-      c.lineTo(bx + w - 1, by + 12);
-      c.lineTo(bx + w + 6, by + 8);
+      c.moveTo(bx + w - 1, by + bh / 2 - 4);
+      c.lineTo(bx + w - 1, by + bh / 2 + 4);
+      c.lineTo(bx + w + 6, by + bh / 2);
       c.closePath();
       c.fill();
     } else {
       bx = Math.max(8, Math.min(W - w - 8, hx - w / 2));
-      by = hy - 20;
-      pill(c, bx, by, w, 16, 6, k.plate, stColor);
+      by = hy - 4 - bh;
+      pill(c, bx, by, w, bh, 6, k.plate, stColor);
       c.fillStyle = k.plate;
       c.beginPath();
-      c.moveTo(hx - 4, by + 16);
-      c.lineTo(hx + 4, by + 16);
-      c.lineTo(hx, by + 21);
+      c.moveTo(hx - 4, by + bh);
+      c.lineTo(hx + 4, by + bh);
+      c.lineTo(hx, by + bh + 5);
       c.closePath();
       c.fill();
     }
     c.fillStyle = dark ? "#f8fafc" : "#0f172a";
     c.textAlign = "center";
-    c.fillText(txt, bx + w / 2, by + 11.5);
+    c.fillText(txt, bx + w / 2, by + bh * 0.72);
     c.textAlign = "left";
   }
 
@@ -744,7 +753,7 @@
   // Banner di pojok kiri atas (area kosong di atas dinding kiri), digambar paling akhir agar tidak tertimpa.
   function drawKillSwitchBanner(c) {
     const txt = "🔴 KILL SWITCH AKTIF — semua agen berhenti";
-    c.font = "bold 13px Inter, -apple-system, sans-serif";
+    c.font = `bold 13px ${UI_FONT}`;
     const w = c.measureText(txt).width + 28;
     pill(c, 16, 14, w, 28, 10, "rgba(15,23,42,0.94)", "#ef4444");
     c.fillStyle = "#fecaca";
@@ -777,10 +786,10 @@
     hand(m * (Math.PI / 30), 10, 1.4);
     c.restore();
     const [ix, iy] = P(510, 0, 52);
-    c.font = "11px Inter, -apple-system, sans-serif";
+    c.font = `11px ${UI_FONT}`;
     c.textAlign = "center";
     c.fillText(phase === "night" ? "🌙" : phase === "day" ? "☀️" : "🌅", ix, iy);
-    c.font = "bold 8px ui-monospace, Menlo, monospace";
+    c.font = `bold 8px ${UI_MONO}`;
     c.fillStyle = k.muted;
     c.fillText(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")} WIB`, ix, iy + 11);
     c.textAlign = "left";
@@ -796,7 +805,7 @@
   function drawHeader(c, k, dark) {
     const sys = officeState.system || {};
     c.textAlign = "right";
-    c.font = "bold 11px ui-monospace, Menlo, monospace";
+    c.font = `bold 11px ${UI_MONO}`;
     c.fillStyle = dark ? "#38bdf8" : "#0284c7";
     const scan = `SCANNER & RADAR — ${getScanModeLabel(sys).toUpperCase()}`;
     c.fillText(scan, W - 18, 26);
@@ -942,7 +951,7 @@
       box(c, x - 8, y + 6, fz, 16, 3, 14, shade(h.color, 0.25), h.color, shade(h.color, -0.2));
       const tag = h.folder;
       if (tag) {
-        c.font = "bold 9px ui-monospace, Menlo, monospace";
+        c.font = `700 ${fs(9)} ${UI_MONO}`;
         const tw = c.measureText(tag).width + 10;
         const [tx, ty] = P(x, y, top + 32);
         pill(c, tx - tw / 2, ty - 12, tw, 15, 5, "rgba(15,23,42,0.9)", h.color);
@@ -955,7 +964,7 @@
         // tanda seru + garis kecepatan saat BTC_SHOCK
         const [ax, ay] = P(x, y, top + 52);
         c.fillStyle = "#ef4444";
-        c.font = "bold 14px Inter, -apple-system, sans-serif";
+        c.font = `bold 14px ${UI_FONT}`;
         c.textAlign = "center";
         c.fillText("!", ax, ay);
         c.textAlign = "left";
@@ -1007,6 +1016,7 @@
       canvas.height = Math.round(H * dpr);
     }
     const dark = document.documentElement.getAttribute("data-theme") !== "light";
+    textScale = Math.min(1.25, Math.max(1, W / Math.max(1, canvas.clientWidth || W)));
     const phase = skyPhase();
     const key = `${dark ? "d" : "l"}${dpr}${phase}`;
     if (!bgCache || bgKey !== key) {

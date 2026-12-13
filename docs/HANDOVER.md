@@ -1,8 +1,8 @@
 # HANDOVER — MEXC AI Setup Scanner & AI Automation
 
 > Dokumen onboarding untuk AI agent / developer baru. Baca file ini **pertama**, lalu rujuk dokumen lain sesuai kebutuhan.
-> Terakhir diperbarui: 2026-12-13 • Basis commit: `a06c480` (/live dua tampilan: Flow Pipeline + Kantor isometrik, Tahap 0–5; sebelumnya `59d64dd` Mode Sepi tanpa Contrarian Squeeze; sebelumnya `91ebbb2` /live: info Mode Market Sepi, perbaikan bug status/log/WS, UI modern ringan; sebelumnya `e57d66e` info per field Mode Sepi, hapus Saran SL→BEP, interval BTC Radar, dan `be2770e` checkbox Mode Market Sepi). Deploy VPS terakhir yang tercatat: `d4c7307`. Jalankan migrasi `update_database/20261213_*.sql` saat deploy. Epoch paper 2026-12-12 belum mendapat trade dan boleh dimulai ulang. Ringkasan perubahan terbaru ada di §7. Cek `git log --oneline -10` untuk commit terkini.
-> Fokus berikutnya: kumpulkan periode paper baru mulai 2026-12-12 (aturan scanner + Guardrail Anti-BEP + setting risk baru) sampai 50+ trade, pantau di panel **🚦 Kesiapan Paper Shadow** di `/automation` (PF dalam R, Go/No-Go, approval SEMI_AUTO, token LLM) dan `scripts/analyze_automation.py` (README §9). Setelah 50 trade PAPER, jalankan satu periode `SEMI_AUTO` untuk mengumpulkan approval rate (syarat > 80% dari 20+ usulan). Go/No-Go per 2026-12-12: **NO-GO** (34 trade, PF dalam R 0.90). Phase 6 (live) tetap terkunci.
+> Terakhir diperbarui: 2026-12-13 • Basis commit: `a06c480` (/live dua tampilan: Flow Pipeline + Kantor isometrik, Tahap 0–5; sebelumnya `59d64dd` Mode Sepi tanpa Contrarian Squeeze; sebelumnya `91ebbb2` /live: info Mode Market Sepi, perbaikan bug status/log/WS, UI modern ringan; sebelumnya `e57d66e` info per field Mode Sepi, hapus Saran SL→BEP, interval BTC Radar, dan `be2770e` checkbox Mode Market Sepi). Deploy VPS terakhir yang tercatat: `69b0f5b` (2026-12-13, termasuk migrasi `update_database/20261213_*.sql`). **Epoch paper dimulai ulang 2026-12-13** dengan **Mode Market Sepi aktif di VPS** (epoch 2026-12-12 tidak mendapat trade). Ringkasan perubahan terbaru ada di §7. Cek `git log --oneline -10` untuk commit terkini.
+> Fokus berikutnya: kumpulkan periode paper baru mulai 2026-12-13 (aturan scanner + Guardrail Anti-BEP + setting risk baru + Mode Market Sepi aktif) sampai 50+ trade, pantau di panel **🚦 Kesiapan Paper Shadow** di `/automation` (PF dalam R, Go/No-Go, approval SEMI_AUTO, token LLM) dan `scripts/analyze_automation.py` (README §9). Setelah 50 trade PAPER, jalankan satu periode `SEMI_AUTO` untuk mengumpulkan approval rate (syarat > 80% dari 20+ usulan). Go/No-Go per 2026-12-12: **NO-GO** (34 trade, PF dalam R 0.90). Phase 6 (live) tetap terkunci.
 
 ---
 
@@ -51,6 +51,22 @@ Fase 6 sengaja **terkunci**: `execution_router.py` mengembalikan `reject_code="L
 - [ ] Loop periodik `reconcile_mexc_positions()` (2–5 menit) + approval Telegram/Web untuk `SEMI_AUTO_LIVE`.
 - [ ] Live AI Office (`/live`): `phase6_live_locked=False` di `GET /api/agents/live-state`, emit event `risk_broker` dengan `meta={"venue":"MEXC_LIVE"}`.
 - [ ] Unit test lengkap dengan mock `MexcPrivateClient` **sebelum** dinyalakan.
+
+### Checklist Peningkatan Tampilan (UI/CSS)
+
+Target tiap modul: gaya modern yang konsisten, tema gelap & terang, dan pas di **laptop** (≥1280px), **tablet Lenovo Legion Tab Gen 3** (8,8", viewport CSS ±800×1280 potret / 1280×800 lanskap) dan **iPhone 15 Pro** (viewport CSS 393×852, ada notch/Dynamic Island & home indicator). Modul **Live Interaktif** dijadikan acuan gaya (token warna, tipografi, radius, komponen) untuk modul lain.
+
+- [x] **Live Interaktif** (`/live`: `frontend/live_office.html`, `live_office.js`, `live_office_iso.js`) — selesai 2026-12-13, dicek di 1280×800, 800×1280 dan 393×852, tema gelap & terang
+- [ ] **Scanner** (`/`: `frontend/index.html`, `app.js`, `styles.css`)
+- [ ] **AI Automation** (`/automation`)
+- [ ] **Spot** (`/spot`)
+
+**Acuan gaya (dari /live)** — `frontend/ui_tokens.css` (muat dengan `<body class="ui">`):
+- Token `--ui-*`: warna gelap/terang (`html[data-theme="light"]`), status (`--ui-info/ok/warn/err/lock/quiet` + varian `-fg` untuk teks), radius `--ui-r-sm/md/lg`, jarak `--ui-gap/--ui-pad`, `--ui-tap` 40px untuk layar sentuh.
+- Tipografi: font sistem (`--ui-font`, `--ui-mono`), tanpa unduhan font; skala tetap 10,5 / 11 / 12 / 13 / 15 / 18px; judul berbobot 650 dengan letter-spacing -0.01em; label kecil memakai `.ui-eyebrow` (uppercase 11px); angka memakai `.ui-num` (tabular).
+- Komponen: `.ui-card`, `.ui-btn` (+ `-primary`, `-ghost`, `-icon`, `-sm`), `.ui-seg` (tab/segmented, juga untuk navigasi modul dengan `aria-current="page"`), `.ui-chip` (+ `is-info/ok/warn/err/lock/quiet`), `.ui-select`, `.ui-spinner`, ikon SVG garis (`<symbol>` inline, kelas `.ui-icon`).
+- Aturan: tanpa emoji dekoratif di tombol/judul (🌙 hanya untuk Mode Market Sepi), tanpa latar gradien/blur kecuali header sticky, hover hanya `@media (hover:hover)`, kontrol ≥40px dan select 16px di `@media (pointer:coarse)` (iOS tidak auto-zoom), `viewport-fit=cover` + `env(safe-area-inset-*)` untuk iPhone, jam memakai titik dua (`11:21:11`).
+- Breakpoint: ≤1180px (laptop kecil/tablet lanskap), ≤1024px (tablet potret: KPI 2 kolom), ≤760px (HP: header tidak sticky, navigasi modul 4 kolom penuh, kartu 1 kolom ringkas).
 
 ### Kesiapan Paper Shadow (per 2026-12-12)
 Yang sudah berjalan: Scanner, AI Automation mode `PAPER` (auto) dan `SEMI_AUTO` (approval Telegram/web, eksekusi tetap paper). Status Go/No-Go: **NO-GO** — 34 trade closed (syarat 50+), PF dalam R 0.90 (syarat > 1.2). Data lama SEMI_AUTO: 15 usulan diputuskan, approval 66.7% (Entry 5/5 disetujui, aksi posisi 5/10).

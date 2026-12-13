@@ -73,7 +73,7 @@ const PIPE_LANES = {
 const SVG_NS = "http://www.w3.org/2000/svg";
 const RING_LEN = 94.25; // 2 * PI * r(15)
 
-const ISO_SCRIPT_SRC = "/static/live_office_iso.js?v=20261213-iso12";
+const ISO_SCRIPT_SRC = "/static/live_office_iso.js?v=20261213-iso13";
 let isoLoadPromise = null;
 
 // Renderer Kantor isometrik dimuat lazy: hanya diunduh saat tab Kantor dibuka pertama kali.
@@ -102,12 +102,18 @@ function esc(val) {
   return String(val ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+const DEMO_BTN_HTML = `<svg class="ui-icon" aria-hidden="true"><use href="#i-play"/></svg>Demo`;
+
 function applyTheme(theme) {
   const isDark = theme !== "light";
   document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
   localStorage.setItem(THEME_STORAGE_KEY, isDark ? "dark" : "light");
   const btn = document.getElementById("btnOfficeTheme");
-  if (btn) btn.textContent = isDark ? "☀️" : "🌙";
+  if (btn) {
+    btn.innerHTML = `<svg class="ui-icon" aria-hidden="true"><use href="#i-${isDark ? "sun" : "moon"}"/></svg>`;
+    btn.setAttribute("aria-label", isDark ? "Ganti ke tema terang" : "Ganti ke tema gelap");
+    btn.title = btn.getAttribute("aria-label");
+  }
 }
 
 function fmtWibTime(isoStr) {
@@ -121,7 +127,7 @@ function fmtWibTime(isoStr) {
       minute: "2-digit",
       second: "2-digit",
       hour12: false,
-    });
+    }).replace(/\./g, ":"); // id-ID memakai titik (11.21.11); samakan dengan countdown 0:40
   } catch (_) {
     return "-";
   }
@@ -179,8 +185,8 @@ function spawnPacket(fromId, toId, label, state, symbol = "") {
 function setWsStatus(kind, text) {
   const el = document.getElementById("officeWsPill");
   if (!el) return;
-  el.className = `office-pill ${kind}`;
-  el.innerHTML = `<span class="office-dot"></span>${esc(text)}`;
+  el.className = `ui-chip is-${kind}`;
+  el.innerHTML = `<span class="dot"></span>${esc(text)}`;
 }
 
 function scheduleAutoReturnToIdle(agentId, delayMs = 6000) {
@@ -412,22 +418,22 @@ function renderSystemSummary() {
 
   if (venueEl) {
     if (!autoEnabled) {
-      venueEl.className = "office-pill";
-      venueEl.textContent = mode !== "OFF" ? "AUTOMATION OFF (Unchecked)" : "AUTOMATION OFF";
+      venueEl.className = "ui-chip";
+      venueEl.textContent = mode !== "OFF" ? "Automation OFF (belum dicentang)" : "Automation OFF";
     } else if (isLive && sys.phase6_live_locked) {
-      venueEl.className = "office-pill warn";
-      venueEl.textContent = `🔒 ${modeLabel}`;
+      venueEl.className = "ui-chip is-lock";
+      venueEl.textContent = modeLabel;
     } else if (isLive) {
-      venueEl.className = "office-pill err";
-      venueEl.textContent = `⚡ ${modeLabel}`;
+      venueEl.className = "ui-chip is-err";
+      venueEl.textContent = modeLabel;
     } else if (mode === "SEMI_AUTO") {
-      venueEl.className = "office-pill info";
-      venueEl.textContent = `🛡️ ${modeLabel}`;
+      venueEl.className = "ui-chip is-info";
+      venueEl.textContent = modeLabel;
     } else if (mode === "PAPER") {
-      venueEl.className = "office-pill ok";
-      venueEl.textContent = `🧪 ${modeLabel}`;
+      venueEl.className = "ui-chip is-ok";
+      venueEl.textContent = modeLabel;
     } else {
-      venueEl.className = "office-pill";
+      venueEl.className = "ui-chip";
       venueEl.textContent = "AUTOMATION OFF";
     }
   }
@@ -456,7 +462,7 @@ function renderSystemSummary() {
   setTxt(
     "kpiAutoSub",
     sys.kill_switch_active
-      ? "🔴 Kill switch aktif"
+      ? "Kill switch aktif"
       : isSemiAuto
         ? `Pending approval: ${Number(sys.pending_approvals_count || 0)}`
         : `Venue: ${isLive ? "MEXC LIVE (terkunci)" : "Paper"}`,
@@ -465,7 +471,7 @@ function renderSystemSummary() {
   setTxt("kpiPositionsSub", `${sys.pending_orders_count || 0} order LIMIT pending`);
   const btcAg = officeState.agents.get("btc_radar") || {};
   const btcAlert = String(btcAg.state || "").toUpperCase() === "ALERT";
-  setTxt("kpiBtc", btcAlert ? `⚠️ ${btcAg.task || "BTC Reversal"}` : btcAg.meta?.guard_enabled === false ? "Radar OFF" : "Normal");
+  setTxt("kpiBtc", btcAlert ? `${btcAg.task || "BTC Reversal"}` : btcAg.meta?.guard_enabled === false ? "Radar OFF" : "Normal");
   setTxt("kpiBtcSub", btcAlert ? "Position Manager memicu BTC_SHOCK" : "Tidak ada reversal aktif");
   const autoEl = document.getElementById("sumAutoMode");
   if (autoEl) autoEl.textContent = `Mode AI: ${modeLabel}`;
@@ -475,14 +481,14 @@ function renderSystemSummary() {
   if (appEl) {
     const pendCount = Number(sys.pending_approvals_count || 0);
     appEl.style.display = isSemiAuto || pendCount > 0 ? "" : "none";
-    appEl.textContent = `Pending Approval: ${pendCount}`;
+    appEl.textContent = `${pendCount} menunggu approval`;
   }
   const tgEl = document.getElementById("sumTelegram");
   if (tgEl) {
     const tgOn = Boolean(sys.telegram_enabled);
     if (!tgOn) {
-      tgEl.className = "office-pill";
-      tgEl.textContent = isSemiAuto ? "📨 Telegram: OFF (Approval di Web)" : "📨 Telegram: OFF";
+      tgEl.className = "ui-chip";
+      tgEl.textContent = isSemiAuto ? "Telegram OFF · approval di web" : "Telegram OFF";
     } else {
       const flags = [];
       if (sys.telegram_notify_new_setup) flags.push("Setup");
@@ -490,8 +496,8 @@ function renderSystemSummary() {
       if (sys.telegram_notify_tp50_bep) flags.push("BEP");
       if (sys.telegram_notify_tp_sl) flags.push("TP/SL");
       if (isSemiAuto) flags.push("Semi-Auto");
-      tgEl.className = "office-pill info";
-      tgEl.textContent = `📨 Telegram: ON (${flags.length ? flags.join(", ") : "Command Only"})`;
+      tgEl.className = "ui-chip is-info";
+      tgEl.textContent = `Telegram ON · ${flags.length ? flags.join(", ") : "command saja"}`;
     }
   }
   const ksEl = document.getElementById("sumKillSwitch");
@@ -500,10 +506,11 @@ function renderSystemSummary() {
 }
 
 function statePillClass(st) {
-  if (st === "WORKING") return "info";
-  if (st === "SUCCESS") return "ok";
-  if (st === "WARNING") return "warn";
-  if (st === "ALERT") return "err";
+  if (st === "WORKING") return "is-info";
+  if (st === "SUCCESS") return "is-ok";
+  if (st === "WARNING") return "is-warn";
+  if (st === "ALERT") return "is-err";
+  if (st === "LOCKED") return "is-lock";
   return "";
 }
 
@@ -566,7 +573,7 @@ function renderAgentCards() {
               <div class="agent-card-name">${esc(ag.name)}</div>
               <div class="agent-card-role" title="${esc(role)}">${esc(role)}</div>
             </div>
-            <span class="office-pill ${statePillClass(st)}">${esc(st)}</span>
+            <span class="ui-chip ${statePillClass(st)}">${esc(st)}</span>
           </div>
           <div class="agent-card-task" title="${esc(ag.detail || ag.task || "")}">${ag.symbol ? `<strong>${esc(ag.symbol)}</strong> — ` : ""}${esc(ag.task || "Standby")}</div>
           <div class="agent-progress" data-progress-for="${esc(ag.id)}" style="${ag.next_run_at ? "" : "visibility:hidden;"}"><span></span></div>
@@ -621,16 +628,16 @@ function renderPipeLaneTitles() {
   const scanEl = document.getElementById("pipeLaneScanner");
   if (scanEl) {
     const quiet = sys.quiet_market_mode_enabled
-      ? ` <span class="office-pill quiet" title="${esc(quietTooltip(sys))}">🌙 Mode Market Sepi</span>`
+      ? ` <span class="ui-chip is-quiet" title="${esc(quietTooltip(sys))}">🌙 Mode Market Sepi</span>`
       : "";
-    scanEl.innerHTML = `📡 <strong>Scanner &amp; Radar</strong> · ${esc(getScanModeLabel(sys))}${quiet}`;
+    scanEl.innerHTML = `<strong>Scanner &amp; Radar</strong><span>${esc(getScanModeLabel(sys))}</span>${quiet}`;
   }
   const autoEl = document.getElementById("pipeLaneAutomation");
   if (autoEl) {
     const mode = String(sys.automation_mode || "OFF").toUpperCase();
     const on = Boolean(sys.automation_enabled) && mode !== "OFF";
     const label = on ? getAutomationModeLabel(mode, { locked: Boolean(sys.phase6_live_locked) }) : "OFF";
-    autoEl.innerHTML = `🤖 <strong>AI Automation &amp; Eksekusi</strong> · ${esc(label)}`;
+    autoEl.innerHTML = `<strong>AI Automation &amp; Eksekusi</strong><span>${esc(label)}</span>`;
   }
 }
 
@@ -836,12 +843,22 @@ function setView(view) {
   const canvasWrap = document.getElementById("officeCanvasWrap");
   if (pipe) pipe.style.display = v === "pipeline" ? "" : "none";
   if (canvasWrap) canvasWrap.style.display = v === "office" ? "" : "none";
+  if (v === "office") {
+    // Di layar sempit kantor lebih lebar dari layar: mulai dari tengah, sekali saja per kunjungan.
+    requestAnimationFrame(() => {
+      const sc = document.getElementById("officeCanvasScroll");
+      if (sc && !sc.dataset.centered && sc.scrollWidth > sc.clientWidth) {
+        sc.scrollLeft = (sc.scrollWidth - sc.clientWidth) / 2;
+        sc.dataset.centered = "1";
+      }
+    });
+  }
   const title = document.getElementById("stageTitle");
-  if (title) title.textContent = v === "pipeline" ? "🧭 Flow Pipeline (Real-Time)" : "🏢 Kantor AI (Real-Time)";
+  if (title) title.textContent = v === "pipeline" ? "Flow Pipeline" : "Kantor AI";
   if (v === "office") {
     ensureIsoLoaded().catch(() => {
       const t = document.getElementById("stageTitle");
-      if (t) t.textContent = "🏢 Kantor AI — gagal dimuat, coba Refresh";
+      if (t) t.textContent = "Kantor AI gagal dimuat — coba Refresh";
     });
   }
   if (v === "pipeline") {
@@ -863,7 +880,7 @@ function renderLogFilterOptions() {
   const sel = document.getElementById("officeLogFilter");
   if (!sel) return;
   const prevVal = sel.value || "ALL";
-  sel.innerHTML = `<option value="ALL">Semua Agen (${DESK_LAYOUT.length})</option>`;
+  sel.innerHTML = `<option value="ALL">Semua agen (${DESK_LAYOUT.length})</option>`;
   DESK_LAYOUT.forEach((d) => {
     const ag = officeState.agents.get(d.id);
     const opt = document.createElement("option");
@@ -882,20 +899,19 @@ function renderLogs() {
   const rows = filter === "ALL" ? all : all.filter((e) => e.agent_id === filter);
 
   if (!rows.length) {
-    box.innerHTML = `<div style="color:var(--office-muted);padding:10px;">Belum ada aktivitas tercatat${filter !== "ALL" ? " untuk agen ini" : ""}. Klik <strong>▶ Demo Simulasi</strong> untuk melihat animasi alur kerja.</div>`;
+    box.innerHTML = `<div class="office-log-empty">Belum ada aktivitas tercatat${filter !== "ALL" ? " untuk agen ini" : ""}. Tekan <strong>Demo</strong> untuk melihat simulasi alur kerja.</div>`;
     return;
   }
   box.innerHTML = rows.slice(0, 50).map((ev) => {
     const st = String(ev.state || "IDLE").toUpperCase();
     const color = STATE_COLORS[st] || "#94a3b8";
-    const symTxt = ev.symbol ? `[${ev.symbol}] ` : "";
-    const detailTxt = ev.detail ? ` — <span style="color:var(--office-muted);">${esc(ev.detail)}</span>` : "";
+    const detailTxt = ev.detail ? ` <span class="office-log-detail">— ${esc(ev.detail)}</span>` : "";
     return `
       <div class="office-log-row${ev.is_demo ? " is-demo" : ""}" style="--row-color:${color};">
-        <span style="color:var(--office-muted);">${esc(fmtWibTime(ev.at))}</span>
-        <strong>${esc(getDynamicAgentName(ev.agent_id, ev.agent_name))}</strong>
+        <span class="office-log-time">${esc(fmtWibTime(ev.at))}</span>
+        <span class="office-log-agent">${esc(getDynamicAgentName(ev.agent_id, ev.agent_name))}</span>
         <span class="office-log-state">${esc(st)}</span>
-        <span>${esc(symTxt)}${esc(ev.task)}${detailTxt}</span>
+        <span class="office-log-text">${ev.symbol ? `<strong>${esc(ev.symbol)}</strong> ` : ""}${esc(ev.task)}${detailTxt}</span>
       </div>
     `;
   }).join("");
@@ -925,7 +941,7 @@ async function runDemoSimulation() {
   const btn = document.getElementById("btnOfficeDemo");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "⏳ Simulasi Berjalan...";
+    btn.innerHTML = `<span class="ui-spinner"></span>Simulasi berjalan…`;
   }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const simEmit = (id, state, task, sym = "", handoffTo = null, handoffLabel = "") => {
@@ -1012,7 +1028,7 @@ async function runDemoSimulation() {
     officeState.snapshotQueued = false;
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "▶ Demo Simulasi";
+      btn.innerHTML = DEMO_BTN_HTML;
     }
     // Kembalikan papan ke status asli; log demo tetap terlihat (ditandai garis putus-putus).
     fetchLiveSnapshot({ force: true }).catch(() => {});
@@ -1032,7 +1048,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const btn = e.currentTarget;
     const origHtml = btn.innerHTML;
     btn.disabled = true;
-    btn.innerHTML = `<span class="office-spinner"></span>Memuat...`;
+    btn.innerHTML = `<span class="ui-spinner"></span>`;
     try {
       await fetchLiveSnapshot();
     } catch (_) {

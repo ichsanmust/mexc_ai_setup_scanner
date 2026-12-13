@@ -1,0 +1,210 @@
+/* ==========================================================================
+   UI tokens — acuan gaya bersama (dipakai pertama oleh /live).
+   Modul lain (Scanner, AI Automation, Spot) cukup memuat file ini lalu memakai
+   variabel --ui-* dan komponen .ui-* di bawah. Jangan menambah warna/ukuran
+   huruf baru di luar skala ini tanpa alasan kuat.
+
+   Target perangkat: laptop ≥1280px, tablet (Lenovo Legion Tab Gen 3 ±800×1280),
+   iPhone 15 Pro (393×852, notch + home indicator → safe-area).
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* Tipografi: font sistem (SF Pro di Apple, Roboto di Android, Segoe di Windows) —
+     tanpa unduhan font, tajam di semua perangkat. */
+  --ui-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ui-mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  --ui-fs-2xs: 10.5px; /* label kecil di dalam chip/avatar */
+  --ui-fs-xs: 11px;    /* caption, label uppercase */
+  --ui-fs-sm: 12px;    /* teks sekunder, chip */
+  --ui-fs-md: 13px;    /* teks utama */
+  --ui-fs-lg: 15px;    /* judul kartu / section */
+  --ui-fs-xl: 18px;    /* angka KPI */
+  --ui-lh: 1.45;
+
+  /* Radius & jarak */
+  --ui-r-sm: 8px;
+  --ui-r-md: 12px;
+  --ui-r-lg: 14px;
+  --ui-r-pill: 999px;
+  --ui-gap: 12px;
+  --ui-pad: 16px;
+  --ui-tap: 40px; /* tinggi minimum kontrol di layar sentuh */
+
+  /* Warna — tema gelap */
+  --ui-bg: #0b0f17;
+  --ui-surface: #111723;
+  --ui-surface-2: #161d2b;
+  --ui-surface-3: #1c2433;
+  --ui-border: rgba(148, 163, 184, 0.13);
+  --ui-border-strong: rgba(148, 163, 184, 0.24);
+  --ui-text: #e6e9ef;
+  --ui-text-2: #b4bccb;
+  --ui-muted: #8a94a6;
+  --ui-accent: #3b82f6;
+  --ui-accent-hover: #2f74e6;
+  --ui-accent-fg: #ffffff;
+  --ui-focus: rgba(59, 130, 246, 0.55);
+  --ui-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --ui-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --ui-header-bg: rgba(11, 15, 23, 0.86);
+
+  /* Warna status (sama dengan STATE_COLORS di live_office.js) */
+  --ui-info: #38bdf8;
+  --ui-ok: #22c55e;
+  --ui-warn: #f59e0b;
+  --ui-err: #ef4444;
+  --ui-lock: #a855f7;
+  --ui-quiet: #a78bfa;
+  --ui-info-fg: #7dd3fc;
+  --ui-ok-fg: #4ade80;
+  --ui-warn-fg: #fbbf24;
+  --ui-err-fg: #f87171;
+  --ui-lock-fg: #c084fc;
+  --ui-quiet-fg: #c4b5fd;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --ui-bg: #f4f6fa;
+  --ui-surface: #ffffff;
+  --ui-surface-2: #f6f8fb;
+  --ui-surface-3: #eef2f7;
+  --ui-border: #e2e7ef;
+  --ui-border-strong: #cfd6e1;
+  --ui-text: #0f172a;
+  --ui-text-2: #334155;
+  --ui-muted: #5b6678;
+  --ui-accent: #2563eb;
+  --ui-accent-hover: #1d4ed8;
+  --ui-focus: rgba(37, 99, 235, 0.45);
+  --ui-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --ui-shadow-lg: 0 10px 28px rgba(15, 23, 42, 0.10);
+  --ui-header-bg: rgba(244, 246, 250, 0.88);
+  --ui-info-fg: #0369a1;
+  --ui-ok-fg: #15803d;
+  --ui-warn-fg: #b45309;
+  --ui-err-fg: #b91c1c;
+  --ui-lock-fg: #7e22ce;
+  --ui-quiet-fg: #6d28d9;
+}
+
+/* ---------- dasar ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body.ui {
+  margin: 0;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font-family: var(--ui-font);
+  font-size: var(--ui-fs-md);
+  line-height: var(--ui-lh);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+.ui-num { font-variant-numeric: tabular-nums; }
+.ui-mono { font-family: var(--ui-mono); }
+.ui-muted { color: var(--ui-muted); }
+.ui-icon { width: 16px; height: 16px; flex: 0 0 auto; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+
+/* ---------- kartu ---------- */
+.ui-card {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-r-lg);
+  box-shadow: var(--ui-shadow);
+}
+
+/* ---------- tombol ---------- */
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+  font: 600 var(--ui-fs-sm) / 1 var(--ui-font);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.ui-btn:disabled { opacity: 0.6; cursor: default; }
+.ui-btn-primary { background: var(--ui-accent); border-color: transparent; color: var(--ui-accent-fg); }
+.ui-btn-ghost { background: transparent; border-color: transparent; color: var(--ui-text-2); }
+.ui-btn-icon { width: 34px; padding: 0; }
+.ui-btn-sm { height: 30px; padding: 0 10px; font-size: var(--ui-fs-xs); }
+@media (hover: hover) {
+  .ui-btn:hover:not(:disabled) { background: var(--ui-surface-3); border-color: var(--ui-border-strong); }
+  .ui-btn-primary:hover:not(:disabled) { background: var(--ui-accent-hover); }
+  .ui-btn-ghost:hover:not(:disabled) { background: var(--ui-surface-2); color: var(--ui-text); }
+}
+
+/* ---------- segmented control (tab kecil) ---------- */
+.ui-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--ui-surface-3); border: 1px solid var(--ui-border); }
+.ui-seg > button, .ui-seg > a {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 28px; padding: 0 12px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--ui-muted);
+  font: 600 var(--ui-fs-sm) / 1 var(--ui-font); text-decoration: none; white-space: nowrap; cursor: pointer;
+}
+.ui-seg > [aria-selected="true"], .ui-seg > [aria-current="page"] { background: var(--ui-surface); color: var(--ui-text); box-shadow: var(--ui-shadow); }
+@media (hover: hover) { .ui-seg > :not([aria-selected="true"]):not([aria-current="page"]):hover { color: var(--ui-text); } }
+
+/* ---------- chip status ---------- */
+.ui-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 9px; border-radius: var(--ui-r-pill);
+  border: 1px solid var(--ui-border); background: var(--ui-surface-2); color: var(--ui-text-2);
+  font: 600 var(--ui-fs-xs) / 1 var(--ui-font); white-space: nowrap;
+}
+.ui-chip .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.ui-chip.is-info { color: var(--ui-info-fg); border-color: color-mix(in srgb, var(--ui-info) 35%, transparent); background: color-mix(in srgb, var(--ui-info) 11%, transparent); }
+.ui-chip.is-ok { color: var(--ui-ok-fg); border-color: color-mix(in srgb, var(--ui-ok) 35%, transparent); background: color-mix(in srgb, var(--ui-ok) 11%, transparent); }
+.ui-chip.is-warn { color: var(--ui-warn-fg); border-color: color-mix(in srgb, var(--ui-warn) 38%, transparent); background: color-mix(in srgb, var(--ui-warn) 11%, transparent); }
+.ui-chip.is-err { color: var(--ui-err-fg); border-color: color-mix(in srgb, var(--ui-err) 38%, transparent); background: color-mix(in srgb, var(--ui-err) 11%, transparent); }
+.ui-chip.is-lock { color: var(--ui-lock-fg); border-color: color-mix(in srgb, var(--ui-lock) 38%, transparent); background: color-mix(in srgb, var(--ui-lock) 11%, transparent); }
+.ui-chip.is-quiet { color: var(--ui-quiet-fg); border-color: color-mix(in srgb, var(--ui-quiet) 40%, transparent); background: color-mix(in srgb, var(--ui-quiet) 12%, transparent); cursor: help; }
+
+/* ---------- select ---------- */
+.ui-select {
+  height: 34px; padding: 0 30px 0 10px; border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-border-strong); background-color: var(--ui-surface-2); color: var(--ui-text);
+  font: 500 var(--ui-fs-sm) / 1 var(--ui-font);
+  appearance: none; -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a94a6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center;
+}
+
+/* ---------- label uppercase kecil ---------- */
+.ui-eyebrow { font-size: var(--ui-fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ui-muted); }
+
+/* ---------- layar sentuh (tablet & iPhone) ---------- */
+@media (pointer: coarse) {
+  .ui-btn { height: var(--ui-tap); }
+  .ui-btn-icon { width: var(--ui-tap); }
+  .ui-btn-sm { height: 36px; }
+  .ui-seg > button, .ui-seg > a { height: 34px; }
+  /* iOS men-zoom otomatis input/select < 16px saat disentuh */
+  .ui-select { height: var(--ui-tap); font-size: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-btn, .ui-seg > * { transition: none; }
+}
+
+/* ---------- spinner ---------- */
+.ui-spinner {
+  display: inline-block; width: 13px; height: 13px; flex: 0 0 auto;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: uiSpin 0.65s linear infinite;
+}
+@keyframes uiSpin { to { transform: rotate(360deg); } }
