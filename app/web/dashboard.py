@@ -10,10 +10,11 @@ import json
 import logging
 import time
 from typing import Any, Optional
+from urllib.parse import quote
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import httpx
 from sqlalchemy import asc, case, desc, func, inspect, text
@@ -32,6 +33,7 @@ from ..config import (
 from ..core.auth import (
     authenticate_user,
     create_access_token,
+    decode_access_token,
     get_or_create_jwt_secret,
     resolve_user_from_bearer,
     resolve_user_from_token,
@@ -1145,7 +1147,55 @@ app.include_router(automation_router)
 PUBLIC_API_PATHS = {
     "/api/health",
     "/api/auth/login",
+    "/api/auth/logout",  # hanya menghapus cookie sesi halaman; harus tetap jalan walau token sudah kedaluwarsa
 }
+
+# --- Penjaga halaman (tamu diarahkan ke login) ---
+# Token Bearer disimpan di localStorage sehingga tidak ikut terkirim saat browser membuka URL halaman.
+# Karena itu saat login server juga memasang cookie HttpOnly berisi token yang sama, KHUSUS untuk
+# memeriksa akses halaman HTML. API /api/* tetap hanya menerima header Authorization (cookie diabaikan),
+# jadi cookie ini tidak membuka celah CSRF ke API.
+PAGE_SESSION_COOKIE = "mexc_page_session"
+PROTECTED_PAGE_PATHS = {
+    "/automation",
+    "/automation/guide",
+    "/spot",
+    "/live",
+    "/flow",
+    "/docs",
+    "/docs/oauth2-redirect",
+    "/redoc",
+    "/openapi.json",
+}
+
+
+def _is_protected_page_path(path: str) -> bool:
+    clean = path.rstrip("/") or "/"
+    if clean in PROTECTED_PAGE_PATHS:
+        return True
+    # File HTML mentah di /static (mis. /static/spot.html) jangan bisa dibuka langsung oleh tamu.
+    return clean.startswith("/static/") and clean.lower().endswith((".html", ".htm"))
+
+
+def _request_is_https(request: Request) -> bool:
+    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    return request.url.scheme == "https" or forwarded == "https"
+
+
+def _set_page_session_cookie(response: Response, request: Request, token: str, max_age: int) -> None:
+    response.set_cookie(
+        PAGE_SESSION_COOKIE,
+        token,
+        max_age=max(60, int(max_age)),
+        httponly=True,
+        samesite="lax",
+        secure=_request_is_https(request),
+        path="/",
+    )
+
+
+def _clear_page_session_cookie(response: Response, request: Request) -> None:
+    response.delete_cookie(PAGE_SESSION_COOKIE, path="/", httponly=True, samesite="lax", secure=_request_is_https(request))
 
 
 def _authenticate_bearer_sync(auth_header: Optional[str]) -> Optional[tuple[int, str]]:
@@ -1192,6 +1242,24 @@ async def require_bearer_auth(request: Request, call_next):
 
 
 @app.middleware("http")
+async def require_page_session(request: Request, call_next):
+    """Arahkan tamu (tanpa cookie sesi halaman yang valid) dari halaman terlindungi ke login."""
+    if request.method in ("GET", "HEAD") and _is_protected_page_path(request.url.path):
+        auth_user = await asyncio.to_thread(
+            _authenticate_ws_token_sync,
+            request.cookies.get(PAGE_SESSION_COOKIE),
+        )
+        if not auth_user:
+            next_path = request.url.path.rstrip("/") or "/"
+            response = RedirectResponse(url=f"/?next={quote(next_path, safe='/')}", status_code=status.HTTP_303_SEE_OTHER)
+            response.headers["Cache-Control"] = "no-store"
+            if request.cookies.get(PAGE_SESSION_COOKIE):
+                _clear_page_session_cookie(response, request)
+            return response
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -1224,7 +1292,7 @@ async def sqlalchemy_exception_handler(request: Request, exc: SQLAlchemyError):
 
 
 @app.post("/api/auth/login", response_model=LoginResponse)
-def auth_login(payload: LoginRequest, db: Session = Depends(get_db)):
+def auth_login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     """Authenticate database user and issue a signed HS256 Bearer token."""
     user = authenticate_user(db, payload.username, payload.password)
     if not user:
@@ -1237,6 +1305,7 @@ def auth_login(payload: LoginRequest, db: Session = Depends(get_db)):
     token, expires_in = create_access_token(user, secret)
     user.last_login_at = utcnow()
     db.commit()
+    _set_page_session_cookie(response, request, token, expires_in)
     return LoginResponse(
         access_token=token,
         token_type="bearer",
@@ -1255,9 +1324,24 @@ def auth_me(request: Request, db: Session = Depends(get_db)):
     return user
 
 
+@app.post("/api/auth/session")
+def auth_sync_page_session(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Pasang ulang cookie sesi halaman dari token Bearer yang masih valid (login lama / sebelum fitur ini)."""
+    auth_header = request.headers.get("Authorization") or ""
+    parts = auth_header.strip().split(" ", 1)
+    token = parts[1].strip() if len(parts) == 2 and parts[0].lower() == "bearer" else ""
+    payload = decode_access_token(token, get_or_create_jwt_secret(db)) if token else None
+    if not payload:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized.")
+    remaining = int(payload.get("exp") or 0) - int(time.time())
+    _set_page_session_cookie(response, request, token, remaining)
+    return {"status": "ok", "expires_in": max(0, remaining)}
+
+
 @app.post("/api/auth/logout")
-def auth_logout():
-    """Stateless Bearer logout acknowledgement (client removes stored token)."""
+def auth_logout(request: Request, response: Response):
+    """Logout: hapus cookie sesi halaman (token Bearer dihapus oleh client)."""
+    _clear_page_session_cookie(response, request)
     return {"status": "ok"}
 
 

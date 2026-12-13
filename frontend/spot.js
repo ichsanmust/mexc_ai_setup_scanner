@@ -78,8 +78,9 @@ async function spotApi(path, opts = {}) {
 }
 
 function showAuthGate() {
+  // Belum login / sesi habis: kembali ke layar login Scanner, lalu ke /spot lagi setelah login.
   document.getElementById("spot-app")?.classList.add("hidden");
-  document.getElementById("spot-auth-gate")?.classList.remove("hidden");
+  location.replace("/?next=" + encodeURIComponent(location.pathname));
 }
 
 const SUN_ICON_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>`;
@@ -104,18 +105,18 @@ function getChartThemeOptions() {
   const isDark = document.documentElement.getAttribute("data-theme") === "dark";
   return {
     layout: {
-      background: { color: isDark ? "#18191a" : "#ffffff" },
-      textColor: isDark ? "#e4e6eb" : "#1c1e21",
+      background: { color: isDark ? "#111723" : "#ffffff" },
+      textColor: isDark ? "#b4bccb" : "#334155",
     },
     grid: {
-      vertLines: { color: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)" },
-      horzLines: { color: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)" },
+      vertLines: { color: isDark ? "rgba(148,163,184,0.08)" : "rgba(15,23,42,0.06)" },
+      horzLines: { color: isDark ? "rgba(148,163,184,0.08)" : "rgba(15,23,42,0.06)" },
     },
     rightPriceScale: {
-      borderColor: isDark ? "#3a3b3c" : "#dadde1",
+      borderColor: isDark ? "rgba(148,163,184,0.24)" : "#cfd6e1",
     },
     timeScale: {
-      borderColor: isDark ? "#3a3b3c" : "#dadde1",
+      borderColor: isDark ? "rgba(148,163,184,0.24)" : "#cfd6e1",
       timeVisible: true,
       secondsVisible: false,
     },
@@ -372,7 +373,7 @@ function renderHoldingsTable() {
       return `<tr>
         <td><strong>${escapeHtml(a.base_asset)}</strong> <span class="subtitle-sm">(${escapeHtml(a.symbol)})</span></td>
         <td><strong>${fmtQty(a.held_quantity)}</strong> ${escapeHtml(a.base_asset)}</td>
-        <td><strong style="color:var(--amber);">${a.avg_buy_price_idr ? fmtIdr(a.avg_buy_price_idr) : "-"}</strong></td>
+        <td><strong style="color:var(--ui-warn-fg);">${a.avg_buy_price_idr ? fmtIdr(a.avg_buy_price_idr) : "-"}</strong></td>
         <td>${a.avg_buy_price_usdt ? fmtUsdt(a.avg_buy_price_usdt) : "-"}</td>
         <td>${a.live_price_idr ? fmtIdr(a.live_price_idr) : "-"}</td>
         <td>${fmtIdr(a.cost_basis_idr)}</td>
@@ -1066,7 +1067,7 @@ function updateDcaSimulation() {
   const base = sym.replace(/IDR$/, "");
 
   resEl.innerHTML =
-    `+${fmtQty(addedQty)} ${escapeHtml(base)} &rarr; Avg Buy Baru: <span style="color:var(--purple);">${fmtIdr(newAvgIdr)}</span>` +
+    `+${fmtQty(addedQty)} ${escapeHtml(base)} &rarr; Avg Buy Baru: <span style="color:var(--ui-lock-fg);">${fmtIdr(newAvgIdr)}</span>` +
     (oldAvg > 0 ? ` (${diffPct >= 0 ? "+" : ""}${diffPct.toFixed(2)}%)` : "");
 
   if (spotState.candleSeries) {
@@ -1173,15 +1174,59 @@ async function saveTxForm(e) {
   }
 }
 
-async function deleteTx(txId) {
-  if (!confirm(`Hapus transaksi spot #${txId}?`)) return;
+let pendingDeleteTxId = null;
+let deleteReturnFocusEl = null;
+
+function openDeleteConfirm(txId) {
+  const tx = (spotState.transactions || []).find((t) => Number(t.id) === Number(txId));
+  const modal = document.getElementById("spot-del-modal");
+  const detail = document.getElementById("spot-del-detail");
+  if (!modal || !detail) return;
+  pendingDeleteTxId = txId;
+  deleteReturnFocusEl = document.activeElement;
+  const rows = tx
+    ? [
+        ["Waktu", fmtWibDateTime(tx.executed_at)],
+        ["Aset", `${tx.base_asset || ""} (${tx.symbol || ""})`],
+        ["Tipe", tx.side === "BUY" ? "BUY (Beli)" : "SELL (Jual)"],
+        ["Jumlah koin", `${fmtQty(tx.quantity)} ${tx.base_asset || ""}`],
+        ["Total", fmtIdr(tx.total_idr)],
+      ]
+    : [["ID transaksi", `#${txId}`]];
+  detail.innerHTML = rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`).join("");
+  modal.classList.remove("hidden");
+  document.getElementById("btn-spot-del-cancel")?.focus();
+}
+
+function closeDeleteConfirm() {
+  document.getElementById("spot-del-modal")?.classList.add("hidden");
+  pendingDeleteTxId = null;
+  if (deleteReturnFocusEl && document.contains(deleteReturnFocusEl)) deleteReturnFocusEl.focus();
+  deleteReturnFocusEl = null;
+}
+
+function deleteTx(txId) {
+  openDeleteConfirm(txId);
+}
+
+async function confirmDeleteTx() {
+  const txId = pendingDeleteTxId;
+  if (txId === null) return;
+  const btn = document.getElementById("btn-spot-del-confirm");
+  const cancelBtn = document.getElementById("btn-spot-del-cancel");
+  if (btn) { btn.disabled = true; btn.textContent = "Menghapus…"; }
+  if (cancelBtn) cancelBtn.disabled = true;
   try {
     await spotApi(`/api/spot/transactions/${txId}`, { method: "DELETE" });
+    closeDeleteConfirm();
     showSpotToast(`Transaksi #${txId} dihapus.`);
     await loadSummaryAndTransactions();
     await loadSpotChart();
   } catch (err) {
     showSpotToast(err.message, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Ya, hapus"; }
+    if (cancelBtn) cancelBtn.disabled = false;
   }
 }
 
@@ -1238,6 +1283,15 @@ function bindEvents() {
   document.getElementById("btn-spot-modal-close")?.addEventListener("click", closeTxModal);
   document.getElementById("btn-spot-modal-cancel")?.addEventListener("click", closeTxModal);
   document.getElementById("spot-tx-form")?.addEventListener("submit", saveTxForm);
+  document.getElementById("btn-spot-del-confirm")?.addEventListener("click", confirmDeleteTx);
+  document.getElementById("btn-spot-del-cancel")?.addEventListener("click", closeDeleteConfirm);
+  document.getElementById("btn-spot-del-close")?.addEventListener("click", closeDeleteConfirm);
+  document.getElementById("spot-del-modal")?.addEventListener("click", (e) => {
+    if (e.target === e.currentTarget && !document.getElementById("btn-spot-del-confirm")?.disabled) closeDeleteConfirm();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !document.getElementById("spot-del-modal")?.classList.contains("hidden")) closeDeleteConfirm();
+  });
 
   const symInp = document.getElementById("spot-chart-symbol-input");
   const applySymbolInput = () => {
@@ -1378,7 +1432,7 @@ function bindEvents() {
 }
 
 async function bootSpotPage() {
-  applyTheme(localStorage.getItem(THEME_STORAGE_KEY) || "light");
+  applyTheme(localStorage.getItem(THEME_STORAGE_KEY) || "dark");
   const token = getAuthToken();
   if (!token) {
     showAuthGate();

@@ -434,13 +434,21 @@ function unlockAudioContext() {
   }
 }
 
-const THEME_STORAGE_KEY = "mexc_theme";
+// Satu pilihan tema untuk semua halaman (/, /automation, /spot, /live, /flow); bawaan gelap.
+const THEME_STORAGE_KEY = "mexc_dash_theme";
+
+function getSavedTheme() {
+  let saved = null;
+  try {
+    saved = localStorage.getItem(THEME_STORAGE_KEY);
+  } catch (_) {}
+  return saved === "light" ? "light" : "dark";
+}
 
 function getActiveTheme() {
   const attr = document.documentElement.getAttribute("data-theme");
   if (attr === "dark" || attr === "light") return attr;
-  const saved = localStorage.getItem(THEME_STORAGE_KEY);
-  return saved === "dark" ? "dark" : "light";
+  return getSavedTheme();
 }
 
 function isDarkTheme() {
@@ -450,21 +458,21 @@ function isDarkTheme() {
 function getChartThemePalette() {
   if (isDarkTheme()) {
     return {
-      bg: "#131720",
-      text: "#98a4b8",
-      legendText: "#e6ebf2",
-      grid: "#1f2533",
-      border: "#2b3344",
+      bg: "#111723",
+      text: "#8a94a6",
+      legendText: "#e6e9ef",
+      grid: "rgba(148, 163, 184, 0.08)",
+      border: "rgba(148, 163, 184, 0.24)",
       chartJsGrid: "rgba(148, 163, 184, 0.14)",
     };
   }
   return {
     bg: "#ffffff",
-    text: "#65676b",
-    legendText: "#050505",
-    grid: "#f0f2f5",
-    border: "#dadde1",
-    chartJsGrid: "#e4e6eb",
+    text: "#5b6678",
+    legendText: "#0f172a",
+    grid: "rgba(15, 23, 42, 0.06)",
+    border: "#cfd6e1",
+    chartJsGrid: "#e2e7ef",
   };
 }
 
@@ -494,7 +502,11 @@ function applyChartTheme() {
 }
 
 function renderThemeToggleButton() {
-  const btn = document.getElementById("btn-toggle-theme");
+  // Tombol tema di header dan di layar login memakai pilihan yang sama (berlaku di semua halaman).
+  ["btn-toggle-theme", "btn-auth-theme"].forEach((id) => renderThemeButton(document.getElementById(id)));
+}
+
+function renderThemeButton(btn) {
   if (!btn) return;
   const dark = isDarkTheme();
   btn.setAttribute("aria-pressed", String(dark));
@@ -2702,7 +2714,7 @@ async function _loadSetupsInner({ silentSound = false } = {}) {
         selectSetup(found);
         const detailEl = document.querySelector("#view-scanner .detail-panel");
         if (detailEl) {
-          const topbar = document.querySelector(".topbar");
+          const topbar = document.getElementById("app-topbar");
           const offset = (topbar ? topbar.getBoundingClientRect().height : 0) + 12;
           const targetY = detailEl.getBoundingClientRect().top + window.scrollY - offset;
           window.scrollTo({ top: Math.max(0, targetY), behavior: "smooth" });
@@ -6596,7 +6608,7 @@ function wireEvents() {
   document.getElementById("btn-back-to-setups")?.addEventListener("click", () => {
     const setupsEl = document.querySelector("#view-scanner .setups-panel");
     if (setupsEl) {
-      const topbar = document.querySelector(".topbar");
+      const topbar = document.getElementById("app-topbar");
       const offset = (topbar ? topbar.getBoundingClientRect().height : 0) + 12;
       const targetY = setupsEl.getBoundingClientRect().top + window.scrollY - offset;
       window.scrollTo({ top: Math.max(0, targetY), behavior: "smooth" });
@@ -7740,15 +7752,14 @@ function disconnectAppWebSocket() {
 const MAIN_VIEWS = ["scanner", "dashboard", "runs", "settings"];
 
 function updateTopbarOverflow() {
-  const topbar = document.querySelector(".topbar");
+  const topbar = document.getElementById("app-topbar");
   const nav = document.getElementById("topbar-nav");
   const dropdown = document.getElementById("nav-overflow-dropdown");
   const menu = document.getElementById("nav-overflow-menu");
   const moreBtn = document.getElementById("btn-nav-more");
-  const actions = document.querySelector(".topbar-actions");
-  if (!topbar || !nav || !dropdown || !menu || !moreBtn || !actions) return;
+  if (!topbar || !nav || !dropdown || !menu || !moreBtn) return;
 
-  // Restore all nav items and reset Menu toggle width before measuring fit
+  // Kembalikan semua tab ke nav (jaga-jaga bila pernah dipindah ke dropdown lama)
   const allItems = Array.from(document.querySelectorAll("[data-nav-item]"));
   allItems.forEach((el) => nav.insertBefore(el, dropdown));
   dropdown.classList.add("hidden");
@@ -7758,36 +7769,8 @@ function updateTopbarOverflow() {
   moreBtn.innerHTML = "Lainnya &#9662;";
   moreBtn.title = "Menu lainnya";
 
-  // On portrait tablet / narrow widths (<= 859px), the topbar intentionally uses a 2-row layout
-  // with all 3 main nav tabs visible on their own bar, so skip collapsing into the dropdown.
-  if (window.innerWidth <= 859) {
-    return;
-  }
-
-  const isOverflowing = () =>
-    topbar.scrollWidth > topbar.clientWidth + 2 ||
-    actions.scrollWidth > actions.clientWidth + 2 ||
-    topbar.getBoundingClientRect().height > 76 ||
-    actions.getBoundingClientRect().height > 54;
-
-  // Move trailing items into dropdown (keep first item `Scanner` visible) until topbar fits in 1 row
-  const movable = allItems.slice(1);
-  while (movable.length > 0 && isOverflowing()) {
-    const popped = movable.pop();
-    dropdown.classList.remove("hidden");
-    menu.insertBefore(popped, menu.firstChild);
-  }
-
-  const hasItemsInMenu = menu.children.length > 0;
-  dropdown.classList.toggle("hidden", !hasItemsInMenu);
-
-  const activeInsideDropdown = Array.from(menu.querySelectorAll("[data-view-tab]")).find((b) =>
-    b.classList.contains("active")
-  );
-  moreBtn.classList.toggle("has-active", Boolean(activeInsideDropdown));
-  moreBtn.title = activeInsideDropdown
-    ? `Menu aktif: ${activeInsideDropdown.textContent.trim()}`
-    : "Menu lainnya";
+  // Header baru (gaya /live) memberi tab tampilan baris sendiri (.sc-subbar) yang bisa digeser
+  // di layar sempit, jadi tab tidak lagi dipindah ke dropdown "Lainnya".
 }
 
 function closeTopbarMenuDropdown() {
@@ -7851,7 +7834,7 @@ function wireTopbarDropdown() {
     }
   });
 
-  const topbar = document.querySelector(".topbar");
+  const topbar = document.getElementById("app-topbar");
   if (topbar && typeof ResizeObserver === "function") {
     new ResizeObserver(() => updateTopbarOverflow()).observe(topbar);
   }
@@ -8219,6 +8202,8 @@ function wireAuthUI() {
         });
         setAuthSession(res.access_token, res.username);
         if (passInput) passInput.value = "";
+        // Cookie sesi halaman sudah dipasang oleh respons login; kembali ke halaman asal bila ada.
+        if (redirectToLoginNext()) return;
         hideLoginOverlay();
         showToast(`Berhasil login sebagai ${res.username}`);
         if (_authResolveWaiter) {
@@ -8270,6 +8255,46 @@ function wireAuthUI() {
   }
 }
 
+// Halaman lain (/spot, /automation, ...) mengarahkan tamu ke "/?next=<halaman>". Setelah login,
+// kembalikan pengguna ke halaman itu. Hanya halaman aplikasi yang dikenal (bukan URL bebas).
+const LOGIN_NEXT_ALLOWED = ["/automation", "/automation/guide", "/spot", "/live", "/flow", "/docs", "/redoc"];
+
+function getLoginNextPath() {
+  try {
+    const next = new URLSearchParams(window.location.search).get("next") || "";
+    return LOGIN_NEXT_ALLOWED.includes(next) ? next : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function clearLoginNextParam() {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("next")) return;
+    url.searchParams.delete("next");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  } catch (_) {}
+}
+
+async function syncPageSession() {
+  // Pasang cookie sesi halaman dari token yang sudah ada (mis. login sebelum fitur penjaga halaman).
+  try {
+    await apiRequest("/api/auth/session", { method: "POST" });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function redirectToLoginNext() {
+  const next = getLoginNextPath();
+  clearLoginNextParam();
+  if (!next) return false;
+  window.location.replace(next);
+  return true;
+}
+
 async function ensureAuthenticated() {
   const token = getAuthToken();
   if (token) {
@@ -8278,6 +8303,9 @@ async function ensureAuthenticated() {
       if (me && me.username) {
         setAuthSession(token, me.username);
         hideLoginOverlay();
+        const synced = await syncPageSession();
+        // Hanya pindah bila cookie berhasil dipasang, supaya tidak bolak-balik antar halaman.
+        if (synced && redirectToLoginNext()) return new Promise(() => {});
         return true;
       }
     } catch (_err) {
@@ -9362,6 +9390,9 @@ function wireMexcOrderUI() {
 
 async function bootstrap() {
   wireAuthUI();
+  document.getElementById("btn-auth-theme")?.addEventListener("click", () => {
+    setTheme(isDarkTheme() ? "light" : "dark");
+  });
   renderThemeToggleButton();
   renderSoundToggleButton();
   initMarketSessionsBar();

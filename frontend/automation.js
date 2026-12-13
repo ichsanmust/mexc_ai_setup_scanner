@@ -1,6 +1,11 @@
 /* AI Automation Control Center — Protected by App Bearer JWT */
 
 const AUTH_TOKEN_KEY = "mexc_auth_token";
+
+// Belum login / sesi habis: kembali ke layar login Scanner, lalu ke halaman ini lagi setelah login.
+function redirectToLogin() {
+  location.replace("/?next=" + encodeURIComponent(location.pathname));
+}
 const THEME_STORAGE_KEY = "mexc_dash_theme";
 
 const SUN_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></svg>`;
@@ -97,10 +102,7 @@ async function apiFetch(url, options = {}) {
   if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   const resp = await fetch(url, { ...options, headers });
   if (resp.status === 401) {
-    const tb = document.getElementById("autoTopbar");
-    if (tb) tb.style.display = "none";
-    document.getElementById("authGate").style.display = "block";
-    document.getElementById("autoApp").style.display = "none";
+    redirectToLogin();
     throw new Error("Unauthorized");
   }
   const data = await resp.json().catch(() => ({}));
@@ -1698,13 +1700,13 @@ async function init() {
   });
 
   if (!getToken()) {
-    document.getElementById("authGate").style.display = "block";
+    redirectToLogin();
     return;
   }
   try {
     await apiFetch("/api/auth/me");
   } catch (_) {
-    document.getElementById("authGate").style.display = "block";
+    redirectToLogin();
     return;
   }
 

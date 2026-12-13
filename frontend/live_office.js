@@ -275,8 +275,9 @@ function showAuthGate() {
   officeState.authFailed = true;
   clearTimeout(officeState.wsReconnectTimer);
   document.getElementById("officeApp").style.display = "none";
-  document.getElementById("officeAuthGate").style.display = "block";
   setWsStatus("err", "Sesi login habis");
+  // Kembali ke layar login Scanner, lalu ke /live lagi setelah login.
+  location.replace("/?next=" + encodeURIComponent(location.pathname));
 }
 
 // Log yang tampil = log server (kecuali yang sudah dibersihkan) + log demo lokal, urut terbaru.

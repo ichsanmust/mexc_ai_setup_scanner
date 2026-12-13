@@ -1,347 +1,184 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#0b0f17" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f4f6fa" media="(prefers-color-scheme: light)" />
   <title>Alur Scan &amp; Audit Data — MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <script>
+    /* pasang tema tersimpan sebelum render; satu pilihan untuk semua halaman, bawaan gelap */
     (function () {
-      try {
-        var t = localStorage.getItem("mexc_theme");
-        if (t === "dark" || t === "light") {
-          document.documentElement.setAttribute("data-theme", t);
-        }
-      } catch (_) {}
+      var t = "dark";
+      try { t = localStorage.getItem("mexc_dash_theme") || "dark"; } catch (_) {}
+      document.documentElement.setAttribute("data-theme", t === "light" ? "light" : "dark");
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=20261205a" />
+  <link rel="stylesheet" href="/static/ui_tokens.css?v=20261213a" />
   <style>
-    .flow-container {
-      max-width: 1320px;
-      margin: 20px auto 48px;
-      padding: 0 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-    }
-    .pipeline-wrap {
-      display: grid;
-      grid-template-columns: repeat(7, minmax(0, 1fr));
-      gap: 10px;
-      align-items: stretch;
-    }
+    body.ui code { font-family: var(--ui-mono); font-size: 0.9em; padding: 1px 5px; border-radius: 5px; background: var(--ui-surface-3); border: 1px solid var(--ui-border); color: var(--ui-text); overflow-wrap: anywhere; }
+    body.ui strong { font-weight: 650; }
+    .fl-wrap { width: 100%; max-width: 1320px; margin: 0 auto; padding-left: max(var(--ui-pad), env(safe-area-inset-left)); padding-right: max(var(--ui-pad), env(safe-area-inset-right)); }
+
+    /* ---------- header (sama dengan /live) ---------- */
+    .fl-header { position: sticky; top: 0; z-index: 60; flex-direction: column; background: var(--ui-header-bg); backdrop-filter: saturate(160%) blur(12px); -webkit-backdrop-filter: saturate(160%) blur(12px); border-bottom: 1px solid var(--ui-border); padding-top: env(safe-area-inset-top); }
+    .fl-header-row { display: flex; align-items: center; gap: var(--ui-gap); min-height: 56px; }
+    .fl-brand { display: flex; align-items: center; gap: 10px; min-width: 0; margin-right: auto; }
+    .fl-logo { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--ui-accent); color: #fff; flex: 0 0 auto; }
+    .fl-logo .ui-icon { width: 18px; height: 18px; stroke-width: 2; }
+    .fl-brand-text { min-width: 0; }
+    .fl-title { margin: 0; font-size: var(--ui-fs-lg); font-weight: 650; letter-spacing: -0.01em; line-height: 1.15; white-space: nowrap; }
+    .fl-subtitle { margin: 0; font-size: var(--ui-fs-xs); color: var(--ui-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .fl-actions { display: flex; align-items: center; gap: 6px; }
+    .fl-actions .ui-btn svg { width: 16px; height: 16px; }
+
+    /* ---------- isi ---------- */
+    .flow-container { display: flex; flex-direction: column; gap: var(--ui-gap); padding-top: var(--ui-pad); padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+    .fl-card { padding: var(--ui-pad); min-width: 0; }
+    .fl-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .fl-card h2 { margin: 0; font-size: var(--ui-fs-lg); font-weight: 650; letter-spacing: -0.01em; line-height: 1.35; }
+    .fl-card-sub { margin: 4px 0 0; font-size: var(--ui-fs-sm); color: var(--ui-muted); line-height: 1.5; }
+    .flow-table-wrap, .json-pre { margin-top: 12px; }
+
+    .live-strip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .live-label { font-size: var(--ui-fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ui-muted); margin-right: 4px; }
+    .live-subrow { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--ui-border); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .live-subrow .code-pill { white-space: normal; word-break: break-word; line-height: 1.45; border-radius: 10px; height: auto; padding: 4px 9px; }
+
+    .code-pill { display: inline-flex; align-items: center; min-height: 24px; padding: 2px 9px; border-radius: var(--ui-r-pill); font: 500 var(--ui-fs-xs) / 1.3 var(--ui-mono); background: var(--ui-surface-2); border: 1px solid var(--ui-border); color: var(--ui-text-2); }
+    .code-pill.ok { color: var(--ui-ok-fg); border-color: color-mix(in srgb, var(--ui-ok) 35%, transparent); background: color-mix(in srgb, var(--ui-ok) 11%, transparent); }
+    .code-pill.warn { color: var(--ui-warn-fg); border-color: color-mix(in srgb, var(--ui-warn) 38%, transparent); background: color-mix(in srgb, var(--ui-warn) 11%, transparent); }
+    .code-pill.info { color: var(--ui-info-fg); border-color: color-mix(in srgb, var(--ui-accent) 38%, transparent); background: color-mix(in srgb, var(--ui-accent) 12%, transparent); }
+
+    /* diagram pipeline */
+    .pipeline-wrap { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; align-items: stretch; }
+    .stage-node { position: relative; text-align: left; padding: 11px 12px; border-radius: var(--ui-r-md); border: 1px solid var(--ui-border); background: var(--ui-surface-2); color: var(--ui-text); cursor: pointer; font-family: var(--ui-font); display: flex; flex-direction: column; gap: 4px; transition: border-color 0.15s ease, background-color 0.15s ease; }
+    @media (hover: hover) { .stage-node:hover { border-color: var(--ui-border-strong); background: var(--ui-surface-3); } }
+    .stage-node.active { border-color: var(--ui-accent); background: color-mix(in srgb, var(--ui-accent) 12%, var(--ui-surface-2)); box-shadow: 0 0 0 1px var(--ui-accent); }
+    .stage-step { font-size: var(--ui-fs-2xs); font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ui-muted); }
+    .stage-node.active .stage-step { color: var(--ui-info-fg); }
+    .stage-title { font-size: var(--ui-fs-md); font-weight: 650; line-height: 1.3; }
+    .stage-sub { font-size: var(--ui-fs-xs); color: var(--ui-muted); line-height: 1.4; }
+    .detail-card { margin-top: 12px; background: var(--ui-surface-2); border: 1px solid var(--ui-border); border-radius: var(--ui-r-md); padding: 14px 16px; }
+    .detail-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .detail-title { font-size: var(--ui-fs-lg); font-weight: 650; }
+    .detail-summary { margin: 6px 0 0; font-size: var(--ui-fs-md); color: var(--ui-text-2); line-height: 1.55; }
+    .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 12px; }
+    .detail-grid > * { min-width: 0; }
+    .detail-list { margin: 8px 0 0; padding-left: 18px; line-height: 1.6; font-size: var(--ui-fs-md); color: var(--ui-text); }
+    .detail-list li { margin-bottom: 5px; }
+    .pill-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+    /* dua kolom tengah */
+    .info-two-col { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: var(--ui-gap); }
+    .info-two-col > * { min-width: 0; }
+    .flow-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; border: 1px solid var(--ui-border); border-radius: var(--ui-r-md); overscroll-behavior-x: contain; }
+    .data-table { width: 100%; border-collapse: collapse; font-size: var(--ui-fs-sm); line-height: 1.5; }
+    .data-table th, .data-table td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--ui-border); vertical-align: top; }
+    .data-table tbody tr:last-child td { border-bottom: 0; }
+    .data-table code { white-space: nowrap; overflow-wrap: normal; }
+    .data-table td:nth-child(3) { min-width: 280px; }
+    .data-table th { font-size: var(--ui-fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ui-muted); background: var(--ui-surface-2); }
+    .json-pre { margin: 0; padding: 14px; border-radius: var(--ui-r-md); background: #0a0e15; border: 1px solid var(--ui-border); color: #dbe4f3; font: 11.5px / 1.5 var(--ui-mono); max-width: 100%; overflow: auto; max-height: 540px; -webkit-overflow-scrolling: touch; }
+
+    /* audit */
+    .audit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .audit-item { border: 1px solid var(--ui-border); border-left-width: 3px; border-radius: var(--ui-r-md); padding: 12px 14px; background: var(--ui-surface-2); min-width: 0; }
+    .audit-item.ok { border-left-color: var(--ui-ok); }
+    .audit-item.info { border-left-color: var(--ui-accent); }
+    .audit-item.warn { border-left-color: var(--ui-warn); }
+    .audit-title { font-weight: 650; font-size: var(--ui-fs-md); margin-bottom: 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .audit-body { font-size: var(--ui-fs-md); color: var(--ui-text-2); line-height: 1.6; }
+
+    /* login */
+    .flow-auth-gate { max-width: 440px; margin: 80px auto; padding: 24px; text-align: center; }
+    .flow-auth-gate h2 { margin: 0 0 6px; font-size: var(--ui-fs-lg); font-weight: 650; }
+    .flow-auth-gate p { margin: 0 0 16px; color: var(--ui-muted); line-height: 1.5; }
+
+    /* ---------- responsif ---------- */
     @media (max-width: 1180px) {
       .pipeline-wrap { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .fl-modnav .fl-mod-label-long { display: none; }
     }
-    @media (max-width: 720px) {
-      .pipeline-wrap { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    }
-    .stage-node {
-      position: relative;
-      text-align: left;
-      padding: 12px 13px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--panel-2);
-      cursor: pointer;
-      transition: all 0.16s ease;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .stage-node:hover {
-      border-color: var(--accent);
-      background: var(--panel);
-      transform: translateY(-1px);
-      box-shadow: var(--shadow-sm);
-    }
-    .stage-node.active {
-      border-color: var(--accent);
-      background: var(--accent-soft);
-      box-shadow: 0 0 0 1px var(--accent);
-    }
-    .stage-step {
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--muted);
-    }
-    .stage-node.active .stage-step { color: var(--accent); }
-    .stage-title {
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--text);
-    }
-    .stage-sub {
-      font-size: 11.5px;
-      color: var(--muted);
-      line-height: 1.35;
-    }
-    .detail-card {
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 16px;
-    }
-    .detail-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px;
-      margin-top: 12px;
+    @media (max-width: 1024px) {
+      .fl-subtitle { display: none; }
+      .fl-back-label { display: none; }
+      .fl-back { width: 34px; padding: 0; }
+      .info-two-col { grid-template-columns: minmax(0, 1fr); }
+      .audit-grid { grid-template-columns: 1fr; }
     }
     @media (max-width: 820px) {
       .detail-grid { grid-template-columns: 1fr; }
     }
-    .pill-list {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-top: 8px;
+    @media (max-width: 760px) {
+      :root { --ui-pad: 12px; --ui-gap: 10px; }
+      .fl-header { position: static; backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--ui-bg); }
+      .fl-header-row { flex-wrap: wrap; min-height: 0; padding-top: 10px; padding-bottom: 10px; row-gap: 10px; }
+      .fl-title { font-size: var(--ui-fs-md); white-space: normal; }
+      .fl-modnav { order: 3; width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); }
+      .fl-modnav > a { padding: 0 4px; font-size: var(--ui-fs-xs); }
+      .pipeline-wrap { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .pipeline-wrap > :last-child { grid-column: 1 / -1; }
+      .detail-card { padding: 12px; }
+      .json-pre { max-height: 400px; font-size: 11px; padding: 11px; }
+      .data-table { min-width: 820px; }
+      .fl-table-hint { display: block !important; }
     }
-    .code-pill {
-      display: inline-flex;
-      align-items: center;
-      padding: 3px 8px;
-      border-radius: 999px;
-      font-size: 11.5px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      color: var(--text);
+    @media (pointer: coarse) {
+      .fl-back { min-width: var(--ui-tap); }
+      .stage-node { min-height: 44px; }
     }
-    .code-pill.warn {
-      background: #fef3c7;
-      border-color: #f59e0b;
-      color: #92400e;
-    }
-    .code-pill.ok {
-      background: #dcfce7;
-      border-color: #22c55e;
-      color: #166534;
-    }
-    .code-pill.info {
-      background: var(--accent-soft);
-      border-color: var(--accent);
-      color: #1d4ed8;
-    }
-    .info-two-col {
-      display: grid;
-      grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
-      gap: 18px;
-    }
-    .info-two-col > * {
-      min-width: 0;
-    }
-    @media (max-width: 980px) {
-      .info-two-col { grid-template-columns: minmax(0, 1fr); }
-    }
-    .data-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13px;
-    }
-    .data-table th, .data-table td {
-      text-align: left;
-      padding: 9px 10px;
-      border-bottom: 1px solid var(--border);
-      vertical-align: top;
-    }
-    .data-table th {
-      font-size: 11.5px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--muted);
-      background: var(--panel-2);
-    }
-    .json-pre {
-      margin: 0;
-      padding: 14px;
-      border-radius: 8px;
-      background: #0f172a;
-      color: #e2e8f0;
-      font-size: 11.5px;
-      line-height: 1.48;
-      max-width: 100%;
-      overflow-x: auto;
-      max-height: 540px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    }
-    .audit-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
-    @media (max-width: 860px) {
-      .audit-grid { grid-template-columns: 1fr; }
-    }
-    .audit-item {
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px 14px;
-      background: var(--panel-2);
-    }
-    .audit-item.warn {
-      border-left: 4px solid var(--amber);
-      background: #fffbeb;
-    }
-    .audit-item.ok {
-      border-left: 4px solid var(--green);
-      background: #f0fdf4;
-    }
-    .audit-item.info {
-      border-left: 4px solid var(--accent);
-      background: #f8fbff;
-    }
-    html[data-theme="dark"] .code-pill.warn {
-      background: rgba(245, 158, 11, 0.16);
-      border-color: rgba(245, 158, 11, 0.45);
-      color: #fcd34d;
-    }
-    html[data-theme="dark"] .code-pill.ok {
-      background: rgba(34, 197, 94, 0.15);
-      border-color: rgba(34, 197, 94, 0.45);
-      color: #4ade80;
-    }
-    html[data-theme="dark"] .code-pill.info {
-      background: rgba(59, 130, 246, 0.18);
-      border-color: rgba(59, 130, 246, 0.45);
-      color: #93c5fd;
-    }
-    html[data-theme="dark"] .audit-item.warn {
-      background: rgba(245, 158, 11, 0.1);
-    }
-    html[data-theme="dark"] .audit-item.ok {
-      background: rgba(34, 197, 94, 0.09);
-    }
-    html[data-theme="dark"] .audit-item.info {
-      background: rgba(59, 130, 246, 0.1);
-    }
-    html[data-theme="dark"] .json-pre {
-      background: #0b0e13;
-      border: 1px solid var(--border);
-      color: #dbe4f3;
-    }
-    .audit-title {
-      font-weight: 700;
-      font-size: 13.5px;
-      margin-bottom: 5px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .live-strip {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-    }
-    .live-subrow {
-      margin-top: 8px;
-      padding-top: 8px;
-      border-top: 1px dashed var(--border);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      align-items: center;
-    }
-    .live-subrow .code-pill {
-      white-space: normal;
-      word-break: break-word;
-      line-height: 1.4;
-      border-radius: 10px;
-    }
-    .flow-table-wrap {
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-      max-width: 100%;
-    }
-    @media (max-width: 1024px) {
-      .flow-container {
-        margin: 14px auto 36px;
-        padding: 0 14px;
-        gap: 14px;
-      }
-      .topbar .brand {
-        white-space: normal;
-        min-width: 0;
-        flex: 1 1 auto;
-      }
-      .topbar .brand .subtitle {
-        display: none;
-      }
-    }
-    @media (max-width: 859px) {
-      .topbar .topbar-actions {
-        flex: 0 0 auto;
-        justify-content: flex-end;
-      }
-    }
-    @media (max-width: 720px) {
-      .flow-container {
-        margin: 12px auto 32px;
-        padding: 0 12px;
-        gap: 12px;
-      }
-      .flow-container > .card {
-        padding: 14px !important;
-      }
-      .detail-card {
-        padding: 12px;
-      }
-      .json-pre {
-        max-height: 400px;
-        font-size: 11px;
-        padding: 11px;
-      }
-      .data-table {
-        min-width: 540px;
-        font-size: 12.5px;
-      }
-    }
-      .flow-auth-gate {
-        max-width: 440px;
-        margin: 90px auto;
-        padding: 28px;
-        background: var(--panel);
-        border: 1px solid var(--border);
-        border-radius: 12px;
-        text-align: center;
-      }
-      .flow-auth-gate h2 { margin: 0 0 8px; font-size: 20px; }
-      .flow-auth-gate p { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
-    </style>
+    @media (prefers-reduced-motion: reduce) { .stage-node { transition: none; } }
+    .fl-table-hint { display: none; margin: 10px 0 -4px; font-size: var(--ui-fs-xs); color: var(--ui-muted); }
+  </style>
 </head>
-<body>
-  <div id="flowAuthGate" class="flow-auth-gate" style="display:none;">
-    <h2>Login Diperlukan</h2>
+<body class="ui">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 4v4"/><circle cx="12" cy="3.5" r="0.8"/><path d="M9.5 13h.01M14.5 13h.01"/><path d="M9.5 16.2h5"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V5.5A1.5 1.5 0 0 0 17.5 4h-12A2.5 2.5 0 0 0 3 6.5v11A2.5 2.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/><path d="M21 9.5h-5a2.5 2.5 0 0 0 0 5h5z"/></symbol>
+    <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></symbol>
+    <symbol id="i-flow" viewBox="0 0 24 24"><rect x="3" y="4" width="6" height="5" rx="1.5"/><rect x="15" y="4" width="6" height="5" rx="1.5"/><rect x="9" y="15" width="6" height="5" rx="1.5"/><path d="M9 6.5h6M18 9v2.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 0 6 14.5V15M12 13v2"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+  </svg>
+
+  <div id="flowAuthGate" class="flow-auth-gate ui-card" style="display:none;">
+    <h2>Sesi login diperlukan</h2>
     <p>Silakan login di halaman utama Scanner terlebih dahulu untuk mengakses halaman Alur Scan &amp; Audit Data.</p>
-    <a href="/" class="btn btn-primary" style="text-decoration:none;">Buka Halaman Login</a>
+    <a href="/" class="ui-btn ui-btn-primary">Buka halaman login</a>
   </div>
 
-  <header id="flowTopbar" class="topbar" style="display:none;">
-    <div class="brand">
-      <div class="brand-badge">M</div>
-      <div>
-        <h1>Alur Scan &amp; Audit Data Sistem</h1>
-        <p class="subtitle">5 Mode Seleksi (Top N / Auto / AI Autopilot / Event Radar / Custom) &rarr; BTC Context &rarr; Closed-Candle Features &rarr; Strategy Router &amp; Prescreen &rarr; AI v5 + Critic &rarr; Risk Guard &rarr; WS Tracker, MEXC &amp; Telegram</p>
+  <header id="flowTopbar" class="fl-header" style="display:none;">
+    <div class="fl-wrap">
+      <div class="fl-header-row">
+        <div class="fl-brand">
+          <span class="fl-logo"><svg class="ui-icon" aria-hidden="true"><use href="#i-flow"/></svg></span>
+          <div class="fl-brand-text">
+            <h1 class="fl-title">Alur Scan &amp; Audit Data</h1>
+            <p class="fl-subtitle" title="5 Mode Seleksi → BTC Context → Closed-Candle Features → Strategy Router &amp; Prescreen → AI v5 + Critic → Risk Guard → WS Tracker, MEXC &amp; Telegram">5 Mode Seleksi → BTC Context → Features → Router &amp; Prescreen → AI v5 + Critic → Risk Guard → Tracker</p>
+          </div>
+        </div>
+        <nav class="ui-seg fl-modnav" aria-label="Modul">
+          <a href="/"><svg class="ui-icon" aria-hidden="true"><use href="#i-scan"/></svg>Scanner</a>
+          <a href="/automation"><svg class="ui-icon" aria-hidden="true"><use href="#i-bot"/></svg><span><span class="fl-mod-label-long">AI </span>Automation</span></a>
+          <a href="/spot"><svg class="ui-icon" aria-hidden="true"><use href="#i-wallet"/></svg>Spot</a>
+          <a href="/live"><svg class="ui-icon" aria-hidden="true"><use href="#i-live"/></svg>Live</a>
+        </nav>
+        <div class="fl-actions">
+          <a href="/" class="ui-btn fl-back" title="Kembali ke Scanner" aria-label="Kembali ke Scanner"><svg class="ui-icon" aria-hidden="true"><use href="#i-back"/></svg><span class="fl-back-label">Kembali</span></a>
+          <button type="button" id="btn-toggle-theme" class="ui-btn ui-btn-icon" title="Ganti tema tampilan" aria-label="Ganti tema tampilan" aria-pressed="false"></button>
+        </div>
       </div>
-    </div>
-
-    <div class="topbar-actions">
-      <button type="button" id="btn-toggle-theme" class="btn btn-secondary btn-icon-toggle" title="Ganti tema tampilan" aria-label="Ganti tema tampilan" aria-pressed="false"></button>
-      <a href="/" class="btn btn-secondary" style="text-decoration:none;">&larr; Kembali ke Dashboard</a>
     </div>
   </header>
 
-  <main id="flowMain" class="flow-container" style="display:none;">
+  <main id="flowMain" class="fl-wrap flow-container" style="display:none;">
     <!-- Live Runtime Config Bar -->
-    <section class="card" style="padding: 14px 18px;">
+    <section class="ui-card fl-card">
       <div class="live-strip">
-        <strong style="font-size: 13px;">Konfigurasi Runtime:</strong>
+        <span class="live-label">Konfigurasi runtime</span>
         <span id="live-mode" class="code-pill">Memuat settings...</span>
         <span id="live-pairs" class="code-pill">Pair Mode: -</span>
         <span id="live-risk" class="code-pill">Risk Profile: -</span>
@@ -351,19 +188,19 @@
         <span id="live-telegram" class="code-pill">Telegram: -</span>
       </div>
       <div class="live-subrow">
-        <strong style="font-size: 12px; color: var(--muted);">Strategi Aktif:</strong>
+        <span class="live-label">Strategi aktif</span>
         <span id="live-strategies" class="code-pill">Memuat strategi...</span>
       </div>
     </section>
 
     <!-- Interactive Pipeline Diagram -->
-    <section class="card" style="padding: 18px;">
-      <div class="card-header" style="margin-bottom: 12px;">
+    <section class="ui-card fl-card">
+      <div class="fl-card-head">
         <div>
-          <h3 style="margin:0;">Diagram Interaktif Alur Scan (<code style="font-size:12px;">app/core/pipeline.py</code>)</h3>
-          <p class="subtitle-sm" style="margin:3px 0 0;">Arsitektur <strong>Streaming Producer-Consumer</strong>: kline, pre-filter, &amp; prescreen langsung mengalir ke worker AI tanpa menunggu semua pair selesai. Klik tahap untuk detail.</p>
+          <h2>Diagram interaktif alur scan (<code>app/core/pipeline.py</code>)</h2>
+          <p class="fl-card-sub">Arsitektur <strong>Streaming Producer-Consumer</strong>: kline, pre-filter, &amp; prescreen langsung mengalir ke worker AI tanpa menunggu semua pair selesai. Klik tahap untuk detail.</p>
         </div>
-        <span class="badge badge-neutral">7 Tahap Pipeline</span>
+        <span class="ui-chip">7 tahap pipeline</span>
       </div>
 
       <div class="pipeline-wrap" id="stage-buttons">
@@ -404,15 +241,16 @@
         </button>
       </div>
 
-      <div id="stage-detail" class="detail-card" style="margin-top: 14px;"></div>
+      <div id="stage-detail" class="detail-card" aria-live="polite"></div>
     </section>
 
     <!-- Middle Grid: MEXC Data Table + JSON Snapshot Example -->
     <section class="info-two-col">
-      <div class="card" style="padding: 18px;">
-        <h3 style="margin: 0 0 6px;">Apa Saja yang Diambil dari MEXC?</h3>
-        <p class="subtitle-sm" style="margin: 0 0 12px;">Diimplementasikan di <code>app/scanner/mexc_public.py</code> (dengan rate-limit pacing 80ms &amp; retry code <code>510</code>) dan diolah di <code>app/scanner/features.py</code>.</p>
+      <div class="ui-card fl-card">
+        <h2>Apa saja yang diambil dari MEXC?</h2>
+        <p class="fl-card-sub">Diimplementasikan di <code>app/scanner/mexc_public.py</code> (dengan rate-limit pacing 80ms &amp; retry code <code>510</code>) dan diolah di <code>app/scanner/features.py</code>.</p>
 
+        <p class="fl-table-hint">Geser tabel ke samping untuk melihat semua kolom.</p>
         <div class="flow-table-wrap">
         <table class="data-table">
           <thead>
@@ -455,9 +293,9 @@
         </div>
       </div>
 
-      <div class="card" style="padding: 18px;">
-        <h3 style="margin: 0 0 6px;">Contoh Payload <code>MARKET SNAPSHOT</code> ke AI</h3>
-        <p class="subtitle-sm" style="margin: 0 0 12px;">Bentuk exact JSON yang diterima LLM (<code>ANALYZER_PROMPT_VERSION = v5</code>) untuk setiap pasangan <code>(pair, strategi)</code>.</p>
+      <div class="ui-card fl-card">
+        <h2>Contoh payload <code>MARKET SNAPSHOT</code> ke AI</h2>
+        <p class="fl-card-sub">Bentuk exact JSON yang diterima LLM (<code>ANALYZER_PROMPT_VERSION = v5</code>) untuk setiap pasangan <code>(pair, strategi)</code>.</p>
         <pre class="json-pre">{
   "symbol": "ETH_USDT",
   "market_ticker": {
@@ -536,13 +374,13 @@
     </section>
 
     <!-- Audit & System Capabilities Section -->
-    <section class="card" style="padding: 18px;">
-      <div class="card-header" style="margin-bottom: 12px;">
+    <section class="ui-card fl-card">
+      <div class="fl-card-head">
         <div>
-          <h3 style="margin:0;">Audit Arsitektur &amp; Sinkronisasi Fitur Terkini</h3>
-          <p class="subtitle-sm" style="margin:3px 0 0;">Ringkasan pembaruan terbaru pada pipeline scan, AI engine, validasi risiko, dan outcome tracker.</p>
+          <h2>Audit arsitektur &amp; sinkronisasi fitur terkini</h2>
+          <p class="fl-card-sub">Ringkasan pembaruan terbaru pada pipeline scan, AI engine, validasi risiko, dan outcome tracker.</p>
         </div>
-        <span class="badge badge-hit-tp">Tersinkronisasi (v5)</span>
+        <span class="ui-chip is-ok"><span class="dot"></span>Tersinkronisasi (v5)</span>
       </div>
 
       <div class="audit-grid">
@@ -551,7 +389,7 @@
             <span class="code-pill ok">AI EVENT RADAR + AUTOPILOT</span>
             <span>Hemat Token: Candle-Close Queue &amp; 1 Strategi/Pair</span>
           </div>
-          <div style="font-size:13px; color:var(--text);">
+          <div class="audit-body">
             <strong>AI Event Radar</strong> (<code>AI_EVENT_DRIVEN</code>) memantau 200+ pair likuid tiap 20 detik (<strong>0 token AI</strong> saat sepi), menampung anomali (<em>Price Burst / OI Spike / Break 24h / BTC Shock</em>) di antrean konfirmasi, lalu memicu AI tepat +5 detik setelah candle LTF (<code>Min5</code>/<code>Min15</code>) <strong>CLOSE</strong>. Bersama <strong>AI Autopilot</strong> (<code>AI_AUTOPILOT</code>), setiap pair dipetakan ke <strong>1 strategi terbaik</strong> (bukan <code>N&times;M</code>).
           </div>
         </div>
@@ -561,7 +399,7 @@
             <span class="code-pill ok">TELEGRAM 1-TAP COPY + SMART PRUNE</span>
             <span>Notifikasi Granular Anti-Spam &amp; Perawatan DB Aman</span>
           </div>
-          <div style="font-size:13px; color:var(--text);">
+          <div class="audit-body">
             Telegram mengirim <strong>Setup Baru</strong> (semua mode scan) dengan format <code>&lt;code&gt;</code> 1-tap copy (tanpa koma ribuan), sedangkan <strong>Entry Hit / TP50 / TP-SL</strong> khusus untuk setup yang sudah punya order MEXC. Fitur <strong>Smart Prune</strong> (<code>POST /api/scanner/runs/prune</code>) membersihkan <code>scan_runs</code> kosong &amp; <code>scan_evaluations</code> lama sambil menjaga <code>trade_setups</code> 100% utuh.
           </div>
         </div>
@@ -571,7 +409,7 @@
             <span class="code-pill info">MEXC PRIVATE TOGGLE + CLOSE/SYNC</span>
             <span>Master Kill-Switch, Full Close 100% &amp; Tautkan Posisi</span>
           </div>
-          <div style="font-size:13px; color:var(--text);">
+          <div class="audit-body">
             Toggle <code>mexc_private_enabled</code> mematikan total seluruh koneksi Private API &amp; Private WS (0 request akun, Live Trading otomatis OFF) sementara Live Chart &amp; Public Tracker tetap jalan 100%. Saat aktif, mendukung <strong>Close Position 100%</strong>, <strong>Tautkan dari MEXC</strong> (anti-dobel <code>409</code>), dan info sisa kontrak <code>PARTIAL (X/Y &bull; Z%)</code>.
           </div>
         </div>
@@ -581,7 +419,7 @@
             <span class="code-pill info">AI SCHEMA v5 + CRITIC + MULTI-FORMAT</span>
             <span>Reasoning-First, ADX/CHOP, Orderbook &amp; Auto-Retry</span>
           </div>
-          <div style="font-size:13px; color:var(--text);">
+          <div class="audit-body">
             Snapshot mencakup <code>adx14</code>, <code>chop14</code>, <code>daily_vwap</code>, <code>pdh/pdl</code>, S/R cluster (<code>touches</code>), <code>oi_delta_pct</code>, <code>orderbook</code>, <code>macro_tf</code> (4H/1D), dan <code>relative_strength_vs_btc</code>. Mendukung adapter <strong>Anthropic Messages / OpenAI Chat / Responses</strong>, auto-retry saat JSON terpotong/kosong, serta <strong>AI Critic (Tahap 2)</strong> opsional.
           </div>
         </div>
@@ -591,7 +429,7 @@
             <span class="code-pill ok">RISK, COOLDOWN &amp; EXPOSURE GUARD</span>
             <span>ATR Bounds, Fee R:R, SL Cooldown &amp; Hard Filters</span>
           </div>
-          <div style="font-size:13px; color:var(--text);">
+          <div class="audit-body">
             <code>validator.py</code> menegakkan konsistensi checklist, hard-filter F1–F4, jarak SL (<code>0.35&times;</code>–<code>5.0&times; ATR14</code>), R:R bersih pasca fee <code>0.04%</code>, anti-konflik arah, <strong>SL Cooldown</strong> per simbol (<code>sl_cooldown_minutes</code>), serta <strong>Directional Exposure Cap</strong> (<code>max_active_same_direction</code>).
           </div>
         </div>
@@ -601,7 +439,7 @@
             <span class="code-pill ok">HYBRID WS/REST TRACKER + BEP</span>
             <span>Realtime Ticker/Kline WS, Auto SL&rarr;BEP &amp; Live PnL%</span>
           </div>
-          <div style="font-size:13px; color:var(--text);">
+          <div class="audit-body">
             Tracker mode <code>LIVE</code> memantau harga via <strong>MEXC Public WS</strong> (<code>certifi</code> TLS) + rekonsiliasi REST adaptif (<code>Min1</code>/<code>Min5</code>/<code>Min15</code>). Mendukung 11 status setup, saran &amp; aksi <strong>SL&rarr;BEP</strong>, deteksi <strong>Auto TP50+BEP</strong>, dan tombol <strong>Cek Validitas (AI)</strong> on-demand.
           </div>
         </div>
@@ -757,22 +595,22 @@
       });
       const s = STAGES[key];
       const box = document.getElementById("stage-detail");
-      const leftHtml = `<ul style="margin:8px 0 0; padding-left:18px; line-height:1.58; font-size:13px;">${s.leftItems.map(i => `<li style="margin-bottom:4px;">${i}</li>`).join("")}</ul>`;
+      const leftHtml = `<ul class="detail-list">${s.leftItems.map(i => `<li>${i}</li>`).join("")}</ul>`;
       const rightHtml = `<div class="pill-list">${s.rightPills.map(p => `<span class="code-pill">${p}</span>`).join("")}</div>`;
 
       box.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-          <strong style="font-size:15px;">${s.title}</strong>
-          <span class="code-pill">${s.badge}</span>
+        <div class="detail-head">
+          <strong class="detail-title">${s.title}</strong>
+          <span class="code-pill info">${s.badge}</span>
         </div>
-        <p style="margin:6px 0 0; font-size:13px; color:var(--muted);">${s.summary}</p>
+        <p class="detail-summary">${s.summary}</p>
         <div class="detail-grid">
           <div>
-            <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; color:var(--muted);">${s.leftTitle}</div>
+            <div class="ui-eyebrow">${s.leftTitle}</div>
             ${leftHtml}
           </div>
           <div>
-            <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; color:var(--muted);">${s.rightTitle}</div>
+            <div class="ui-eyebrow">${s.rightTitle}</div>
             ${rightHtml}
           </div>
         </div>
@@ -798,8 +636,7 @@
         ]);
 
         if (setRes.status === 401) {
-          document.getElementById("live-mode").textContent = "Silakan login di Dashboard untuk memuat konfigurasi live";
-          document.getElementById("live-strategies").textContent = "Login diperlukan";
+          location.replace("/?next=" + encodeURIComponent(location.pathname));
           return;
         }
 
@@ -900,7 +737,7 @@
     document.getElementById("btn-toggle-theme")?.addEventListener("click", () => {
       const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
       document.documentElement.setAttribute("data-theme", next);
-      try { localStorage.setItem("mexc_theme", next); } catch (_) {}
+      try { localStorage.setItem("mexc_dash_theme", next); } catch (_) {}
       renderFlowThemeButton();
     });
     renderFlowThemeButton();
@@ -908,19 +745,21 @@
     async function initFlowAuth() {
       let token = "";
       try { token = localStorage.getItem("mexc_auth_token") || ""; } catch (_) {}
+      // Belum login / sesi habis: ke layar login Scanner, lalu kembali ke /flow.
+      const toLogin = () => location.replace("/?next=" + encodeURIComponent(location.pathname));
       if (!token) {
-        document.getElementById("flowAuthGate").style.display = "block";
+        toLogin();
         return;
       }
       try {
         const res = await fetch("/api/auth/me", { headers: { Authorization: `Bearer ${token}` } });
         if (!res.ok) throw new Error("Unauthorized");
       } catch (_) {
-        document.getElementById("flowAuthGate").style.display = "block";
+        toLogin();
         return;
       }
       document.getElementById("flowAuthGate").style.display = "none";
-      document.getElementById("flowTopbar").style.display = "flex";
+      document.getElementById("flowTopbar").style.display = "block";
       document.getElementById("flowMain").style.display = "flex";
       loadLiveContext();
     }

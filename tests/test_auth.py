@@ -117,3 +117,61 @@ def test_cli_reset_password_and_revoke_tokens(db_session, unauthenticated_api_cl
         headers={"Authorization": f"Bearer {new_token}"},
     )
     assert r_me.status_code == 200
+
+
+PROTECTED_PAGES = ["/automation", "/automation/guide", "/spot", "/live", "/flow", "/docs", "/redoc", "/openapi.json"]
+
+
+def test_guest_is_redirected_from_every_page_to_login(unauthenticated_api_client):
+    client = unauthenticated_api_client
+    for path in PROTECTED_PAGES + ["/spot/", "/static/spot.html", "/static/index.html"]:
+        r = client.get(path, follow_redirects=False)
+        assert r.status_code == 303, path
+        assert r.headers["location"].startswith("/?next=/"), path
+
+    # Halaman login (Scanner) dan aset statis non-HTML tetap terbuka untuk tamu.
+    assert client.get("/").status_code == 200
+    assert client.get("/static/app.js").status_code == 200
+
+    # Cookie palsu tetap diarahkan ke login (dan cookie-nya dihapus).
+    client.cookies.set("mexc_page_session", "invalid.token.value")
+    r = client.get("/spot", follow_redirects=False)
+    assert r.status_code == 303
+    assert "mexc_page_session" in r.headers.get("set-cookie", "")
+    client.cookies.clear()
+
+
+def test_login_sets_page_cookie_and_logout_clears_it(unauthenticated_api_client):
+    client = unauthenticated_api_client
+    r_login = client.post(
+        "/api/auth/login",
+        json={"username": TEST_AUTH_USERNAME, "password": TEST_AUTH_PASSWORD},
+    )
+    assert r_login.status_code == 200
+    set_cookie = r_login.headers.get("set-cookie", "")
+    assert "mexc_page_session=" in set_cookie
+    assert "httponly" in set_cookie.lower()
+
+    for path in PROTECTED_PAGES:
+        assert client.get(path, follow_redirects=False).status_code == 200, path
+
+    # Cookie halaman tidak berlaku untuk API: API tetap wajib header Bearer.
+    assert client.get("/api/scanner/status").status_code == 401
+
+    assert client.post("/api/auth/logout").status_code == 200
+    assert client.get("/spot", follow_redirects=False).status_code == 303
+
+
+def test_page_session_sync_from_existing_bearer(unauthenticated_api_client):
+    client = unauthenticated_api_client
+    token = client.post(
+        "/api/auth/login",
+        json={"username": TEST_AUTH_USERNAME, "password": TEST_AUTH_PASSWORD},
+    ).json()["access_token"]
+    client.cookies.clear()  # mis. login dari sebelum fitur ini: token ada, cookie belum
+    assert client.get("/live", follow_redirects=False).status_code == 303
+
+    assert client.post("/api/auth/session").status_code == 401
+    r_sync = client.post("/api/auth/session", headers={"Authorization": f"Bearer {token}"})
+    assert r_sync.status_code == 200
+    assert client.get("/live", follow_redirects=False).status_code == 200

@@ -1,824 +1,346 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f4f6fa" media="(prefers-color-scheme: light)" />
   <title>Spot Portfolio &amp; DCA Tracker — Indodax IDR</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <script>/* pasang tema tersimpan sebelum render agar tidak berkedip */try{document.documentElement.setAttribute("data-theme",localStorage.getItem("mexc_dash_theme")==="light"?"light":"dark")}catch(e){}</script>
+  <!-- styles.css masih dipakai untuk komponen bersama (.pagination-bar, .hidden, input dasar);
+       ui_tokens.css dimuat sesudahnya sebagai acuan gaya (sama dengan /live & /automation). -->
   <link rel="stylesheet" href="/static/styles.css?v=20261208r" />
+  <link rel="stylesheet" href="/static/ui_tokens.css?v=20261213a" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <style>
-    .spot-auth-gate {
-      max-width: 440px;
-      margin: 90px auto;
-      padding: 28px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      box-shadow: var(--shadow-md);
-      text-align: center;
-    }
-    .spot-auth-gate h2 { margin: 0 0 8px; font-size: 20px; }
-    .spot-auth-gate p { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
-    .spot-main {
-      max-width: 1440px;
-      margin: 0 auto;
-      padding: 18px 24px 40px;
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-    .spot-kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 12px;
-    }
-    .spot-kpi-card {
-      background: var(--panel);
-      border: 1px solid var(--border-subtle);
-      border-radius: 10px;
-      padding: 14px 16px;
-      box-shadow: var(--shadow-sm);
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .spot-kpi-label {
-      font-size: 11.5px;
-      font-weight: 600;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-    }
-    .spot-kpi-value {
-      font-size: 20px;
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
-      color: var(--text);
-    }
-    .spot-kpi-sub {
-      font-size: 12px;
-      color: var(--muted);
-      font-variant-numeric: tabular-nums;
-    }
-    .spot-card {
-      background: var(--panel);
-      border: 1px solid var(--border-subtle);
-      border-radius: 10px;
-      padding: 16px 18px;
-      box-shadow: var(--shadow-sm);
-    }
-    .spot-card-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
-      margin-bottom: 12px;
-    }
-    .spot-card-head h2 {
-      margin: 0;
-      font-size: 15.5px;
-      font-weight: 700;
-    }
-    .spot-asset-chips {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-bottom: 12px;
-    }
-    .spot-asset-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--panel-2);
-      color: var(--text);
-      font-size: 12.5px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-    .spot-asset-chip:hover {
-      border-color: var(--accent);
-    }
-    .spot-asset-chip.active {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #ffffff;
-    }
-    .spot-asset-chip.active .chip-sub {
-      color: rgba(255, 255, 255, 0.88);
-    }
-    .chip-sub {
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--muted);
-    }
-    .spot-chart-controls {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .spot-chart-controls select,
-    .spot-chart-controls input {
-      padding: 6px 10px;
-      border: 1px solid var(--input-border);
-      border-radius: 6px;
-      background: var(--input-bg);
-      color: var(--text);
-      font-size: 12.5px;
-    }
-    .spot-tf-group {
-      display: inline-flex;
-      align-items: center;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 2px;
-      gap: 2px;
-    }
-    .spot-tf-btn {
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      font-size: 12px;
-      font-weight: 600;
-      padding: 4px 8px;
-      border-radius: 4px;
-      cursor: pointer;
-      transition: all 0.12s ease;
-    }
-    .spot-tf-btn:hover {
-      color: var(--text);
-      background: var(--panel-hover);
-    }
-    .spot-tf-btn.active {
-      background: var(--accent);
-      color: #ffffff;
-    }
-    .spot-chart-meta {
-      display: flex;
-      gap: 18px;
-      flex-wrap: wrap;
-      padding: 8px 12px;
-      margin-bottom: 10px;
-      border-radius: 8px;
-      background: var(--panel-2);
-      border: 1px solid var(--border-subtle);
-      font-size: 12.5px;
-      font-variant-numeric: tabular-nums;
-    }
-    .spot-chart-meta-item {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .spot-chart-meta-item .lbl { color: var(--muted); }
-    #spot-chart-container {
-      width: 100%;
-      height: 430px;
-      position: relative;
-      border-radius: 8px;
-      overflow: hidden;
-      border: 1px solid var(--border-subtle);
-    }
-    .spot-chart-loading {
-      position: absolute;
-      inset: 0;
-      z-index: 20;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      background: rgba(255, 255, 255, 0.72);
-      backdrop-filter: blur(2px);
-      color: var(--text);
-      font-size: 13px;
-      font-weight: 600;
-    }
-    [data-theme="dark"] .spot-chart-loading {
-      background: rgba(24, 25, 26, 0.75);
-    }
-    .spot-chart-loading.hidden {
-      display: none;
-    }
-    #spot-chart-container.is-ring-clickable,
-    #spot-chart-container.is-ring-clickable * {
-      cursor: pointer !important;
-    }
-    .spot-chart-tooltip {
-      position: absolute;
-      z-index: 25;
-      pointer-events: none;
-      min-width: 210px;
-      max-width: 290px;
-      padding: 10px 12px;
-      border-radius: 8px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      box-shadow: var(--shadow-md);
-      font-size: 12px;
-      line-height: 1.45;
-      color: var(--text);
-      font-variant-numeric: tabular-nums;
-    }
-    .spot-chart-tooltip.is-pinned {
-      pointer-events: auto;
-      border-color: var(--accent);
-      box-shadow: var(--shadow-lg, var(--shadow-md));
-    }
-    .spot-tt-pinbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin: -2px 0 6px;
-      padding-bottom: 5px;
-      border-bottom: 1px solid var(--border-subtle);
-      font-size: 10.5px;
-      font-weight: 600;
-      color: var(--accent);
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-    }
-    .spot-tt-close {
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      font-size: 16px;
-      line-height: 1;
-      padding: 0 3px;
-      cursor: pointer;
-      border-radius: 4px;
-    }
-    .spot-tt-close:hover {
-      color: var(--text);
-      background: var(--panel-hover);
-    }
-    .spot-tt-hint {
-      margin-top: 6px;
-      padding-top: 5px;
-      border-top: 1px solid var(--border-subtle);
-      font-size: 10.5px;
-      color: var(--muted);
-      text-align: center;
-    }
-    .spot-chart-tooltip.hidden {
-      display: none;
-    }
-    .spot-chart-rings-layer {
-      position: absolute;
-      inset: 0;
-      z-index: 12;
-      pointer-events: none;
-      overflow: hidden;
-    }
-    .spot-tx-ring {
-      position: absolute;
-      width: 14px;
-      height: 14px;
-      margin-left: -7px;
-      margin-top: -7px;
-      border-radius: 50%;
-      background: transparent;
-      box-sizing: border-box;
-      pointer-events: none;
-      transition: transform 0.12s ease, box-shadow 0.12s ease;
-    }
-    .spot-tx-ring.is-buy {
-      border: 2px solid #2563eb;
-      box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.25);
-    }
-    .spot-tx-ring.is-sell {
-      border: 2px solid #f97316;
-      box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.25);
-    }
-    .spot-tx-ring.is-hovered {
-      transform: scale(1.3);
-    }
-    .spot-tx-ring.is-buy.is-hovered,
-    .spot-tx-ring.is-buy.is-pinned {
-      box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.24);
-    }
-    .spot-tx-ring.is-sell.is-hovered,
-    .spot-tx-ring.is-sell.is-pinned {
-      box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.26);
-    }
-    .spot-tx-ring.is-pinned {
-      transform: scale(1.38);
-      border-width: 2.5px;
-    }
-    .spot-tt-item + .spot-tt-item {
-      margin-top: 8px;
-      padding-top: 8px;
-      border-top: 1px dashed var(--border-subtle);
-    }
-    .spot-tt-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 4px;
-    }
-    .spot-tt-time {
-      font-size: 11px;
-      color: var(--muted);
-    }
-    .spot-tt-row {
-      display: flex;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .spot-tt-lbl {
-      color: var(--muted);
-    }
-    .spot-tt-note {
-      margin-top: 4px;
-      font-size: 11px;
-      color: var(--muted);
-      font-style: italic;
-    }
-    .spot-spinner {
-      width: 26px;
-      height: 26px;
-      border-radius: 50%;
-      border: 3px solid var(--border);
-      border-top-color: var(--accent);
-      animation: spotSpin 0.75s linear infinite;
-    }
-    .spot-icon-btn {
-      width: 32px;
-      height: 32px;
-      padding: 0;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .spot-user-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      height: 32px;
-      padding: 0 11px;
-      border-radius: 999px;
-      background: var(--panel-2);
-      border: 1px solid var(--border-subtle);
-      font-size: 12.5px;
-      color: var(--muted);
-    }
-    .spot-user-pill strong {
-      color: var(--text);
-      font-weight: 700;
-    }
-    .spot-user-pill svg {
-      color: var(--accent);
-      flex-shrink: 0;
-    }
-    .spot-icon-btn.is-spinning svg {
-      animation: spotSpin 0.75s linear infinite;
-    }
-    @keyframes spotSpin {
-      to { transform: rotate(360deg); }
-    }
-    .spot-sim-bar {
-      margin-top: 12px;
-      padding: 12px 14px;
-      border-radius: 8px;
-      background: var(--panel-2);
-      border: 1px dashed var(--border);
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-      font-size: 12.5px;
-    }
-    .spot-sim-bar input {
-      width: 155px;
-      padding: 6px 9px;
-      border: 1px solid var(--input-border);
-      border-radius: 6px;
-      background: var(--input-bg);
-      color: var(--text);
-      font-size: 12.5px;
-    }
-    .spot-sim-result {
-      font-weight: 600;
-      color: var(--text);
-      font-variant-numeric: tabular-nums;
-    }
-    .spot-table-wrap {
-      overflow-x: auto;
-    }
-    .spot-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 12.5px;
-    }
-    .spot-table th,
-    .spot-table td {
-      padding: 9px 10px;
-      text-align: left;
-      border-bottom: 1px solid var(--border-subtle);
-      white-space: nowrap;
-      font-variant-numeric: tabular-nums;
-    }
-    .spot-table th {
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-      color: var(--muted);
-      background: var(--panel-2);
-    }
-    .spot-table td.notes-cell {
-      white-space: normal;
-      min-width: 140px;
-      max-width: 260px;
-      color: var(--muted);
-    }
-    .spot-modal-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, 0.55);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 200;
-      padding: 16px;
-    }
+    /* Variabel lama styles.css dipetakan ke --ui-* supaya markup dari spot.js ikut tema baru. */
+    body.ui {
+      --bg: var(--ui-bg);
+      --panel: var(--ui-surface);
+      --panel-2: var(--ui-surface-2);
+      --panel-hover: var(--ui-surface-3);
+      --input-bg: var(--ui-surface-2);
+      --btn-sec: var(--ui-surface-2);
+      --btn-sec-hover: var(--ui-surface-3);
+      --border: var(--ui-border-strong);
+      --border-subtle: var(--ui-border);
+      --input-border: var(--ui-border-strong);
+      --text: var(--ui-text);
+      --muted: var(--ui-muted);
+      --accent: var(--ui-accent);
+      --accent-hover: var(--ui-accent-hover);
+      --green: var(--ui-ok-fg);
+      --red: var(--ui-err-fg);
+      --amber: var(--ui-warn-fg);
+      --purple: var(--ui-lock-fg);
+      --shadow-sm: var(--ui-shadow);
+      --shadow-md: var(--ui-shadow-lg);
+      --shadow-lg: var(--ui-shadow-lg);
+      font-size: var(--ui-fs-md);
+    }
+    body.ui strong, body.ui b { font-weight: 650; }
+    .hidden { display: none !important; }
+    .spot-wrap { width: 100%; max-width: 1440px; margin: 0 auto; padding-left: max(var(--ui-pad), env(safe-area-inset-left)); padding-right: max(var(--ui-pad), env(safe-area-inset-right)); }
+
+    /* ---------- header (sama dengan /live) ---------- */
+    .sp-header { position: sticky; top: 0; z-index: 60; background: var(--ui-header-bg); backdrop-filter: saturate(160%) blur(12px); -webkit-backdrop-filter: saturate(160%) blur(12px); border-bottom: 1px solid var(--ui-border); padding-top: env(safe-area-inset-top); }
+    .sp-header-row { display: flex; align-items: center; gap: var(--ui-gap); min-height: 56px; }
+    .sp-brand { display: flex; align-items: center; gap: 10px; min-width: 0; margin-right: auto; }
+    .sp-logo { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--ui-accent); color: #fff; flex: 0 0 auto; }
+    .sp-logo .ui-icon { width: 18px; height: 18px; }
+    .sp-title { font-size: var(--ui-fs-lg); font-weight: 650; letter-spacing: -0.01em; line-height: 1.15; white-space: nowrap; }
+    .sp-subtitle { font-size: var(--ui-fs-xs); color: var(--ui-muted); white-space: nowrap; }
+    .sp-actions { display: flex; align-items: center; gap: 6px; }
+    .sp-actions .ui-btn svg { width: 16px; height: 16px; }
+    .spot-icon-btn.is-spinning svg { animation: uiSpin 0.75s linear infinite; }
+
+    /* ---------- tombol & input lama → gaya ui ---------- */
+    body.ui .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 34px; padding: 0 12px; border-radius: var(--ui-r-sm);
+      border: 1px solid var(--ui-border-strong); background: var(--ui-surface-2); color: var(--ui-text);
+      font: 600 var(--ui-fs-sm) / 1 var(--ui-font); text-decoration: none; white-space: nowrap; cursor: pointer; opacity: 1;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    body.ui .btn-sm { height: 30px; padding: 0 10px; font-size: var(--ui-fs-xs); }
+    body.ui .btn-primary { background: var(--ui-accent); border-color: transparent; color: var(--ui-accent-fg); }
+    body.ui .btn-secondary { background: var(--ui-surface-2); border-color: var(--ui-border-strong); color: var(--ui-text); }
+    body.ui .btn-danger { background: color-mix(in srgb, var(--ui-err) 8%, transparent); border-color: color-mix(in srgb, var(--ui-err) 45%, transparent); color: var(--ui-err-fg); }
+    body.ui .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    @media (hover: hover) {
+      body.ui .btn:hover:not(:disabled) { background: var(--ui-surface-3); border-color: var(--ui-border-strong); }
+      body.ui .btn-primary:hover:not(:disabled) { background: var(--ui-accent-hover); border-color: transparent; }
+      body.ui .btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--ui-err) 15%, transparent); border-color: color-mix(in srgb, var(--ui-err) 60%, transparent); }
+    }
+    body.ui input[type="text"], body.ui input[type="number"], body.ui input[type="datetime-local"], body.ui select, body.ui textarea {
+      height: 34px; padding: 0 10px; border-radius: var(--ui-r-sm);
+      border: 1px solid var(--ui-border-strong); background-color: var(--ui-surface-2); color: var(--ui-text);
+      font: 500 var(--ui-fs-md) / 1.2 var(--ui-font); box-shadow: none;
+    }
+    body.ui textarea { height: auto; padding: 8px 10px; line-height: 1.45; resize: vertical; }
+    body.ui select {
+      padding-right: 30px; appearance: none; -webkit-appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a94a6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right 10px center; background-size: 12px 12px;
+    }
+    body.ui input::placeholder, body.ui textarea::placeholder { color: var(--ui-muted); opacity: 1; }
+    body.ui input:focus, body.ui select:focus, body.ui textarea:focus { outline: none; border-color: var(--ui-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-accent) 22%, transparent); }
+    body.ui .text-green { color: var(--ui-ok-fg) !important; }
+    body.ui .text-red { color: var(--ui-err-fg) !important; }
+
+    /* ---------- shell ---------- */
+    .spot-main { display: flex; flex-direction: column; gap: var(--ui-gap); padding-top: var(--ui-pad); padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
+    .spot-auth-gate { max-width: 440px; margin: 80px auto; padding: 24px; text-align: center; }
+    .spot-auth-gate h2 { margin: 0 0 6px; font-size: var(--ui-fs-lg); font-weight: 650; }
+    .spot-auth-gate p { margin: 0 0 16px; color: var(--ui-muted); }
+
+    /* ---------- KPI ---------- */
+    .spot-kpi-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--ui-gap); }
+    .spot-kpi-card { background: var(--ui-surface); border: 1px solid var(--ui-border); border-radius: var(--ui-r-lg); box-shadow: var(--ui-shadow); padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .spot-kpi-label { font-size: var(--ui-fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ui-muted); line-height: 1.35; }
+    .spot-kpi-value { font-size: var(--ui-fs-xl); font-weight: 650; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; color: var(--ui-text); line-height: 1.25; overflow-wrap: anywhere; }
+    .spot-kpi-sub { font-size: var(--ui-fs-sm); color: var(--ui-muted); font-variant-numeric: tabular-nums; }
+
+    /* ---------- kartu ---------- */
+    .spot-card { background: var(--ui-surface); border: 1px solid var(--ui-border); border-radius: var(--ui-r-lg); box-shadow: var(--ui-shadow); padding: var(--ui-pad); min-width: 0; }
+    .spot-card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .spot-card-head h2 { margin: 0; font-size: var(--ui-fs-lg); font-weight: 650; letter-spacing: -0.01em; display: inline-flex; align-items: center; gap: 8px; }
+    .spot-card-head h2 .ui-icon { color: var(--ui-muted); }
+    .spot-chart-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    #spot-chart-symbol-input { width: 130px; font-weight: 650; text-transform: uppercase; }
+
+    /* tab timeframe/gaya = segmented control */
+    .spot-tf-group { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--ui-surface-3); border: 1px solid var(--ui-border); }
+    .spot-tf-btn { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ui-muted); font: 600 var(--ui-fs-sm) / 1 var(--ui-font); white-space: nowrap; cursor: pointer; flex-shrink: 0; }
+    .spot-tf-btn.active { background: var(--ui-surface); color: var(--ui-text); box-shadow: var(--ui-shadow); }
+    @media (hover: hover) { .spot-tf-btn:not(.active):hover { color: var(--ui-text); } }
+
+    /* chip aset */
+    .spot-asset-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .spot-asset-chips:empty { display: none; }
+    .spot-asset-chip { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: var(--ui-r-pill); border: 1px solid var(--ui-border); background: var(--ui-surface-2); color: var(--ui-text); font: 600 var(--ui-fs-sm) / 1 var(--ui-font); cursor: pointer; flex-shrink: 0; transition: border-color 0.15s ease, background-color 0.15s ease; }
+    @media (hover: hover) { .spot-asset-chip:hover { border-color: var(--ui-accent); } }
+    .spot-asset-chip.active { background: var(--ui-accent); border-color: transparent; color: var(--ui-accent-fg); }
+    .spot-asset-chip.active .chip-sub { color: rgba(255, 255, 255, 0.85); }
+    .chip-sub { font-size: var(--ui-fs-xs); font-weight: 500; color: var(--ui-muted); font-variant-numeric: tabular-nums; }
+
+    /* meta chart */
+    .spot-chart-meta { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+    .spot-chart-meta-item { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: var(--ui-r-sm); background: var(--ui-surface-2); border: 1px solid var(--ui-border); font-variant-numeric: tabular-nums; min-width: 0; }
+    .spot-chart-meta-item .lbl { color: var(--ui-muted); font-size: var(--ui-fs-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+    .spot-chart-meta-item strong { font-size: var(--ui-fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* chart */
+    #spot-chart-container { width: 100%; height: 440px; position: relative; border-radius: var(--ui-r-md); overflow: hidden; border: 1px solid var(--ui-border); background: var(--ui-surface); }
+    .spot-chart-loading { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: color-mix(in srgb, var(--ui-surface) 78%, transparent); backdrop-filter: blur(2px); color: var(--ui-text); font-size: var(--ui-fs-md); font-weight: 600; }
+    .spot-chart-loading.hidden { display: none; }
+    #spot-chart-container.is-ring-clickable, #spot-chart-container.is-ring-clickable * { cursor: pointer !important; }
+    .spot-spinner { width: 24px; height: 24px; border-radius: 50%; border: 3px solid var(--ui-border-strong); border-top-color: var(--ui-accent); animation: uiSpin 0.75s linear infinite; }
+    .spot-chart-tooltip { position: absolute; z-index: 25; pointer-events: none; min-width: 210px; max-width: 290px; padding: 10px 12px; border-radius: var(--ui-r-md); background: var(--ui-surface); border: 1px solid var(--ui-border-strong); box-shadow: var(--ui-shadow-lg); font-size: var(--ui-fs-sm); line-height: 1.45; color: var(--ui-text); font-variant-numeric: tabular-nums; }
+    .spot-chart-tooltip.is-pinned { pointer-events: auto; border-color: var(--ui-accent); }
+    .spot-chart-tooltip.hidden { display: none; }
+    .spot-tt-pinbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -2px 0 6px; padding-bottom: 5px; border-bottom: 1px solid var(--ui-border); font-size: var(--ui-fs-2xs); font-weight: 650; color: var(--ui-accent); text-transform: uppercase; letter-spacing: 0.04em; }
+    .spot-tt-close { border: none; background: transparent; color: var(--ui-muted); font-size: 16px; line-height: 1; padding: 0 3px; cursor: pointer; border-radius: 4px; }
+    @media (hover: hover) { .spot-tt-close:hover { color: var(--ui-text); background: var(--ui-surface-3); } }
+    .spot-tt-hint { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--ui-border); font-size: var(--ui-fs-2xs); color: var(--ui-muted); text-align: center; }
+    .spot-tt-item + .spot-tt-item { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--ui-border); }
+    .spot-tt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+    .spot-tt-time { font-size: var(--ui-fs-xs); color: var(--ui-muted); }
+    .spot-tt-row { display: flex; justify-content: space-between; gap: 10px; }
+    .spot-tt-lbl { color: var(--ui-muted); }
+    .spot-tt-note { margin-top: 4px; font-size: var(--ui-fs-xs); color: var(--ui-muted); font-style: italic; }
+    .spot-chart-rings-layer { position: absolute; inset: 0; z-index: 12; pointer-events: none; overflow: hidden; }
+    .spot-tx-ring { position: absolute; width: 14px; height: 14px; margin-left: -7px; margin-top: -7px; border-radius: 50%; background: transparent; box-sizing: border-box; pointer-events: none; transition: transform 0.12s ease, box-shadow 0.12s ease; }
+    .spot-tx-ring.is-buy { border: 2px solid #2563eb; box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.25); }
+    .spot-tx-ring.is-sell { border: 2px solid #f97316; box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.25); }
+    .spot-tx-ring.is-hovered { transform: scale(1.3); }
+    .spot-tx-ring.is-buy.is-hovered, .spot-tx-ring.is-buy.is-pinned { box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.24); }
+    .spot-tx-ring.is-sell.is-hovered, .spot-tx-ring.is-sell.is-pinned { box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.26); }
+    .spot-tx-ring.is-pinned { transform: scale(1.38); border-width: 2.5px; }
+
+    /* simulasi DCA */
+    .spot-sim-bar { margin-top: 12px; padding: 12px 14px; border-radius: var(--ui-r-md); background: var(--ui-surface-2); border: 1px dashed var(--ui-border-strong); display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; font-size: var(--ui-fs-sm); }
+    .spot-sim-bar > strong { width: 100%; font-size: var(--ui-fs-md); }
+    .spot-sim-bar label { display: flex; flex-direction: column; gap: 4px; color: var(--ui-text-2); font-weight: 600; }
+    .spot-sim-bar input { width: 170px; }
+    .spot-sim-result { align-self: center; font-weight: 600; color: var(--ui-text); font-variant-numeric: tabular-nums; }
+
+    /* tabel */
+    .spot-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--ui-border); border-radius: var(--ui-r-md); overscroll-behavior-x: contain; }
+    .spot-table { width: 100%; border-collapse: collapse; font-size: var(--ui-fs-sm); }
+    .spot-table th, .spot-table td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--ui-border); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .spot-table tbody tr:last-child td { border-bottom: 0; }
+    .spot-table th { font-size: var(--ui-fs-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ui-muted); background: var(--ui-surface-2); }
+    @media (hover: hover) { .spot-table tbody tr:hover td { background: color-mix(in srgb, var(--ui-surface-3) 55%, transparent); } }
+    .spot-table td.notes-cell { white-space: normal; min-width: 140px; max-width: 260px; color: var(--ui-muted); }
+    .spot-table td .btn + .btn { margin-left: 6px; }
+    body.ui .empty-cell { color: var(--ui-muted); }
+    .spot-table-hint { display: none; margin: -4px 0 8px; font-size: var(--ui-fs-xs); color: var(--ui-muted); }
+    .badge-buy, .badge-sell { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--ui-r-pill); font: 650 var(--ui-fs-2xs) / 1 var(--ui-font); letter-spacing: 0.02em; border: 1px solid; }
+    .badge-buy { color: var(--ui-info-fg); background: color-mix(in srgb, var(--ui-accent) 12%, transparent); border-color: color-mix(in srgb, var(--ui-accent) 38%, transparent); }
+    .badge-sell { color: var(--ui-warn-fg); background: color-mix(in srgb, #f97316 12%, transparent); border-color: color-mix(in srgb, #f97316 40%, transparent); }
+    body.ui .pagination-bar { border-top-color: var(--ui-border); font-variant-numeric: tabular-nums; }
+    body.ui .page-size-select { height: 30px !important; }
+    body.ui .page-info { color: var(--ui-text); }
+
+    /* modal */
+    .spot-modal-backdrop { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.66); display: flex; align-items: center; justify-content: center; z-index: 200; padding: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
     .spot-modal-backdrop.hidden { display: none; }
-    .spot-modal {
-      width: 100%;
-      max-width: 500px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      box-shadow: var(--shadow-lg);
-      overflow: hidden;
-    }
-    .spot-modal-head {
-      padding: 14px 18px;
-      border-bottom: 1px solid var(--border-subtle);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .spot-modal-head h3 { margin: 0; font-size: 16px; }
-    .spot-modal-body {
-      padding: 16px 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .spot-form-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
-    .spot-field {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .spot-field label {
-      font-size: 11.5px;
-      font-weight: 600;
-      color: var(--muted);
-    }
-    .spot-field input,
-    .spot-field select,
-    .spot-field textarea {
-      width: 100%;
-      padding: 8px 10px;
-      border: 1px solid var(--input-border);
-      border-radius: 6px;
-      background: var(--input-bg);
-      color: var(--text);
-      font-size: 13px;
-    }
-    .spot-modal-foot {
-      padding: 12px 18px;
-      border-top: 1px solid var(--border-subtle);
-      display: flex;
-      justify-content: flex-end;
-      gap: 8px;
-    }
-    .spot-toast {
-      position: fixed;
-      right: 20px;
-      bottom: 20px;
-      padding: 10px 16px;
-      border-radius: 8px;
-      background: #111827;
-      color: #ffffff;
-      font-size: 13px;
-      font-weight: 500;
-      box-shadow: var(--shadow-md);
-      z-index: 300;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.2s ease;
-    }
+    .spot-modal { width: 100%; max-width: 520px; max-height: 90dvh; display: flex; flex-direction: column; background: var(--ui-surface); border: 1px solid var(--ui-border-strong); border-radius: var(--ui-r-lg); box-shadow: var(--ui-shadow-lg); overflow: hidden; }
+    .spot-modal form { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+    .spot-modal-head { padding: 14px 18px; border-bottom: 1px solid var(--ui-border); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .spot-modal-head h3 { margin: 0; font-size: var(--ui-fs-lg); font-weight: 650; letter-spacing: -0.01em; }
+    .spot-modal-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+    .spot-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+    .spot-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .spot-field label { font-size: var(--ui-fs-sm); font-weight: 600; color: var(--ui-text-2); }
+    .spot-field input, .spot-field select, .spot-field textarea { width: 100%; }
+    .sp-label-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .sp-link-btn { border: none; background: none; color: var(--ui-accent); font: 600 var(--ui-fs-xs) / 1 var(--ui-font); cursor: pointer; padding: 4px 0; }
+    .spot-modal-foot { padding: 12px 18px; border-top: 1px solid var(--ui-border); display: flex; justify-content: flex-end; gap: 8px; }
+
+    /* konfirmasi hapus */
+    .spot-confirm { max-width: 420px; }
+    .spot-confirm .spot-modal-body { gap: 10px; }
+    .spot-confirm p { margin: 0; color: var(--ui-text-2); line-height: 1.5; }
+    .spot-confirm-detail { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; padding: 10px 12px; border-radius: var(--ui-r-sm); background: var(--ui-surface-2); border: 1px solid var(--ui-border); font-size: var(--ui-fs-sm); font-variant-numeric: tabular-nums; }
+    .spot-confirm-detail dt { color: var(--ui-muted); }
+    .spot-confirm-detail dd { margin: 0; color: var(--ui-text); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+    .spot-confirm-warn { font-size: var(--ui-fs-sm); color: var(--ui-err-fg) !important; }
+    body.ui .btn-danger-solid { background: #dc2626; border-color: transparent; color: #fff; }
+    @media (hover: hover) { body.ui .btn-danger-solid:hover:not(:disabled) { background: #b91c1c; border-color: transparent; } }
+
+    /* toast */
+    .spot-toast { position: fixed; right: 20px; bottom: max(20px, env(safe-area-inset-bottom)); max-width: min(420px, calc(100vw - 24px)); padding: 10px 14px; border-radius: var(--ui-r-md); background: var(--ui-text); color: var(--ui-bg); font: 600 var(--ui-fs-md) / 1.4 var(--ui-font); box-shadow: var(--ui-shadow-lg); z-index: 300; opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
     .spot-toast.show { opacity: 1; }
-    .spot-toast.error { background: var(--red); }
-    .badge-buy { background: rgba(37, 99, 235, 0.14); color: #2563eb; padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }
-    .badge-sell { background: rgba(249, 115, 22, 0.16); color: #ea580c; padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }
-    [data-theme="dark"] .badge-buy { background: rgba(59, 130, 246, 0.2); color: #60a5fa; }
-    [data-theme="dark"] .badge-sell { background: rgba(251, 146, 60, 0.2); color: #fb923c; }
-    .spot-topbar {
-      padding: 10px max(24px, env(safe-area-inset-right)) 10px max(24px, env(safe-area-inset-left));
-      padding-top: max(10px, env(safe-area-inset-top));
-      flex-wrap: wrap;
-      row-gap: 8px;
-    }
-    .spot-topbar-left {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      min-width: 0;
-    }
-    .spot-topbar-title {
-      font-size: 16px;
-      font-weight: 700;
-      line-height: 1.2;
-    }
-    .spot-topbar-right {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .spot-table-wrap {
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-    }
-    .spot-modal {
-      max-height: 90dvh;
-      display: flex;
-      flex-direction: column;
-    }
-    .spot-modal form {
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-      overflow: hidden;
-    }
-    .spot-modal-body {
-      overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
-    }
+    .spot-toast.error { background: var(--ui-err); color: #fff; }
 
-    /* Lenovo Legion Tab Gen 3 (8.8" landscape ~1024-1280px & portrait ~768-960px) */
-    @media (max-width: 1280px) {
-      .spot-kpi-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-      }
+    /* ---------- laptop kecil / tablet lanskap (≤1180px) ---------- */
+    @media (max-width: 1180px) {
+      .spot-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .sp-modnav .sp-mod-label-long { display: none; }
+      .sp-act-label { display: none; }
+      body.ui #btn-spot-export-csv { width: 34px; padding: 0; }
     }
-    @media (max-width: 1100px) {
-      .spot-topbar {
-        padding: 10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
-      }
-      .spot-main {
-        padding: 14px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left));
-        gap: 14px;
-      }
-      .spot-kpi-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-      #spot-chart-container {
-        height: 380px;
-      }
-    }
-
-    /* Tablet portrait & compact landscape */
-    @media (max-width: 860px) {
-      .spot-topbar {
-        flex-direction: column;
-        align-items: stretch;
-        gap: 8px;
-      }
-      .spot-topbar-right {
-        justify-content: flex-start;
-      }
-      .spot-card {
-        padding: 14px;
-      }
-      .spot-card-head {
-        align-items: flex-start;
-      }
-      .spot-chart-controls {
-        width: 100%;
-      }
-      .spot-tf-group {
-        max-width: 100%;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-        scrollbar-width: none;
-      }
+    /* ---------- tablet potret (Legion Tab Gen 3 ±800px) ---------- */
+    @media (max-width: 1024px) {
+      .spot-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .spot-kpi-grid > :last-child { grid-column: 1 / -1; }
+      .spot-chart-meta { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .sp-subtitle { display: none; }
+      #spot-chart-container { height: 400px; }
+      .spot-tf-group { max-width: 100%; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
       .spot-tf-group::-webkit-scrollbar { display: none; }
-      .spot-tf-btn {
-        padding: 6px 9px;
-        flex-shrink: 0;
-      }
-      .spot-asset-chips {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-        padding-bottom: 4px;
-        scrollbar-width: none;
-      }
-      .spot-asset-chips::-webkit-scrollbar { display: none; }
-      .spot-asset-chip {
-        flex-shrink: 0;
-      }
-      .spot-sim-bar {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        align-items: end;
-        gap: 8px;
-      }
-      .spot-sim-bar > strong {
-        grid-column: 1 / -1;
-      }
-      .spot-sim-bar label {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        font-size: 11.5px;
-        color: var(--muted);
-      }
-      .spot-sim-bar input {
-        width: 100%;
-      }
-      .spot-sim-result {
-        grid-column: 1 / -1;
-      }
     }
-
-    /* iPhone 15 Pro (393px portrait) & compact mobile */
-    @media (max-width: 520px) {
-      .spot-topbar {
-        padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
-      }
-      .spot-topbar-title {
-        font-size: 15px;
-      }
-      .spot-topbar-sub {
-        display: none;
-      }
-      .spot-topbar-right {
-        gap: 6px;
-      }
-      .spot-user-pill {
-        height: 30px;
-        padding: 0 9px;
-        font-size: 11.5px;
-      }
-      .spot-icon-btn {
-        width: 30px;
-        height: 30px;
-      }
-      #btn-spot-add-tx {
-        flex: 1 1 auto;
-        text-align: center;
-      }
-      .spot-main {
-        padding: 12px max(10px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-        gap: 12px;
-      }
-      .spot-kpi-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-      }
-      .spot-kpi-card {
-        padding: 11px 12px;
-      }
-      .spot-kpi-label {
-        font-size: 10px;
-      }
-      .spot-kpi-value {
-        font-size: 15px;
-        word-break: break-word;
-      }
-      /* Prevent iOS Safari auto-zoom on form focus (iPhone 15 Pro) */
-      .spot-main input,
-      .spot-main select,
-      .spot-main textarea,
-      .spot-modal input,
-      .spot-modal select,
-      .spot-modal textarea {
-        font-size: 16px;
-      }
-      .spot-kpi-sub {
-        font-size: 11px;
-      }
-      .spot-card {
-        padding: 12px;
-      }
-      .spot-card-head h2 {
-        font-size: 14.5px;
-      }
-      #spot-chart-symbol-input {
-        width: 105px !important;
-        font-size: 16px;
-      }
-      #spot-chart-quote-mode {
-        font-size: 14px;
-      }
-      .spot-chart-meta {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 6px 10px;
-        padding: 8px 10px;
-        font-size: 11.5px;
-      }
-      .spot-chart-meta-item {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 1px;
-      }
-      #spot-chart-container {
-        height: 300px;
-      }
-      .spot-sim-bar input,
-      .spot-field input,
-      .spot-field select,
-      .spot-field textarea {
-        font-size: 16px; /* Prevent iOS Safari auto-zoom on focus */
-      }
-      .spot-form-row {
-        grid-template-columns: 1fr;
-      }
-      .spot-table {
-        font-size: 12px;
-      }
-      .spot-table th,
-      .spot-table td {
-        padding: 7px 8px;
-      }
-      .pagination-bar {
-        flex-direction: column;
-        align-items: stretch;
-        gap: 8px;
-      }
-      .pagination-left,
-      .pagination-right {
-        justify-content: space-between;
-      }
-      .spot-toast {
-        left: 12px;
-        right: 12px;
-        bottom: max(14px, env(safe-area-inset-bottom));
-        text-align: center;
-      }
-      .spot-modal-backdrop {
-        padding: 10px;
-        align-items: flex-end;
-      }
-      .spot-modal {
-        max-height: 88dvh;
-        border-radius: 14px;
-      }
+    @media (max-width: 900px) {
+      .sp-add-label { display: none; }
+      body.ui #btn-spot-add-tx { width: 34px; padding: 0; }
+    }
+    /* ---------- HP (iPhone 15 Pro 393px) ---------- */
+    @media (max-width: 760px) {
+      :root { --ui-pad: 12px; --ui-gap: 10px; }
+      .sp-header { position: static; }
+      .sp-header-row { flex-wrap: wrap; min-height: 0; padding-top: 10px; padding-bottom: 10px; row-gap: 10px; }
+      .sp-modnav { order: 3; width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); }
+      .sp-modnav > a { padding: 0 4px; font-size: var(--ui-fs-xs); }
+      .spot-kpi-card { padding: 10px 12px; }
+      .spot-kpi-value { font-size: var(--ui-fs-lg); }
+      .spot-kpi-sub { font-size: var(--ui-fs-xs); }
+      .spot-chart-controls { width: 100%; }
+      #spot-chart-symbol-input { flex: 1 1 0; min-width: 0; width: auto; }
+      #spot-chart-quote-mode { flex: 1 1 0; min-width: 0; }
+      .spot-tf-group { width: 100%; }
+      #spot-chart-tf-group .spot-tf-btn { flex: 1 0 auto; }
+      #spot-chart-style-group .spot-tf-btn { flex: 1; }
+      .spot-asset-chips { flex-wrap: nowrap; overflow-x: auto; margin-left: calc(-1 * var(--ui-pad)); margin-right: calc(-1 * var(--ui-pad)); padding: 0 var(--ui-pad) 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+      .spot-asset-chips::-webkit-scrollbar { display: none; }
+      .spot-chart-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+      .spot-chart-meta-item:first-child { grid-column: 1 / -1; }
+      .spot-chart-meta-item strong { white-space: normal; overflow-wrap: anywhere; }
+      #spot-chart-container { height: 320px; }
+      .spot-sim-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 8px; padding: 12px; }
+      .spot-sim-bar > strong, .spot-sim-result { grid-column: 1 / -1; }
+      .spot-sim-bar input { width: 100%; }
+      #btn-sim-clear { grid-column: 1 / -1; }
+      .spot-table-hint { display: block; }
+      .spot-table th, .spot-table td { padding: 8px 10px; }
+      body.ui .pagination-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+      body.ui .pagination-left, body.ui .pagination-right { justify-content: space-between; }
+      .spot-form-row { grid-template-columns: 1fr; }
+      .spot-modal-backdrop { align-items: flex-end; padding: 10px; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+      .spot-modal { max-height: 88dvh; }
+      .spot-modal-foot > * { flex: 1; }
+      .spot-toast { left: 12px; right: 12px; max-width: none; text-align: center; }
+    }
+    /* ---------- layar sentuh: kontrol ≥40px, input 16px (iOS tidak auto-zoom) ---------- */
+    @media (pointer: coarse) {
+      body.ui .btn { height: var(--ui-tap); }
+      body.ui .btn-sm { height: 36px; }
+      body.ui #btn-spot-export-csv, body.ui #btn-spot-add-tx { min-width: var(--ui-tap); }
+      body.ui input[type="text"], body.ui input[type="number"], body.ui input[type="datetime-local"], body.ui select, body.ui textarea { font-size: 16px; }
+      body.ui input[type="text"], body.ui input[type="number"], body.ui input[type="datetime-local"], body.ui select { height: var(--ui-tap); }
+      body.ui .page-size-select { height: 36px !important; font-size: 16px !important; }
+      .spot-tf-btn { height: 34px; }
+      .spot-asset-chip { height: 36px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .spot-spinner, .spot-icon-btn.is-spinning svg { animation: none; }
+      .spot-tx-ring, .spot-asset-chip, .spot-toast { transition: none; }
     }
   </style>
 </head>
-<body>
+<body class="ui">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 4v4"/><circle cx="12" cy="3.5" r="0.8"/><path d="M9.5 13h.01M14.5 13h.01"/><path d="M9.5 16.2h5"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V5.5A1.5 1.5 0 0 0 17.5 4h-12A2.5 2.5 0 0 0 3 6.5v11A2.5 2.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/><path d="M21 9.5h-5a2.5 2.5 0 0 0 0 5h5z"/></symbol>
+    <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 20v-4h-4"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 19h16"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="m7 15 4-4 3 3 5-6"/></symbol>
+    <symbol id="i-pie" viewBox="0 0 24 24"><path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  </svg>
+
   <!-- Auth Gate (shown if not logged in) -->
-  <div id="spot-auth-gate" class="spot-auth-gate hidden">
-    <h2>Login Diperlukan</h2>
-    <p>Halaman <strong>Spot Portfolio &amp; DCA Tracker</strong> dilindungi akun aplikasi ini. Silakan login terlebih dahulu di halaman utama.</p>
-    <a href="/" class="btn btn-primary">Kembali ke Halaman Login</a>
+  <div id="spot-auth-gate" class="spot-auth-gate ui-card hidden">
+    <h2>Sesi login diperlukan</h2>
+    <p>Halaman <strong>Spot Portfolio &amp; DCA Tracker</strong> dilindungi akun aplikasi ini. Masuk dulu di halaman Scanner.</p>
+    <a href="/" class="ui-btn ui-btn-primary">Buka halaman login</a>
   </div>
 
   <!-- Main Spot App (hidden until auth verified) -->
   <div id="spot-app" class="hidden">
-    <header class="topbar spot-topbar">
-      <div class="spot-topbar-left">
-        <a href="/" class="btn btn-secondary btn-sm" title="Kembali ke Dashboard Scanner Futures">&larr; Dashboard</a>
-        <div style="min-width:0;">
-          <div class="spot-topbar-title">Spot Portfolio &amp; DCA Tracker</div>
-          <div class="subtitle-sm spot-topbar-sub">Indodax IDR &bull; Multi-Asset Avg Buy &amp; Chart Markers</div>
+    <header class="sp-header">
+      <div class="spot-wrap">
+        <div class="sp-header-row">
+          <div class="sp-brand">
+            <span class="sp-logo"><svg class="ui-icon" aria-hidden="true"><use href="#i-wallet"/></svg></span>
+            <div>
+              <div class="sp-title">Spot Portfolio</div>
+              <div class="sp-subtitle">Indodax IDR · Avg Buy &amp; DCA</div>
+            </div>
+          </div>
+          <nav class="ui-seg sp-modnav" aria-label="Modul">
+            <a href="/"><svg class="ui-icon" aria-hidden="true"><use href="#i-scan"/></svg>Scanner</a>
+            <a href="/automation"><svg class="ui-icon" aria-hidden="true"><use href="#i-bot"/></svg><span><span class="sp-mod-label-long">AI </span>Automation</span></a>
+            <a href="/spot" aria-current="page"><svg class="ui-icon" aria-hidden="true"><use href="#i-wallet"/></svg>Spot</a>
+            <a href="/live"><svg class="ui-icon" aria-hidden="true"><use href="#i-live"/></svg>Live</a>
+          </nav>
+          <div class="sp-actions">
+            <button type="button" id="btn-spot-export-csv" class="ui-btn" title="Export riwayat transaksi ke CSV" aria-label="Export CSV"><svg class="ui-icon" aria-hidden="true"><use href="#i-download"/></svg><span class="sp-act-label">CSV</span></button>
+            <button type="button" id="btn-spot-refresh" class="ui-btn ui-btn-icon spot-icon-btn" title="Muat ulang data Spot &amp; chart" aria-label="Muat ulang data Spot &amp; chart"><svg class="ui-icon" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+            <button type="button" id="btn-spot-theme" class="ui-btn ui-btn-icon" title="Ganti tema" aria-label="Ganti tema"></button>
+            <button type="button" id="btn-spot-add-tx" class="ui-btn ui-btn-primary" title="Catat transaksi baru" aria-label="Catat transaksi"><svg class="ui-icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="sp-add-label">Catat Transaksi</span></button>
+          </div>
         </div>
-      </div>
-      <div class="spot-topbar-right">
-        <button type="button" id="btn-spot-theme" class="btn btn-secondary btn-sm spot-icon-btn" title="Ganti tema terang/gelap" aria-label="Ganti tema terang/gelap"></button>
-        <button type="button" id="btn-spot-refresh" class="btn btn-secondary btn-sm spot-icon-btn" title="Refresh data Spot &amp; Chart" aria-label="Refresh data Spot &amp; Chart">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="23 4 23 10 17 10"></polyline>
-            <polyline points="1 20 1 14 7 14"></polyline>
-            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-          </svg>
-        </button>
-        <button type="button" id="btn-spot-export-csv" class="btn btn-secondary btn-sm">Export CSV</button>
-        <button type="button" id="btn-spot-add-tx" class="btn btn-primary btn-sm">+ Catat Transaksi</button>
       </div>
     </header>
 
-    <main class="spot-main">
+    <main class="spot-wrap spot-main">
       <!-- KPI Summary Cards -->
       <section class="spot-kpi-grid">
         <div class="spot-kpi-card">
@@ -851,11 +373,11 @@
       <!-- Chart + Markers + Avg Buy Line + DCA Simulator -->
       <section class="spot-card">
         <div class="spot-card-head">
-          <h2>Chart &amp; Titik Pembelian (Indodax)</h2>
+          <h2><svg class="ui-icon" aria-hidden="true"><use href="#i-chart"/></svg>Chart &amp; titik pembelian</h2>
           <div class="spot-chart-controls">
-            <input type="text" id="spot-chart-symbol-input" list="indodax-pairs-datalist" value="BTCIDR" placeholder="Pair misal BTCIDR" style="width:125px;font-weight:600;text-transform:uppercase;" />
+            <input type="text" id="spot-chart-symbol-input" list="indodax-pairs-datalist" value="BTCIDR" placeholder="Pair misal BTCIDR" aria-label="Pair chart" autocapitalize="characters" autocomplete="off" />
             <datalist id="indodax-pairs-datalist"></datalist>
-            <select id="spot-chart-quote-mode" title="Tampilan harga chart">
+            <select id="spot-chart-quote-mode" title="Tampilan harga chart" aria-label="Mata uang chart">
               <option value="IDR" selected>Chart IDR</option>
               <option value="USDT">Chart USDT</option>
             </select>
@@ -879,11 +401,11 @@
         <div id="spot-asset-chips" class="spot-asset-chips"></div>
 
         <div class="spot-chart-meta" id="spot-chart-meta">
-          <div class="spot-chart-meta-item"><span class="lbl">Pair:</span> <strong id="meta-pair">BTCIDR</strong></div>
-          <div class="spot-chart-meta-item"><span class="lbl">Harga Live:</span> <strong id="meta-live">-</strong></div>
-          <div class="spot-chart-meta-item"><span class="lbl">Avg Buy:</span> <strong id="meta-avg-buy" style="color:var(--amber);">-</strong></div>
-          <div class="spot-chart-meta-item"><span class="lbl">Qty Dipegang:</span> <strong id="meta-held">-</strong></div>
-          <div class="spot-chart-meta-item"><span class="lbl">Floating PNL:</span> <strong id="meta-upnl">-</strong></div>
+          <div class="spot-chart-meta-item"><span class="lbl">Pair</span> <strong id="meta-pair">BTCIDR</strong></div>
+          <div class="spot-chart-meta-item"><span class="lbl">Harga live</span> <strong id="meta-live">-</strong></div>
+          <div class="spot-chart-meta-item"><span class="lbl">Avg buy</span> <strong id="meta-avg-buy" style="color:var(--ui-warn-fg);">-</strong></div>
+          <div class="spot-chart-meta-item"><span class="lbl">Qty dipegang</span> <strong id="meta-held">-</strong></div>
+          <div class="spot-chart-meta-item"><span class="lbl">Floating PNL</span> <strong id="meta-upnl">-</strong></div>
         </div>
 
         <div id="spot-chart-container">
@@ -897,11 +419,11 @@
 
         <!-- Averaging Down / DCA Simulator -->
         <div class="spot-sim-bar">
-          <strong>Simulasi Beli / Averaging Down:</strong>
-          <label>Nominal (IDR):
+          <strong>Simulasi beli / averaging down</strong>
+          <label>Nominal (IDR)
             <input type="text" inputmode="numeric" id="sim-buy-idr" placeholder="misal 2.000.000" />
           </label>
-          <label>Di Harga (IDR):
+          <label>Di harga (IDR)
             <input type="text" inputmode="decimal" id="sim-buy-price" placeholder="Otomatis harga live" />
           </label>
           <button type="button" id="btn-sim-clear" class="btn btn-secondary btn-sm">Reset</button>
@@ -912,8 +434,9 @@
       <!-- Holdings Summary Table (Multi-Asset) -->
       <section class="spot-card">
         <div class="spot-card-head">
-          <h2>Ringkasan Aset Spot</h2>
+          <h2><svg class="ui-icon" aria-hidden="true"><use href="#i-pie"/></svg>Ringkasan aset</h2>
         </div>
+        <p class="spot-table-hint">Geser tabel ke samping untuk melihat semua kolom.</p>
         <div class="spot-table-wrap">
           <table class="spot-table">
             <thead>
@@ -940,18 +463,19 @@
       <!-- Transaction History Ledger -->
       <section class="spot-card">
         <div class="spot-card-head">
-          <h2>Riwayat Transaksi Spot</h2>
+          <h2><svg class="ui-icon" aria-hidden="true"><use href="#i-list"/></svg>Riwayat transaksi</h2>
           <div class="spot-chart-controls">
-            <select id="spot-tx-filter-symbol">
+            <select id="spot-tx-filter-symbol" aria-label="Filter aset">
               <option value="ALL">Semua Aset</option>
             </select>
-            <select id="spot-tx-filter-side">
+            <select id="spot-tx-filter-side" aria-label="Filter tipe">
               <option value="ALL">Semua Tipe</option>
               <option value="BUY">BUY saja</option>
               <option value="SELL">SELL saja</option>
             </select>
           </div>
         </div>
+        <p class="spot-table-hint">Geser tabel ke samping untuk melihat semua kolom.</p>
         <div class="spot-table-wrap">
           <table class="spot-table">
             <thead>
@@ -998,7 +522,7 @@
     <div class="spot-modal" role="dialog" aria-modal="true" aria-labelledby="spot-tx-modal-title">
       <div class="spot-modal-head">
         <h3 id="spot-tx-modal-title">Catat Transaksi Spot</h3>
-        <button type="button" id="btn-spot-modal-close" class="btn btn-secondary btn-sm">&times;</button>
+        <button type="button" id="btn-spot-modal-close" class="ui-btn ui-btn-icon ui-btn-ghost" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
       <form id="spot-tx-form">
         <input type="hidden" id="tx-edit-id" value="" />
@@ -1006,7 +530,7 @@
           <div class="spot-form-row">
             <div class="spot-field">
               <label for="tx-symbol">Pair / Aset (Indodax IDR)</label>
-              <input type="text" id="tx-symbol" list="indodax-pairs-datalist" value="BTCIDR" required style="text-transform:uppercase;" placeholder="BTCIDR, ETHIDR, SOLIDR..." />
+              <input type="text" id="tx-symbol" list="indodax-pairs-datalist" value="BTCIDR" required style="text-transform:uppercase;" placeholder="BTCIDR, ETHIDR, SOLIDR…" autocapitalize="characters" autocomplete="off" />
             </div>
             <div class="spot-field">
               <label for="tx-side">Tipe Transaksi</label>
@@ -1023,9 +547,9 @@
               <input type="datetime-local" id="tx-executed-at" required />
             </div>
             <div class="spot-field">
-              <label for="tx-price-idr" style="display:flex;justify-content:space-between;align-items:center;">
+              <label for="tx-price-idr" class="sp-label-row">
                 <span>Harga per 1 Koin (IDR)</span>
-                <button type="button" id="btn-tx-use-live-price" style="border:none;background:none;color:var(--accent);font-size:11px;font-weight:600;cursor:pointer;padding:0;">Pakai Harga Live</button>
+                <button type="button" id="btn-tx-use-live-price" class="sp-link-btn">Pakai harga live</button>
               </label>
               <input type="text" inputmode="decimal" id="tx-price-idr" required placeholder="misal 1.450.000.000" />
             </div>
@@ -1066,7 +590,26 @@
     </div>
   </div>
 
-  <div id="spot-toast" class="spot-toast"></div>
-  <script src="/static/spot.js?v=20261210a"></script>
+  <!-- Konfirmasi Hapus Transaksi -->
+  <div id="spot-del-modal" class="spot-modal-backdrop hidden">
+    <div class="spot-modal spot-confirm" role="alertdialog" aria-modal="true" aria-labelledby="spot-del-title" aria-describedby="spot-del-desc">
+      <div class="spot-modal-head">
+        <h3 id="spot-del-title">Hapus transaksi?</h3>
+        <button type="button" id="btn-spot-del-close" class="ui-btn ui-btn-icon ui-btn-ghost" aria-label="Tutup"><svg class="ui-icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="spot-modal-body">
+        <p id="spot-del-desc">Transaksi berikut akan dihapus dari riwayat. Avg Buy, PNL, dan titik di chart akan dihitung ulang.</p>
+        <dl class="spot-confirm-detail" id="spot-del-detail"></dl>
+        <p class="spot-confirm-warn">Tindakan ini tidak bisa dibatalkan.</p>
+      </div>
+      <div class="spot-modal-foot">
+        <button type="button" id="btn-spot-del-cancel" class="btn btn-secondary">Batal</button>
+        <button type="button" id="btn-spot-del-confirm" class="btn btn-danger-solid">Ya, hapus</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="spot-toast" class="spot-toast" role="status" aria-live="polite"></div>
+  <script src="/static/spot.js?v=20261213-ui3"></script>
 </body>
 </html>

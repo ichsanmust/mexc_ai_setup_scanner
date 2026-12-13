@@ -2,25 +2,27 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#0b0f17" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f4f6fa" media="(prefers-color-scheme: light)" />
   <title>MEXC AI Setup Scanner</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <script>
+    /* pasang tema sebelum render agar tidak berkedip: satu pilihan untuk semua halaman (termasuk layar login), bawaan gelap */
     (function () {
-      try {
-        var t = localStorage.getItem("mexc_theme");
-        if (t === "dark" || t === "light") {
-          document.documentElement.setAttribute("data-theme", t);
-        }
-      } catch (_) {}
+      var t = "dark";
+      try { t = localStorage.getItem("mexc_dash_theme") || "dark"; } catch (_) {}
+      document.documentElement.setAttribute("data-theme", t === "light" ? "light" : "dark");
     })();
   </script>
   <link rel="stylesheet" href="/static/styles.css?v=20261213b" />
+  <link rel="stylesheet" href="/static/ui_tokens.css?v=20261213a" />
+  <link rel="stylesheet" href="/static/scanner_ui.css?v=20261213c" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
-<body>
+<body class="ui sc-page">
   <!-- Auth Login Overlay (shown when no valid Bearer token is present) -->
   <div id="auth-login-overlay" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="auth-login-title">
     <div class="auth-card">
@@ -30,6 +32,7 @@
           <h2 id="auth-login-title">MEXC AI Setup Scanner</h2>
           <p class="subtitle">Masuk dengan akun database untuk mengakses scanner</p>
         </div>
+        <button type="button" id="btn-auth-theme" class="ui-btn ui-btn-icon auth-theme-btn" title="Ganti tema" aria-label="Ganti tema tampilan" aria-pressed="true"></button>
       </div>
       <form id="auth-login-form" class="auth-form" autocomplete="on">
         <div class="auth-field">
@@ -54,159 +57,171 @@
     </div>
   </div>
 
-  <header class="topbar">
-    <div class="topbar-left">
-      <div class="brand">
-        <div class="brand-badge">M</div>
-        <div>
-          <h1>MEXC AI Setup Scanner</h1>
-          <p class="subtitle">Public Futures Data &bull; Manual Execution &bull; Risk Guard</p>
-        </div>
-      </div>
-      <div id="system-status-dropdown" class="status-dropdown">
-        <button
-          type="button"
-          id="btn-system-status-toggle"
-          class="llm-pill status-dropdown-trigger"
-          aria-haspopup="true"
-          aria-expanded="false"
-          title="Lihat status AI, Akun MEXC, dan WebSocket"
-        >
-          <span id="system-status-dot" class="dot"></span>
-          <span id="system-status-summary">Status</span>
-          <span class="status-caret" aria-hidden="true">&#9662;</span>
-        </button>
-        <div id="system-status-menu" class="status-dropdown-menu hidden" role="menu">
-          <div class="status-dropdown-header">Status Koneksi &amp; Sistem</div>
-          <div id="active-llm-pill" class="status-dropdown-item llm-pill" title="Provider & Model Aktif">
-            <span class="dot"></span>
-            <div class="status-item-body">
-              <span class="status-item-k">AI Model</span>
-              <span id="active-llm-label" class="status-item-v">Loading AI...</span>
-            </div>
-          </div>
-          <div id="mexc-account-pill" class="status-dropdown-item llm-pill mexc-pill hidden" title="Status Koneksi & Saldo Futures MEXC">
-            <span class="dot"></span>
-            <div class="status-item-body">
-              <span class="status-item-k">MEXC Futures</span>
-              <span id="mexc-account-label" class="status-item-v">MEXC...</span>
-            </div>
-          </div>
-          <div id="ws-status-pill" class="status-dropdown-item llm-pill ws-pill hidden" title="Status WebSocket Realtime (App & MEXC Chart)">
-            <span class="dot"></span>
-            <div class="status-item-body">
-              <span class="status-item-k">Realtime WS</span>
-              <span id="ws-status-label" class="status-item-v">WS...</span>
-            </div>
-          </div>
-          <div id="event-radar-status-pill" class="status-dropdown-item llm-pill hidden" title="Status AI Event Radar">
-            <span class="dot"></span>
-            <div class="status-item-body">
-              <span class="status-item-k">AI Event Radar</span>
-              <span id="event-radar-status-label" class="status-item-v">Standby</span>
-            </div>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 4v4"/><circle cx="12" cy="3.5" r="0.8"/><path d="M9.5 13h.01M14.5 13h.01"/><path d="M9.5 16.2h5"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V5.5A1.5 1.5 0 0 0 17.5 4h-12A2.5 2.5 0 0 0 3 6.5v11A2.5 2.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/><path d="M21 9.5h-5a2.5 2.5 0 0 0 0 5h5z"/></symbol>
+    <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></symbol>
+  </svg>
+
+  <header id="app-topbar" class="sc-header">
+    <div class="sc-wrap">
+      <div class="sc-header-row">
+        <div class="sc-brand">
+          <span class="sc-logo"><svg class="ui-icon" aria-hidden="true"><use href="#i-scan"/></svg></span>
+          <div class="sc-brand-text">
+            <h1 class="sc-title">AI Setup Scanner</h1>
+            <p class="sc-subtitle">MEXC Futures · Manual Execution · Risk Guard</p>
           </div>
         </div>
-      </div>
-    </div>
+        <nav class="ui-seg sc-modnav" aria-label="Modul">
+          <a href="/" aria-current="page"><svg class="ui-icon" aria-hidden="true"><use href="#i-scan"/></svg>Scanner</a>
+          <a href="/automation"><svg class="ui-icon" aria-hidden="true"><use href="#i-bot"/></svg><span><span class="sc-mod-label-long">AI </span>Automation</span></a>
+          <a href="/spot"><svg class="ui-icon" aria-hidden="true"><use href="#i-wallet"/></svg>Spot</a>
+          <a href="/live"><svg class="ui-icon" aria-hidden="true"><use href="#i-live"/></svg>Live</a>
+        </nav>
+        <div class="sc-actions">
+          <button type="button" id="btn-run-scan" class="ui-btn ui-btn-primary">Run Scan Now</button>
+          <button type="button" id="btn-stop-scan" class="ui-btn sc-btn-stop hidden" title="Hentikan scan yang sedang berjalan">Stop Scan</button>
+          <button type="button" id="btn-toggle-theme" class="ui-btn ui-btn-icon" title="Ganti tema" aria-label="Ganti tema tampilan" aria-pressed="false"></button>
+          <div class="topbar-menu-dropdown" id="topbar-menu-dropdown">
+            <button type="button" id="btn-topbar-menu" class="ui-btn topbar-menu-trigger" aria-haspopup="menu" aria-expanded="false" title="Pengaturan, utilitas &amp; akun">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="4" y1="6" x2="20" y2="6"></line>
+                <line x1="4" y1="12" x2="20" y2="12"></line>
+                <line x1="4" y1="18" x2="20" y2="18"></line>
+              </svg>
+              <span class="sc-menu-label">Menu</span>
+            </button>
+            <div class="topbar-menu-panel hidden" id="topbar-menu-panel" role="menu" aria-label="Menu Tambahan">
+              <div class="topbar-menu-user" id="topbar-menu-user">
+                <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span>User: <strong id="topbar-menu-username">-</strong></span>
+              </div>
+              <div class="topbar-menu-sep" role="separator"></div>
+              <div class="topbar-menu-group-label">Konfigurasi &amp; Referensi</div>
+              <a href="/spot" target="_blank" rel="noopener noreferrer" class="topbar-menu-item" role="menuitem" title="Buka halaman terpisah: Spot Portfolio &amp; DCA Tracker (Indodax IDR)">
+                <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <path d="M12 7v10"></path>
+                  <path d="M15 9.5a2.5 2.5 0 0 0-5 0c0 2 5 1.5 5 4a2.5 2.5 0 0 1-5 0"></path>
+                </svg>
+                <span class="topbar-menu-item-label">Spot Portfolio (IDR)</span>
+                <span class="topbar-menu-ext" aria-hidden="true">&#8599;</span>
+              </a>
+              <a href="/automation" target="_blank" rel="noopener noreferrer" class="topbar-menu-item" role="menuitem" title="Buka halaman terpisah: AI Automation Control Center">
+                <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="11" width="18" height="10" rx="2"></rect>
+                  <circle cx="12" cy="5" r="2"></circle>
+                  <path d="M12 7v4"></path>
+                  <line x1="8" y1="16" x2="8" y2="16"></line>
+                  <line x1="16" y1="16" x2="16" y2="16"></line>
+                </svg>
+                <span class="topbar-menu-item-label">AI Automation</span>
+                <span class="topbar-menu-ext" aria-hidden="true">&#8599;</span>
+              </a>
+              <a href="/live" target="_blank" rel="noopener noreferrer" class="topbar-menu-item" role="menuitem" title="Buka 2D Pixel Live AI Office (visualisasi agen AI real-time)">
+                <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+                  <line x1="8" y1="21" x2="16" y2="21"></line>
+                  <line x1="12" y1="17" x2="12" y2="21"></line>
+                </svg>
+                <span class="topbar-menu-item-label">Live AI Office (2D)</span>
+                <span class="topbar-menu-ext" aria-hidden="true">&#8599;</span>
+              </a>
+              <a href="/flow" class="topbar-menu-item" role="menuitem" title="Buka halaman terpisah: diagram Alur Scan &amp; Audit Prompt">
+                <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+                </svg>
+                <span class="topbar-menu-item-label">Alur Scan &amp; Audit</span>
+                <span class="topbar-menu-ext" aria-hidden="true">&#8599;</span>
+              </a>
 
-    <div class="topbar-actions">
-      <nav class="topbar-nav" id="topbar-nav" role="tablist" aria-label="Menu Utama">
-        <button type="button" class="nav-tab active" data-view-tab="scanner" data-nav-item role="tab" aria-selected="true">Scanner</button>
-        <button type="button" class="nav-tab" data-view-tab="dashboard" data-nav-item role="tab" aria-selected="false">Dashboard</button>
-        <button type="button" class="nav-tab" data-view-tab="runs" data-nav-item role="tab" aria-selected="false">Riwayat Scan</button>
-        <button type="button" class="nav-tab" data-view-tab="settings" data-nav-item role="tab" aria-selected="false">Settings</button>
-        <div class="nav-dropdown hidden" id="nav-overflow-dropdown">
-          <button type="button" class="nav-tab nav-dropdown-toggle" id="btn-nav-more" aria-expanded="false">Lainnya &#9662;</button>
-          <div class="nav-dropdown-menu hidden" id="nav-overflow-menu" role="menu"></div>
-        </div>
-      </nav>
+              <div class="topbar-menu-sep" role="separator"></div>
+              <div class="topbar-menu-group-label">Utilitas</div>
+              <button type="button" id="btn-run-tracker" class="topbar-menu-item" role="menuitem" title="Jalankan pengecekan outcome TP/SL/Expired sekarang">
+                <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="23 4 23 10 17 10"></polyline>
+                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                </svg>
+                <span id="tracker-btn-label" class="topbar-menu-item-label">Check Outcomes</span>
+              </button>
+              <button type="button" id="btn-toggle-sound" class="topbar-menu-item" role="menuitemcheckbox" aria-checked="true" aria-pressed="true" title="Suara notifikasi perubahan status: AKTIF (klik untuk mute)"></button>
 
-      <button id="btn-run-scan" class="btn btn-primary">Run Scan Now</button>
-      <button type="button" id="btn-stop-scan" class="btn btn-danger hidden" title="Hentikan scan yang sedang berjalan">Stop Scan</button>
-
-      <button type="button" id="btn-toggle-theme" class="btn btn-secondary btn-icon-toggle" title="Ganti ke mode gelap" aria-label="Ganti tema tampilan" aria-pressed="false"></button>
-
-      <div class="topbar-menu-dropdown" id="topbar-menu-dropdown">
-        <button type="button" id="btn-topbar-menu" class="btn btn-secondary topbar-menu-trigger" aria-haspopup="menu" aria-expanded="false" title="Pengaturan, utilitas &amp; akun">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="4" y1="6" x2="20" y2="6"></line>
-            <line x1="4" y1="12" x2="20" y2="12"></line>
-            <line x1="4" y1="18" x2="20" y2="18"></line>
-          </svg>
-          <span>Menu</span>
-          <span class="topbar-menu-caret" aria-hidden="true">&#9662;</span>
-        </button>
-        <div class="topbar-menu-panel hidden" id="topbar-menu-panel" role="menu" aria-label="Menu Tambahan">
-          <div class="topbar-menu-user" id="topbar-menu-user">
-            <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-              <circle cx="12" cy="7" r="4"></circle>
-            </svg>
-            <span>User: <strong id="topbar-menu-username">-</strong></span>
+              <div class="topbar-menu-sep" role="separator"></div>
+              <button type="button" id="btn-logout" class="topbar-menu-item topbar-menu-item-danger" role="menuitem" title="Keluar dari akun">
+                <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                  <polyline points="16 17 21 12 16 7"></polyline>
+                  <line x1="21" y1="12" x2="9" y2="12"></line>
+                </svg>
+                <span class="topbar-menu-item-label">Logout</span>
+              </button>
+            </div>
           </div>
-          <div class="topbar-menu-sep" role="separator"></div>
-          <div class="topbar-menu-group-label">Konfigurasi &amp; Referensi</div>
-          <a href="/spot" target="_blank" rel="noopener noreferrer" class="topbar-menu-item" role="menuitem" title="Buka halaman terpisah: Spot Portfolio &amp; DCA Tracker (Indodax IDR)">
-            <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9"></circle>
-              <path d="M12 7v10"></path>
-              <path d="M15 9.5a2.5 2.5 0 0 0-5 0c0 2 5 1.5 5 4a2.5 2.5 0 0 1-5 0"></path>
-            </svg>
-            <span class="topbar-menu-item-label">Spot Portfolio (IDR)</span>
-            <span class="topbar-menu-ext" aria-hidden="true">&#8599;</span>
-          </a>
-          <a href="/automation" target="_blank" rel="noopener noreferrer" class="topbar-menu-item" role="menuitem" title="Buka halaman terpisah: AI Automation Control Center">
-            <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="11" width="18" height="10" rx="2"></rect>
-              <circle cx="12" cy="5" r="2"></circle>
-              <path d="M12 7v4"></path>
-              <line x1="8" y1="16" x2="8" y2="16"></line>
-              <line x1="16" y1="16" x2="16" y2="16"></line>
-            </svg>
-            <span class="topbar-menu-item-label">AI Automation</span>
-            <span class="topbar-menu-ext" aria-hidden="true">&#8599;</span>
-          </a>
-          <a href="/live" target="_blank" rel="noopener noreferrer" class="topbar-menu-item" role="menuitem" title="Buka 2D Pixel Live AI Office (visualisasi agen AI real-time)">
-            <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="2" y="3" width="20" height="14" rx="2"></rect>
-              <line x1="8" y1="21" x2="16" y2="21"></line>
-              <line x1="12" y1="17" x2="12" y2="21"></line>
-            </svg>
-            <span class="topbar-menu-item-label">Live AI Office (2D)</span>
-            <span class="topbar-menu-ext" aria-hidden="true">&#8599;</span>
-          </a>
-          <a href="/flow" class="topbar-menu-item" role="menuitem" title="Buka halaman terpisah: diagram Alur Scan &amp; Audit Prompt">
-            <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-            </svg>
-            <span class="topbar-menu-item-label">Alur Scan &amp; Audit</span>
-            <span class="topbar-menu-ext" aria-hidden="true">&#8599;</span>
-          </a>
-
-          <div class="topbar-menu-sep" role="separator"></div>
-          <div class="topbar-menu-group-label">Utilitas</div>
-          <button type="button" id="btn-run-tracker" class="topbar-menu-item" role="menuitem" title="Jalankan pengecekan outcome TP/SL/Expired sekarang">
-            <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="23 4 23 10 17 10"></polyline>
-              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-            </svg>
-            <span id="tracker-btn-label" class="topbar-menu-item-label">Check Outcomes</span>
+          </div>
+        </div>
+      <div class="sc-subbar">
+        <nav class="ui-seg sc-viewnav" id="topbar-nav" role="tablist" aria-label="Menu Utama">
+          <button type="button" class="nav-tab active" data-view-tab="scanner" data-nav-item role="tab" aria-selected="true">Scanner</button>
+          <button type="button" class="nav-tab" data-view-tab="dashboard" data-nav-item role="tab" aria-selected="false">Dashboard</button>
+          <button type="button" class="nav-tab" data-view-tab="runs" data-nav-item role="tab" aria-selected="false">Riwayat Scan</button>
+          <button type="button" class="nav-tab" data-view-tab="settings" data-nav-item role="tab" aria-selected="false">Settings</button>
+          <div class="nav-dropdown hidden" id="nav-overflow-dropdown">
+            <button type="button" class="nav-tab nav-dropdown-toggle" id="btn-nav-more" aria-expanded="false">Lainnya &#9662;</button>
+            <div class="nav-dropdown-menu hidden" id="nav-overflow-menu" role="menu"></div>
+          </div>
+        </nav>
+        <div id="system-status-dropdown" class="status-dropdown sc-status">
+          <button
+            type="button"
+            id="btn-system-status-toggle"
+            class="llm-pill status-dropdown-trigger"
+            aria-haspopup="true"
+            aria-expanded="false"
+            title="Lihat status AI, Akun MEXC, dan WebSocket"
+          >
+            <span id="system-status-dot" class="dot"></span>
+            <span id="system-status-summary">Status</span>
+            <span class="status-caret" aria-hidden="true">&#9662;</span>
           </button>
-          <button type="button" id="btn-toggle-sound" class="topbar-menu-item" role="menuitemcheckbox" aria-checked="true" aria-pressed="true" title="Suara notifikasi perubahan status: AKTIF (klik untuk mute)"></button>
-
-          <div class="topbar-menu-sep" role="separator"></div>
-          <button type="button" id="btn-logout" class="topbar-menu-item topbar-menu-item-danger" role="menuitem" title="Keluar dari akun">
-            <svg class="topbar-menu-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-              <polyline points="16 17 21 12 16 7"></polyline>
-              <line x1="21" y1="12" x2="9" y2="12"></line>
-            </svg>
-            <span class="topbar-menu-item-label">Logout</span>
-          </button>
+          <div id="system-status-menu" class="status-dropdown-menu hidden" role="menu">
+            <div class="status-dropdown-header">Status Koneksi &amp; Sistem</div>
+            <div id="active-llm-pill" class="status-dropdown-item llm-pill" title="Provider & Model Aktif">
+              <span class="dot"></span>
+              <div class="status-item-body">
+                <span class="status-item-k">AI Model</span>
+                <span id="active-llm-label" class="status-item-v">Loading AI...</span>
+              </div>
+            </div>
+            <div id="mexc-account-pill" class="status-dropdown-item llm-pill mexc-pill hidden" title="Status Koneksi & Saldo Futures MEXC">
+              <span class="dot"></span>
+              <div class="status-item-body">
+                <span class="status-item-k">MEXC Futures</span>
+                <span id="mexc-account-label" class="status-item-v">MEXC...</span>
+              </div>
+            </div>
+            <div id="ws-status-pill" class="status-dropdown-item llm-pill ws-pill hidden" title="Status WebSocket Realtime (App & MEXC Chart)">
+              <span class="dot"></span>
+              <div class="status-item-body">
+                <span class="status-item-k">Realtime WS</span>
+                <span id="ws-status-label" class="status-item-v">WS...</span>
+              </div>
+            </div>
+            <div id="event-radar-status-pill" class="status-dropdown-item llm-pill hidden" title="Status AI Event Radar">
+              <span class="dot"></span>
+              <div class="status-item-body">
+                <span class="status-item-k">AI Event Radar</span>
+                <span id="event-radar-status-label" class="status-item-v">Standby</span>
+              </div>
+            </div>
+          </div>
+        </div>
         </div>
       </div>
-    </div>
   </header>
 
   <main class="container">
@@ -2131,6 +2146,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261213d"></script>
+  <script src="/static/app.js?v=20261213-ui3"></script>
 </body>
 </html>
