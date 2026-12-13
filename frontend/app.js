@@ -5135,6 +5135,8 @@ async function loadAIModalData(syncFilterToActiveProvider = false) {
   if (btcAlignEl) btcAlignEl.value = scannerCfg.btc_alignment_mode || "SOFT";
   const btcAlignConfEl = document.getElementById("cfg-btc-alignment-neutral-conf");
   if (btcAlignConfEl) btcAlignConfEl.value = scannerCfg.btc_alignment_neutral_min_confidence ?? 85;
+  const btcFilterSrcEl = document.getElementById("cfg-btc-filter-source");
+  if (btcFilterSrcEl) btcFilterSrcEl.value = scannerCfg.btc_filter_source || "LEGACY";
   const tpMaxRrEl = document.getElementById("cfg-tp-max-rr");
   if (tpMaxRrEl) tpMaxRrEl.value = scannerCfg.tp_max_rr ?? 2.0;
   const aiCriticEl = document.getElementById("cfg-ai-critic-enabled");
@@ -5921,6 +5923,7 @@ async function saveScannerSettings() {
     max_active_same_direction: parseNumField("cfg-max-active-same-dir"),
     btc_alignment_mode: document.getElementById("cfg-btc-alignment-mode")?.value || "SOFT",
     btc_alignment_neutral_min_confidence: parseNumField("cfg-btc-alignment-neutral-conf"),
+    btc_filter_source: document.getElementById("cfg-btc-filter-source")?.value || "LEGACY",
     tp_max_rr: parseNumField("cfg-tp-max-rr"),
     ai_critic_enabled: document.getElementById("cfg-ai-critic-enabled")?.checked ?? false,
     ai_critic_mode: document.getElementById("cfg-ai-critic-mode")?.value || "ADVISORY",
@@ -7630,6 +7633,11 @@ function handleAppWsEvent(msg) {
     return;
   }
 
+  if (type === "btc_regime_updated") {
+    loadBtcDeskRegimePill();
+    return;
+  }
+
   if (type === "btc_reversal_alert") {
     showBtcReversalBanner(data);
     playNotificationSound("new_setup");
@@ -8115,7 +8123,44 @@ function renderBtcMarketMover(report) {
     </div>`;
 }
 
+const BTC_DESK_REGIME_LABELS = {
+  TREND_UP: "Tren naik",
+  TREND_DOWN: "Tren turun",
+  RANGE: "Range",
+  SQUEEZE: "Squeeze",
+  SHOCK: "Shock",
+  SEPI: "Sepi",
+  MIXED: "Mixed",
+  UNKNOWN: "Belum cukup data",
+};
+const BTC_DESK_REGIME_BADGE = {
+  TREND_UP: "badge-hit-tp",
+  TREND_DOWN: "badge-hit-sl",
+  SHOCK: "badge-inv-warn",
+  SEPI: "badge-quiet",
+};
+
+// Chip regime BTC Desk (Regime Engine, tahap B1) di panel Market Mover; tautan ke /btc.
+async function loadBtcDeskRegimePill() {
+  const pill = document.getElementById("btc-desk-regime-pill");
+  if (!pill) return;
+  try {
+    const res = await apiRequest("/api/btc/regime?hours=1");
+    const latest = res && res.latest;
+    if (!latest) {
+      pill.classList.add("hidden");
+      return;
+    }
+    const label = BTC_DESK_REGIME_LABELS[latest.regime] || latest.regime;
+    pill.textContent = `BTC Desk: ${label}${res.fresh ? "" : " (basi)"}`;
+    pill.className = `badge ${res.fresh ? BTC_DESK_REGIME_BADGE[latest.regime] || "badge-neutral" : "badge-muted"}`;
+  } catch (_err) {
+    pill.classList.add("hidden");
+  }
+}
+
 async function loadBtcMarketMover() {
+  loadBtcDeskRegimePill();
   try {
     const res = await apiRequest("/api/market-mover/btc");
     renderBtcMarketMover(res.has_data ? res.report : null);

@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f4f6fa" media="(prefers-color-scheme: light)" />
+  <title>BTC Desk — Regime Engine</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <script>/* pasang tema tersimpan sebelum render agar tidak berkedip */try{document.documentElement.setAttribute("data-theme",localStorage.getItem("mexc_dash_theme")==="light"?"light":"dark")}catch(e){}</script>
+  <link rel="stylesheet" href="/static/ui_tokens.css?v=20261213a" />
+  <style>
+    .hidden { display: none !important; }
+    body.ui strong, body.ui b { font-weight: 650; }
+    .bd-wrap { width: 100%; max-width: 1440px; margin: 0 auto; padding-left: max(var(--ui-pad), env(safe-area-inset-left)); padding-right: max(var(--ui-pad), env(safe-area-inset-right)); }
+
+    /* ---------- header (sama dengan /live & /spot) ---------- */
+    .bd-header { position: sticky; top: 0; z-index: 60; background: var(--ui-header-bg); backdrop-filter: saturate(160%) blur(12px); -webkit-backdrop-filter: saturate(160%) blur(12px); border-bottom: 1px solid var(--ui-border); padding-top: env(safe-area-inset-top); }
+    .bd-header-row { display: flex; align-items: center; gap: var(--ui-gap); min-height: 56px; }
+    .bd-brand { display: flex; align-items: center; gap: 10px; min-width: 0; margin-right: auto; }
+    .bd-logo { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--ui-accent); color: #fff; flex: 0 0 auto; }
+    .bd-logo .ui-icon { width: 18px; height: 18px; }
+    .bd-title { font-size: var(--ui-fs-lg); font-weight: 650; letter-spacing: -0.01em; line-height: 1.15; white-space: nowrap; }
+    .bd-subtitle { font-size: var(--ui-fs-xs); color: var(--ui-muted); white-space: nowrap; }
+    .bd-actions { display: flex; align-items: center; gap: 6px; }
+    .bd-actions .ui-btn svg { width: 16px; height: 16px; }
+    .is-spinning svg { animation: uiSpin 0.75s linear infinite; }
+
+    /* ---------- layout ---------- */
+    .bd-main { padding-top: var(--ui-pad); padding-bottom: max(28px, env(safe-area-inset-bottom)); display: grid; gap: var(--ui-gap); }
+    .bd-grid-top { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: var(--ui-gap); align-items: start; }
+    .bd-card { padding: 14px 16px; }
+    .bd-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .bd-card-title { font-size: var(--ui-fs-lg); font-weight: 650; letter-spacing: -0.01em; margin: 0; margin-right: auto; }
+    .bd-note { font-size: var(--ui-fs-sm); color: var(--ui-muted); line-height: 1.5; margin: 0; }
+    .bd-note code { font-family: var(--ui-mono); font-size: var(--ui-fs-xs); }
+
+    /* ---------- kartu kondisi ---------- */
+    .bd-price-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+    .bd-price { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+    .bd-chg { font-size: var(--ui-fs-md); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .bd-up { color: var(--ui-ok-fg); }
+    .bd-down { color: var(--ui-err-fg); }
+    .bd-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+    .bd-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .bd-stat { padding: 9px 11px; border-radius: var(--ui-r-sm); background: var(--ui-surface-2); border: 1px solid var(--ui-border); min-width: 0; }
+    .bd-stat-label { font-size: var(--ui-fs-xs); color: var(--ui-muted); margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bd-stat-value { font-size: var(--ui-fs-lg); font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bd-stat-sub { font-size: var(--ui-fs-xs); color: var(--ui-muted); font-variant-numeric: tabular-nums; line-height: 1.4; }
+    .bd-reasons { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+    .bd-reasons li { font-size: var(--ui-fs-sm); color: var(--ui-text-2); }
+    .bd-styles { margin-top: 12px; display: grid; gap: 6px; }
+    .bd-style { display: grid; grid-template-columns: 150px auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 8px 10px; border-radius: var(--ui-r-sm); border: 1px solid var(--ui-border); }
+    .bd-style-name { font-size: var(--ui-fs-sm); font-weight: 600; }
+    .bd-style-sum { font-size: var(--ui-fs-sm); color: var(--ui-text-2); line-height: 1.45; }
+
+    /* ---------- chip regime ---------- */
+    .rg-TREND_UP { color: var(--ui-ok-fg); border-color: color-mix(in srgb, var(--ui-ok) 35%, transparent); background: color-mix(in srgb, var(--ui-ok) 11%, transparent); }
+    .rg-TREND_DOWN { color: var(--ui-err-fg); border-color: color-mix(in srgb, var(--ui-err) 38%, transparent); background: color-mix(in srgb, var(--ui-err) 11%, transparent); }
+    .rg-RANGE { color: var(--ui-info-fg); border-color: color-mix(in srgb, var(--ui-info) 35%, transparent); background: color-mix(in srgb, var(--ui-info) 11%, transparent); }
+    .rg-SQUEEZE { color: var(--ui-lock-fg); border-color: color-mix(in srgb, var(--ui-lock) 38%, transparent); background: color-mix(in srgb, var(--ui-lock) 11%, transparent); }
+    .rg-SHOCK { color: var(--ui-warn-fg); border-color: color-mix(in srgb, var(--ui-warn) 38%, transparent); background: color-mix(in srgb, var(--ui-warn) 11%, transparent); }
+    .rg-SEPI { color: var(--ui-quiet-fg); border-color: color-mix(in srgb, var(--ui-quiet) 40%, transparent); background: color-mix(in srgb, var(--ui-quiet) 12%, transparent); }
+    .rg-bar-TREND_UP { background: var(--ui-ok); }
+    .rg-bar-TREND_DOWN { background: var(--ui-err); }
+    .rg-bar-RANGE { background: var(--ui-info); }
+    .rg-bar-SQUEEZE { background: var(--ui-lock); }
+    .rg-bar-SHOCK { background: var(--ui-warn); }
+    .rg-bar-SEPI { background: var(--ui-quiet); }
+    .rg-bar-MIXED, .rg-bar-UNKNOWN { background: var(--ui-muted); }
+
+    /* ---------- peta level ---------- */
+    .bd-levels { display: grid; gap: 4px; }
+    .bd-level { display: grid; grid-template-columns: minmax(0, 1fr) auto 64px; gap: 10px; align-items: center; padding: 7px 10px; border-radius: var(--ui-r-sm); border: 1px solid transparent; font-variant-numeric: tabular-nums; }
+    .bd-level-name { font-size: var(--ui-fs-sm); color: var(--ui-text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bd-level-price { font-size: var(--ui-fs-md); font-weight: 600; }
+    .bd-level-dist { font-size: var(--ui-fs-xs); color: var(--ui-muted); text-align: right; }
+    .bd-level.is-near { border-color: color-mix(in srgb, var(--ui-warn) 45%, transparent); background: color-mix(in srgb, var(--ui-warn) 9%, transparent); }
+    .bd-level.is-near .bd-level-dist { color: var(--ui-warn-fg); font-weight: 600; }
+    .bd-level.is-price { background: var(--ui-surface-3); border-color: var(--ui-border-strong); }
+    .bd-level.is-price .bd-level-name, .bd-level.is-price .bd-level-price { color: var(--ui-text); font-weight: 650; }
+
+    /* ---------- riwayat regime ---------- */
+    .bd-timeline { display: flex; height: 26px; border-radius: var(--ui-r-sm); overflow: hidden; background: var(--ui-surface-3); }
+    .bd-timeline > span { display: block; height: 100%; min-width: 2px; opacity: 0.85; }
+    .bd-timeline-axis { display: flex; justify-content: space-between; margin-top: 6px; font-size: var(--ui-fs-xs); color: var(--ui-muted); font-variant-numeric: tabular-nums; }
+    .bd-legend { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+    .bd-legend .ui-chip { cursor: default; }
+
+    /* ---------- gerbang bayangan ---------- */
+    .bd-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .bd-table-wrap { overflow-x: auto; border: 1px solid var(--ui-border); border-radius: var(--ui-r-sm); }
+    .bd-table { width: 100%; border-collapse: collapse; font-size: var(--ui-fs-sm); }
+    .bd-table th { text-align: left; font-size: var(--ui-fs-xs); font-weight: 600; color: var(--ui-muted); padding: 8px 10px; border-bottom: 1px solid var(--ui-border); white-space: nowrap; background: var(--ui-surface-2); }
+    .bd-table td { padding: 8px 10px; border-bottom: 1px solid var(--ui-border); vertical-align: top; }
+    .bd-table tr:last-child td { border-bottom: none; }
+    .bd-table .bd-reason { color: var(--ui-muted); font-size: var(--ui-fs-xs); margin-top: 3px; line-height: 1.4; }
+    .bd-empty { padding: 18px; text-align: center; color: var(--ui-muted); font-size: var(--ui-fs-sm); }
+    .bd-side-LONG { color: var(--ui-ok-fg); font-weight: 650; }
+    .bd-side-SHORT { color: var(--ui-err-fg); font-weight: 650; }
+
+    .bd-toast { position: fixed; right: 20px; bottom: max(20px, env(safe-area-inset-bottom)); max-width: min(420px, calc(100vw - 24px)); padding: 10px 14px; border-radius: var(--ui-r-md); background: var(--ui-text); color: var(--ui-bg); font: 600 var(--ui-fs-md) / 1.4 var(--ui-font); box-shadow: var(--ui-shadow-lg); z-index: 300; opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
+    .bd-toast.show { opacity: 1; }
+    .bd-toast.error { background: var(--ui-err); color: #fff; }
+
+    /* ---------- laptop kecil / tablet lanskap (≤1180px) ---------- */
+    @media (max-width: 1180px) {
+      .bd-modnav .bd-mod-label-long { display: none; }
+      .bd-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    /* ---------- tablet potret (Legion Tab Gen 3 ±800px) ---------- */
+    @media (max-width: 1024px) {
+      .bd-grid-top { grid-template-columns: 1fr; }
+      .bd-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .bd-subtitle { display: none; }
+      .bd-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    /* ---------- HP (iPhone 15 Pro 393px) ---------- */
+    @media (max-width: 760px) {
+      :root { --ui-pad: 12px; --ui-gap: 10px; }
+      .bd-header { position: static; }
+      .bd-header-row { flex-wrap: wrap; min-height: 0; padding-top: 10px; padding-bottom: 10px; row-gap: 10px; }
+      .bd-modnav { order: 3; width: 100%; display: grid; grid-template-columns: repeat(5, 1fr); }
+      .bd-modnav > a { padding: 0 4px; font-size: var(--ui-fs-xs); }
+      .bd-card { padding: 12px; }
+      .bd-price { font-size: 22px; }
+      .bd-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .bd-style { grid-template-columns: 1fr auto; }
+      .bd-style-sum { grid-column: 1 / -1; }
+      .bd-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .bd-kpis > :first-child { grid-column: 1 / -1; }
+      .bd-table thead { display: none; }
+      .bd-table, .bd-table tbody, .bd-table tr, .bd-table td { display: block; width: 100%; }
+      .bd-table tr { padding: 8px 10px; border-bottom: 1px solid var(--ui-border); }
+      .bd-table tr:last-child { border-bottom: none; }
+      .bd-table td { border: none; padding: 3px 0; display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; }
+      .bd-table td::before { content: attr(data-label); color: var(--ui-muted); font-size: var(--ui-fs-xs); }
+      .bd-toast { left: 12px; right: 12px; max-width: none; text-align: center; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .is-spinning svg { animation: none; }
+      .bd-toast { transition: none; }
+    }
+  </style>
+</head>
+<body class="ui">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 4v4"/><circle cx="12" cy="3.5" r="0.8"/><path d="M9.5 13h.01M14.5 13h.01"/><path d="M9.5 16.2h5"/></symbol>
+    <symbol id="i-btc" viewBox="0 0 24 24"><path d="M8 6h5.5a3 3 0 0 1 0 6H8zM8 12h6.5a3 3 0 0 1 0 6H8zM8 6v12M10 4v2M13 4v2M10 18v2M13 18v2"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V5.5A1.5 1.5 0 0 0 17.5 4h-12A2.5 2.5 0 0 0 3 6.5v11A2.5 2.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/><path d="M21 9.5h-5a2.5 2.5 0 0 0 0 5h5z"/></symbol>
+    <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 20v-4h-4"/></symbol>
+  </svg>
+
+  <div id="bd-app" class="hidden">
+    <header class="bd-header">
+      <div class="bd-wrap">
+        <div class="bd-header-row">
+          <div class="bd-brand">
+            <span class="bd-logo"><svg class="ui-icon" aria-hidden="true"><use href="#i-btc"/></svg></span>
+            <div>
+              <div class="bd-title">BTC Desk</div>
+              <div class="bd-subtitle">Tahap B1 · Regime Engine (baca saja)</div>
+            </div>
+          </div>
+          <nav class="ui-seg bd-modnav" aria-label="Modul">
+            <a href="/"><svg class="ui-icon" aria-hidden="true"><use href="#i-scan"/></svg>Scanner</a>
+            <a href="/automation"><svg class="ui-icon" aria-hidden="true"><use href="#i-bot"/></svg><span><span class="bd-mod-label-long">AI </span>Automation</span></a>
+            <a href="/btc" aria-current="page"><svg class="ui-icon" aria-hidden="true"><use href="#i-btc"/></svg>BTC</a>
+            <a href="/spot"><svg class="ui-icon" aria-hidden="true"><use href="#i-wallet"/></svg>Spot</a>
+            <a href="/live"><svg class="ui-icon" aria-hidden="true"><use href="#i-live"/></svg>Live</a>
+          </nav>
+          <div class="bd-actions">
+            <button type="button" id="btn-bd-refresh" class="ui-btn ui-btn-icon" title="Hitung ulang regime BTC sekarang" aria-label="Hitung ulang regime BTC sekarang"><svg class="ui-icon" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+            <button type="button" id="btn-bd-theme" class="ui-btn ui-btn-icon" title="Ganti tema" aria-label="Ganti tema"></button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="bd-wrap bd-main">
+      <div class="bd-grid-top">
+        <!-- Kondisi BTC -->
+        <section class="ui-card bd-card" aria-labelledby="bd-cond-title">
+          <div class="bd-card-head">
+            <h2 class="bd-card-title" id="bd-cond-title">Kondisi BTC</h2>
+            <span class="ui-chip" id="bd-fresh-chip"><span class="dot"></span><span>Memuat…</span></span>
+          </div>
+          <div id="bd-cond-empty" class="bd-empty hidden">Belum ada snapshot regime. Tekan tombol muat ulang untuk menghitung sekarang, atau tunggu candle 15 menit berikutnya ditutup.</div>
+          <div id="bd-cond-body" class="hidden">
+            <div class="bd-price-row">
+              <span class="bd-price" id="bd-price">-</span>
+              <span class="bd-chg" id="bd-chg">-</span>
+              <span class="ui-muted" style="font-size: var(--ui-fs-sm);">BTC_USDT · MEXC Futures</span>
+            </div>
+            <div class="bd-chips" id="bd-chips"></div>
+            <div class="bd-stats">
+              <div class="bd-stat"><div class="bd-stat-label">Bias intraday</div><div class="bd-stat-value" id="bd-bias">-</div><div class="bd-stat-sub" id="bd-htf-bias">-</div></div>
+              <div class="bd-stat"><div class="bd-stat-label">Volatilitas</div><div class="bd-stat-value" id="bd-vol">-</div><div class="bd-stat-sub" id="bd-vol-sub">-</div></div>
+              <div class="bd-stat"><div class="bd-stat-label">Funding</div><div class="bd-stat-value" id="bd-funding">-</div><div class="bd-stat-sub" id="bd-funding-sub">-</div></div>
+              <div class="bd-stat"><div class="bd-stat-label">Open interest</div><div class="bd-stat-value" id="bd-oi">-</div><div class="bd-stat-sub" id="bd-oi-sub">-</div></div>
+            </div>
+            <ul class="bd-reasons" id="bd-reasons"></ul>
+            <div class="bd-styles" id="bd-styles"></div>
+          </div>
+        </section>
+
+        <!-- Peta level -->
+        <section class="ui-card bd-card" aria-labelledby="bd-levels-title">
+          <div class="bd-card-head">
+            <h2 class="bd-card-title" id="bd-levels-title">Peta Level Kunci</h2>
+            <span class="ui-muted" style="font-size: var(--ui-fs-xs);">UTC · ⚠ jarak ≤ 0,25%</span>
+          </div>
+          <div class="bd-levels" id="bd-levels"><div class="bd-empty">Memuat…</div></div>
+        </section>
+      </div>
+
+      <!-- Riwayat regime -->
+      <section class="ui-card bd-card" aria-labelledby="bd-hist-title">
+        <div class="bd-card-head">
+          <h2 class="bd-card-title" id="bd-hist-title">Riwayat Regime</h2>
+          <div class="ui-seg" role="tablist" aria-label="Rentang riwayat" id="bd-hist-range">
+            <button type="button" role="tab" data-hours="24" aria-selected="true">24 jam</button>
+            <button type="button" role="tab" data-hours="168" aria-selected="false">7 hari</button>
+          </div>
+        </div>
+        <div class="bd-timeline" id="bd-timeline" role="img" aria-label="Riwayat regime BTC"></div>
+        <div class="bd-timeline-axis"><span id="bd-axis-start">-</span><span id="bd-axis-end">-</span></div>
+        <div class="bd-legend" id="bd-legend"></div>
+      </section>
+
+      <!-- Gerbang alt bayangan -->
+      <section class="ui-card bd-card" aria-labelledby="bd-gate-title">
+        <div class="bd-card-head">
+          <h2 class="bd-card-title" id="bd-gate-title">Gerbang Regime untuk Scanner Alt</h2>
+          <span class="ui-chip" id="bd-source-chip">-</span>
+          <div class="ui-seg" role="tablist" aria-label="Rentang perbandingan" id="bd-gate-range">
+            <button type="button" role="tab" data-hours="24" aria-selected="true">24 jam</button>
+            <button type="button" role="tab" data-hours="168" aria-selected="false">7 hari</button>
+          </div>
+        </div>
+        <p class="bd-note" id="bd-gate-note" style="margin-bottom: 12px;"></p>
+        <div class="bd-kpis">
+          <div class="bd-stat"><div class="bd-stat-label">Setup alt dibandingkan</div><div class="bd-stat-value" id="bd-k-compared">-</div><div class="bd-stat-sub" id="bd-k-nodata">-</div></div>
+          <div class="bd-stat"><div class="bd-stat-label">Keputusan sama</div><div class="bd-stat-value" id="bd-k-same">-</div><div class="bd-stat-sub" id="bd-k-same-pct">-</div></div>
+          <div class="bd-stat"><div class="bd-stat-label">Keputusan beda</div><div class="bd-stat-value" id="bd-k-diff">-</div><div class="bd-stat-sub">lihat tabel</div></div>
+          <div class="bd-stat"><div class="bd-stat-label">Regime lebih ketat</div><div class="bd-stat-value" id="bd-k-stricter">-</div><div class="bd-stat-sub">lama lolos, regime tolak</div></div>
+          <div class="bd-stat"><div class="bd-stat-label">Regime lebih longgar</div><div class="bd-stat-value" id="bd-k-looser">-</div><div class="bd-stat-sub">lama tolak, regime lolos</div></div>
+        </div>
+        <div class="bd-table-wrap">
+          <table class="bd-table">
+            <thead><tr><th>Waktu</th><th>Pair</th><th>Strategi</th><th>Arah</th><th>Filter lama</th><th>Gerbang regime</th></tr></thead>
+            <tbody id="bd-diff-body"><tr><td colspan="6" class="bd-empty">Memuat…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="bd-toast" class="bd-toast" role="status" aria-live="polite"></div>
+  <script src="/static/btc.js?v=20261214a"></script>
+</body>
+</html>

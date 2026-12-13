@@ -1,6 +1,6 @@
 # BTC Desk — Rencana Desain (Draft)
 
-> Status: **draft diskusi, belum dikerjakan** (ditulis 2026-12-13).
+> Status: **B1 selesai di kode (2026-12-13, belum di-deploy)**; B2–B4 belum dikerjakan. Ringkasan implementasi B1 di bagian 7.1.
 > Basis: arsitektur yang ada di [HANDOVER.md](HANDOVER.md) dan [ai_automation_implementation_plan.md](ai_automation_implementation_plan.md).
 > Tidak mengubah apa pun di LIVE (Phase 6 tetap terkunci) dan tidak me-reset epoch paper alt yang berjalan sejak 2026-12-13.
 
@@ -52,7 +52,7 @@ WS kline/ticker BTC_USDT
 
 Dibangun **di atas** `app/core/market_mover.py` yang sudah ada (`analyze_btc_market_mover`, `detect_btc_intraday_reversal`, profil gaya SCALP/INTRADAY/SWING), bukan menulis ulang.
 
-Dihitung saat candle 15m dan 1h ditutup. Output disimpan sebagai snapshot (tabel baru `btc_regime_snapshots` atau `app_settings` seperti `LATEST_BTC_MOVER_KEY`).
+Dihitung saat candle 15m ditutup (lewat REST publik tepat setelah candle tutup, bukan WS) dan segera saat alert BTC Radar berubah. Output disimpan di tabel `btc_regime_snapshots`.
 
 | Komponen | Isi | Status sekarang |
 |---|---|---|
@@ -187,6 +187,15 @@ Catatan: open interest BTC sudah tersedia dari field `holdVol` ticker publik MEX
 | **B4** Evaluasi | Go/No-Go per playbook, counterfactual AI | Paper | ≥ 30 trade per playbook dievaluasi |
 
 Live untuk BTC Desk **tidak** dibahas sebelum B4 lolos dan Phase 6 sendiri sudah selesai.
+
+### 7.1 Implementasi B1 (2026-12-13)
+
+- Kode: `app/core/btc_regime.py`, `app/web/btc_routes.py`, loop `_btc_regime_loop` di `app/web/dashboard.py`, halaman `frontend/btc.html` + `btc.js`, test `tests/test_btc_regime.py`, migrasi `update_database/20261213_btc_desk_regime_engine.sql`.
+- Regime: SQUEEZE bila kompresi 15m ≤ 0.48; SEPI bila ATR% 1h di persentil ≤ 20 (30 hari); SHOCK bila alert BTC Radar aktif atau volatilitas EXTREME; MIXED dipertahankan untuk transisi.
+- Sesi (UTC): Asia 00:00–07:00, London 07:00–13:30, New York 13:30–21:00, Akhir US 21:00–24:00.
+- Gerbang Regime memakai bucket strategi TREND / BREAKOUT / SCALP / CONTRARIAN dan setting `btc_alignment_mode` + `btc_alignment_neutral_min_confidence` yang sudah ada. Snapshot basi (> 40 menit) → validator kembali ke filter lama.
+- Setting `btc_filter_source` (LEGACY default / REGIME) ada di Settings Scanner → "Sumber Filter BTC".
+- Belum di B1 (ditunda): Mode Market Sepi otomatis dari regime SEPI, penggabungan setting ambang BTC Shock, panel Market Mover penuh digantikan. Semuanya menunggu data bayangan.
 
 ## 8. Deploy
 

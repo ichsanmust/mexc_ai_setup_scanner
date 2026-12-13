@@ -39,6 +39,7 @@ from ..core.auth import (
     resolve_user_from_token,
 )
 from ..core.agent_activity import agent_hub, emit_agent_event, iso_in_seconds
+from ..core.btc_regime import prune_regime_snapshots, run_regime_cycle, seconds_until_next_close
 from ..core.event_radar import event_radar
 from ..core.invalidation_checker import check_setups_invalidation, evaluate_setup_invalidation_with_ai
 from ..core.market_mover import (
@@ -76,6 +77,7 @@ from ..scanner.mexc_public import INTERVAL_SECONDS_MAP, MexcPublicClient
 from ..scanner.mexc_ws_private import mexc_private_ws_client
 from ..scanner.mexc_ws_public import ALLOWED_KLINE_INTERVALS, mexc_public_ws_relay
 from .automation_routes import router as automation_router
+from .btc_routes import router as btc_router
 from .spot_routes import router as spot_router
 from .ws_manager import ws_manager
 from ..seed import sync_builtin_prompts
@@ -496,6 +498,48 @@ async def _btc_radar_and_mover_loop() -> None:
         poll_s = btc_radar_poll_interval(rt_cfg)
         agent_hub.set_next_run("btc_radar", iso_in_seconds(poll_s))
         await asyncio.sleep(poll_s)
+
+
+async def _btc_regime_loop() -> None:
+    """BTC Desk B1: snapshot Regime Engine tiap candle 15m ditutup, dan segera saat status BTC Radar berubah (0 token AI)."""
+    await asyncio.sleep(20)
+    next_due_mono = 0.0
+    last_shock_key: Optional[str] = None
+    last_prune_day: Optional[str] = None
+    while True:
+        shock_key: Optional[str] = last_shock_key
+        try:
+            db = SessionLocal()
+            try:
+                rt_cfg = resolve_runtime_settings(db)
+            finally:
+                db.close()
+            ttl_s = float(rt_cfg.get("btc_reversal_alert_ttl_minutes", 45)) * 60.0
+            shock = get_active_btc_reversal_alert(max_age_seconds=ttl_s)
+            shock_key = str((shock or {}).get("detected_at") or "") or None
+            if time.monotonic() >= next_due_mono or shock_key != last_shock_key:
+                db_r = SessionLocal()
+                try:
+                    snap = await run_regime_cycle(db_r, rt_cfg, shock=shock)
+                    today = utcnow().date().isoformat()
+                    if last_prune_day != today:
+                        prune_regime_snapshots(db_r)
+                        last_prune_day = today
+                finally:
+                    db_r.close()
+                last_shock_key = shock_key
+                next_due_mono = time.monotonic() + seconds_until_next_close(utcnow())
+                await ws_manager.broadcast(
+                    "btc_regime_updated",
+                    {"regime": snap["regime"], "computed_at": snap["computed_at"], "source": "auto"},
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("BTC regime loop error: %s", exc)
+            last_shock_key = shock_key
+            next_due_mono = time.monotonic() + 60.0
+        await asyncio.sleep(30)
 
 
 async def _scheduler_scan_loop() -> None:
@@ -1113,6 +1157,7 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(_scheduler_tracker_loop()))
         tasks.append(asyncio.create_task(_scheduler_invalidation_loop()))
         tasks.append(asyncio.create_task(_btc_radar_and_mover_loop()))
+        tasks.append(asyncio.create_task(_btc_regime_loop()))
         tasks.append(asyncio.create_task(position_manager_background_loop(poll_interval_seconds=60.0)))
         tasks.append(asyncio.create_task(telegram_bot_polling_loop()))
         await _reconcile_realtime_trackers()
@@ -1143,6 +1188,7 @@ app = FastAPI(
 )
 app.include_router(spot_router)
 app.include_router(automation_router)
+app.include_router(btc_router)
 
 PUBLIC_API_PATHS = {
     "/api/health",
@@ -1160,6 +1206,7 @@ PROTECTED_PAGE_PATHS = {
     "/automation",
     "/automation/guide",
     "/spot",
+    "/btc",
     "/live",
     "/flow",
     "/docs",
@@ -1860,6 +1907,8 @@ async def update_scanner_settings(body: ScannerSettingsUpdate, db: Session = Dep
         _upsert_setting(
             db, "btc_alignment_neutral_min_confidence", str(body.btc_alignment_neutral_min_confidence)
         )
+    if body.btc_filter_source is not None:
+        _upsert_setting(db, "btc_filter_source", body.btc_filter_source)
     if body.tp_max_rr is not None:
         _upsert_setting(db, "tp_max_rr", str(body.tp_max_rr))
 
@@ -4994,6 +5043,15 @@ def serve_flow_page():
     if flow_file.exists():
         return FileResponse(str(flow_file), headers={"Cache-Control": "no-store"})
     raise HTTPException(status_code=404, detail="Halaman /flow tidak ditemukan.")
+
+
+@app.get("/btc", include_in_schema=False)
+def serve_btc_page():
+    """Serve BTC Desk page (tahap B1: kondisi & level BTC, Gerbang Regime bayangan)."""
+    btc_file = FRONTEND_DIR / "btc.html"
+    if btc_file.exists():
+        return FileResponse(str(btc_file), headers={"Cache-Control": "no-store"})
+    raise HTTPException(status_code=404, detail="Halaman /btc tidak ditemukan.")
 
 
 @app.get("/spot", include_in_schema=False)

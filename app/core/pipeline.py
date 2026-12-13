@@ -43,6 +43,7 @@ from .market_mover import (
 from .runtime_settings import is_quiet_market_active, resolve_runtime_settings
 from .agent_activity import emit_agent_event
 from .telegram_notifier import notify_new_setup, schedule_telegram_notification
+from .btc_regime import load_latest_regime, record_gate_shadow
 from .validator import ACTIVE_SETUP_STATUSES, validate_and_guard_setup
 
 log = logging.getLogger(__name__)
@@ -1127,6 +1128,13 @@ class ScanPipeline:
             total_pairs_n = len(top_pairs)
             queue: asyncio.Queue[Optional[tuple[dict[str, Any], str]]] = asyncio.Queue()
             prompt_map = load_strategy_prompts_map(db, strategies)
+            # BTC Desk B1: snapshot Regime Engine terbaru (dibaca sekali per scan). Hanya dipakai validator bila
+            # `btc_filter_source` = REGIME, dan selalu dicatat sebagai pembanding bayangan. Tidak masuk prompt AI.
+            try:
+                btc_regime_snap = load_latest_regime(db)
+            except Exception as exc:
+                log.debug("Could not load BTC regime snapshot: %s", exc)
+                btc_regime_snap = None
             prompt_versions = {
                 k: hashlib.sha256(f"{v}\n::{ANALYZER_PROMPT_VERSION}".encode("utf-8")).hexdigest()[:8]
                 for k, v in prompt_map.items()
@@ -1221,6 +1229,7 @@ class ScanPipeline:
                         snapshot=snap,
                         risk_profile=rt_cfg["risk_profile"],
                         min_rr_override=profiles.get(strat, {}).get("min_rr"),
+                        btc_regime=btc_regime_snap,
                     )
                     if (
                         is_valid
@@ -1232,6 +1241,22 @@ class ScanPipeline:
                         flags_txt = "; ".join(critic_result.get("risk_flags") or [])
                         critic_reason = critic_result.get("reason") or flags_txt or "Ditolak oleh AI Critic"
                         reason = f"[AI CRITIC] {critic_reason}"
+                    try:
+                        record_gate_shadow(
+                            db,
+                            scan_run_id=scan_run.id,
+                            symbol=sym,
+                            strategy=strat,
+                            decision=decision.decision,
+                            confidence=int(decision.confidence or 0),
+                            snap_btc=((snap or {}).get("market_context") or {}).get("btc"),
+                            regime_snap=btc_regime_snap,
+                            rt_cfg=rt_cfg,
+                            final_valid=is_valid,
+                            final_reason=reason,
+                        )
+                    except Exception as exc:
+                        log.debug("BTC gate shadow log skipped for %s: %s", sym, exc)
                     if not is_valid:
                         db.add(
                             ScanEvaluation(
@@ -1409,6 +1434,7 @@ class ScanPipeline:
                             risk_profile=rt_cfg["risk_profile"],
                             min_rr_override=profiles.get(strat, {}).get("min_rr"),
                             runtime_cfg=rt_cfg,
+                            btc_regime=btc_regime_snap,
                         )
                         if pre_ok:
                             critic_result = await critique_trade_setup(

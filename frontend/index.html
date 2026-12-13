@@ -18,7 +18,7 @@
   </script>
   <link rel="stylesheet" href="/static/styles.css?v=20261213b" />
   <link rel="stylesheet" href="/static/ui_tokens.css?v=20261213a" />
-  <link rel="stylesheet" href="/static/scanner_ui.css?v=20261213d" />
+  <link rel="stylesheet" href="/static/scanner_ui.css?v=20261213e" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -60,6 +60,7 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
     <symbol id="i-bot" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 4v4"/><circle cx="12" cy="3.5" r="0.8"/><path d="M9.5 13h.01M14.5 13h.01"/><path d="M9.5 16.2h5"/></symbol>
+    <symbol id="i-btc" viewBox="0 0 24 24"><path d="M8 6h5.5a3 3 0 0 1 0 6H8zM8 12h6.5a3 3 0 0 1 0 6H8zM8 6v12M10 4v2M13 4v2M10 18v2M13 18v2"/></symbol>
     <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V5.5A1.5 1.5 0 0 0 17.5 4h-12A2.5 2.5 0 0 0 3 6.5v11A2.5 2.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/><path d="M21 9.5h-5a2.5 2.5 0 0 0 0 5h5z"/></symbol>
     <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></symbol>
   </svg>
@@ -77,6 +78,7 @@
         <nav class="ui-seg sc-modnav" aria-label="Modul">
           <a href="/" aria-current="page"><svg class="ui-icon" aria-hidden="true"><use href="#i-scan"/></svg>Scanner</a>
           <a href="/automation"><svg class="ui-icon" aria-hidden="true"><use href="#i-bot"/></svg><span><span class="sc-mod-label-long">AI </span>Automation</span></a>
+          <a href="/btc"><svg class="ui-icon" aria-hidden="true"><use href="#i-btc"/></svg>BTC</a>
           <a href="/spot"><svg class="ui-icon" aria-hidden="true"><use href="#i-wallet"/></svg>Spot</a>
           <a href="/live"><svg class="ui-icon" aria-hidden="true"><use href="#i-live"/></svg>Live</a>
         </nav>
@@ -430,12 +432,14 @@
               <span id="btc-mover-regime-pill" class="badge badge-neutral hidden">-</span>
               <span id="btc-mover-align-pill" class="badge badge-neutral hidden">-</span>
               <span id="btc-mover-quiet-pill" class="badge badge-quiet hidden" title="Mode Market Sepi aktif: aturan scan dilonggarkan (pool $500K, ATR% min 0.10, confidence min 70, R:R -0.2) dan Router AI ikut memakai strategi Mean Reversion Scalp. Ubah di Settings.">&#127769; Mode Market Sepi</span>
+              <a id="btc-desk-regime-pill" class="badge badge-neutral hidden" href="/btc" style="text-decoration: none;" title="Regime BTC dari BTC Desk (Regime Engine, diperbarui tiap candle 15m). Klik untuk detail level kunci &amp; Gerbang Regime.">BTC Desk</a>
             </div>
             <span id="btc-mover-subtitle" class="subtitle-sm">Pantau arah BTC_USDT (Scalp, Intraday, Swing). Strategi per pair dipilih otomatis oleh Router AI sesuai kondisi BTC.</span>
           </div>
         </div>
         <div class="btc-mover-actions">
           <button type="button" id="btn-scan-btc-mover" class="btn btn-secondary btn-sm">Scan BTC_USDT</button>
+          <a href="/btc" class="btn btn-secondary btn-sm" title="Buka BTC Desk: kondisi, level kunci, riwayat regime & Gerbang Regime">Detail BTC Desk</a>
           <button type="button" id="btn-toggle-btc-mover" class="btn btn-secondary btn-sm" aria-expanded="true" title="Tampilkan / Sembunyikan panel BTC Market Mover">Sembunyikan</button>
         </div>
       </div>
@@ -1221,6 +1225,16 @@
                     <button type="button" class="info-btn" data-info-title="Min Confidence saat BTC Netral" data-info="Khusus mode SOFT: saat BTC HTF MIXED/FLAT_RANGING, setup hanya lolos jika confidence AI >= nilai ini (0–100, default 85).">i</button>
                   </label>
                   <input id="cfg-btc-alignment-neutral-conf" type="number" min="0" max="100" value="85" />
+                </div>
+                <div>
+                  <label for="cfg-btc-filter-source">
+                    Sumber Filter BTC
+                    <button type="button" class="info-btn" data-info-title="Sumber Filter BTC" data-info="LAMA (default): filter F4 + Filter Searah BTC (F6) membaca EMA bias BTC HTF. REGIME ENGINE: F4 &amp; F6 digantikan Gerbang Regime BTC Desk (regime tren/range/squeeze/shock/sepi + jarak ke level kunci PDH/PDL), dengan mode SOFT/STRICT/OFF dan Min Confidence saat Netral yang sama. Bila snapshot regime basi (&gt; 40 menit), otomatis kembali ke filter lama. BTC Intraday Gate (F5) tetap berjalan di kedua pilihan. Perbandingan keduanya tercatat di halaman /btc. Ganti hanya saat memulai epoch paper baru agar data tidak tercampur.">i</button>
+                  </label>
+                  <select id="cfg-btc-filter-source">
+                    <option value="LEGACY">Lama (F4/F6)</option>
+                    <option value="REGIME">Regime Engine (BTC Desk)</option>
+                  </select>
                 </div>
                 <div>
                   <label for="cfg-tp-max-rr">
@@ -2150,6 +2164,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261213-ui4"></script>
+  <script src="/static/app.js?v=20261213-btc1"></script>
 </body>
 </html>

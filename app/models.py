@@ -644,3 +644,44 @@ class PaperOrder(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
 
     position: Mapped[PaperPosition] = relationship("PaperPosition", back_populates="orders")
+
+
+class BtcRegimeSnapshot(Base):
+    """BTC Desk Regime Engine: snapshot kondisi BTC_USDT per candle 15m ditutup (docs/btc_desk_plan.md, tahap B1)."""
+
+    __tablename__ = "btc_regime_snapshots"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    computed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    price: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
+    regime: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    bias: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    volatility_state: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    vol_percentile: Mapped[Decimal | None] = mapped_column(Numeric(5, 1), nullable=True)
+    session_key: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    funding_rate_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 5), nullable=True)
+    open_interest: Mapped[Decimal | None] = mapped_column(Numeric(24, 4), nullable=True)
+    payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class BtcGateShadowLog(Base):
+    """Perbandingan filter BTC lama (F4/F6) vs Gerbang Regime BTC per setup alt LONG/SHORT (mode bayangan)."""
+
+    __tablename__ = "btc_gate_shadow_logs"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    scan_run_id: Mapped[int | None] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), nullable=True, index=True)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    strategy_used: Mapped[str] = mapped_column(String(64), nullable=False)
+    decision: Mapped[str] = mapped_column(String(8), nullable=False)
+    confidence: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    legacy_verdict: Mapped[str] = mapped_column(String(8), nullable=False)  # PASS | REJECT
+    legacy_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    regime_verdict: Mapped[str] = mapped_column(String(8), nullable=False)  # PASS | REJECT | NO_DATA
+    regime_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    regime: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    source_used: Mapped[str] = mapped_column(String(8), default="LEGACY", nullable=False)  # LEGACY | REGIME
+    final_valid: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    final_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)

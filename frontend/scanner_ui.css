@@ -251,7 +251,7 @@ body.ui .toast { z-index: 300; border-radius: var(--ui-r-md); box-shadow: var(--
   .sc-header { position: static; backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--ui-bg); }
   .sc-header-row { flex-wrap: wrap; min-height: 0; padding-top: 10px; padding-bottom: 10px; row-gap: 10px; }
   .sc-title { font-size: var(--ui-fs-md); }
-  .sc-modnav { order: 3; width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); }
+  .sc-modnav { order: 3; width: 100%; display: grid; grid-template-columns: repeat(5, 1fr); }
   .sc-modnav > a { padding: 0 4px; font-size: var(--ui-fs-xs); }
   .sc-subbar { flex-direction: column; align-items: stretch; gap: 8px; }
   body.ui .sc-viewnav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }

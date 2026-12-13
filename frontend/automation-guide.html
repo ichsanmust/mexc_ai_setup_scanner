@@ -85,7 +85,7 @@
       html { scroll-padding-top: 12px; }
       .gd-header { position: static; }
       .gd-header-row { flex-wrap: wrap; min-height: 0; padding: 10px 0; row-gap: 10px; }
-      .gd-modnav { order: 3; width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); }
+      .gd-modnav { order: 3; width: 100%; display: grid; grid-template-columns: repeat(5, 1fr); }
       .gd-modnav > a { padding: 0 4px; font-size: var(--ui-fs-xs); }
       .gd-hero { padding: 16px; }
       .gd-hero h1 { font-size: 18px; }
@@ -113,6 +113,7 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
     <symbol id="i-bot" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 4v4"/><circle cx="12" cy="3.5" r="0.8"/><path d="M9.5 13h.01M14.5 13h.01"/><path d="M9.5 16.2h5"/></symbol>
+    <symbol id="i-btc" viewBox="0 0 24 24"><path d="M8 6h5.5a3 3 0 0 1 0 6H8zM8 12h6.5a3 3 0 0 1 0 6H8zM8 6v12M10 4v2M13 4v2M10 18v2M13 18v2"/></symbol>
     <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V5.5A1.5 1.5 0 0 0 17.5 4h-12A2.5 2.5 0 0 0 3 6.5v11A2.5 2.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/><path d="M21 9.5h-5a2.5 2.5 0 0 0 0 5h5z"/></symbol>
     <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/></symbol>
@@ -138,6 +139,7 @@
         <nav class="ui-seg gd-modnav" aria-label="Modul">
           <a href="/"><svg class="ui-icon" aria-hidden="true"><use href="#i-scan"/></svg>Scanner</a>
           <a href="/automation" aria-current="page"><svg class="ui-icon" aria-hidden="true"><use href="#i-bot"/></svg><span><span class="gd-mod-label-long">AI </span>Automation</span></a>
+          <a href="/btc"><svg class="ui-icon" aria-hidden="true"><use href="#i-btc"/></svg>BTC</a>
           <a href="/spot"><svg class="ui-icon" aria-hidden="true"><use href="#i-wallet"/></svg>Spot</a>
           <a href="/live"><svg class="ui-icon" aria-hidden="true"><use href="#i-live"/></svg>Live</a>
         </nav>

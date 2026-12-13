@@ -11,6 +11,7 @@ from ..config import STRATEGY_MIN_RR, settings
 from ..models import Strategy, TradeSetup, utcnow
 from ..schemas import AISetupDecision
 from ..scanner.features import btc_alignment_for
+from .btc_regime import is_regime_fresh, regime_gate
 from .market_mover import detect_btc_intraday_reversal
 from .runtime_settings import resolve_runtime_settings
 
@@ -170,6 +171,45 @@ BREAKOUT_STRATEGIES = {"BREAKOUT_MOMENTUM", "INTRADAY_BREAKOUT_RETEST"}
 ACTIVE_SETUP_STATUSES: tuple[str, ...] = ("OPEN", "ENTRY_HIT", "MANUAL_TAKEN", "EXTENDED")
 
 
+def legacy_btc_f4_check(strat_key: str, decision: str, snap_btc: Optional[dict]) -> tuple[bool, str]:
+    """F4: strategi scalp dilarang melawan BTC bila HTF & LTF BTC sama-sama aligned berlawanan."""
+    if strat_key not in {"SCALP_LIQUIDITY_SWEEP_REVERSAL", "MEAN_REVERSION_SCALP"} or not isinstance(snap_btc, dict):
+        return True, ""
+    btc_htf_bias = str((snap_btc.get("htf") or {}).get("ema_bias") or "").strip().upper()
+    btc_ltf_bias = str((snap_btc.get("ltf") or {}).get("ema_bias") or "").strip().upper()
+    if decision == "LONG" and btc_htf_bias == "BEARISH_ALIGNED" and btc_ltf_bias == "BEARISH_ALIGNED":
+        return False, f"Hard filter BTC: {strat_key} melarang LONG saat BTC HTF & LTF BEARISH_ALIGNED"
+    if decision == "SHORT" and btc_htf_bias == "BULLISH_ALIGNED" and btc_ltf_bias == "BULLISH_ALIGNED":
+        return False, f"Hard filter BTC: {strat_key} melarang SHORT saat BTC HTF & LTF BULLISH_ALIGNED"
+    return True, ""
+
+
+def legacy_btc_f6_check(
+    decision: str,
+    symbol: Optional[str],
+    confidence: int,
+    snap_btc: Optional[dict],
+    align_mode: str,
+    neutral_min_conf: int,
+) -> tuple[bool, str]:
+    """F6: Filter Searah BTC (HTF ema_bias) dengan mode SOFT/STRICT/OFF."""
+    btc_htf_bias_now = (snap_btc.get("htf") or {}).get("ema_bias") if isinstance(snap_btc, dict) else None
+    if align_mode not in {"SOFT", "STRICT"} or not btc_htf_bias_now or (symbol or "").strip().upper() == "BTC_USDT":
+        return True, ""
+    alignment = btc_alignment_for(decision, btc_htf_bias_now)
+    if alignment == "AGAINST":
+        return False, f"BTC Alignment Gate ({align_mode}): {decision} melawan BTC HTF {btc_htf_bias_now}"
+    if alignment == "NEUTRAL":
+        if align_mode == "STRICT":
+            return False, f"BTC Alignment Gate (STRICT): BTC HTF {btc_htf_bias_now} belum searah {decision}"
+        if confidence < neutral_min_conf:
+            return (
+                False,
+                f"BTC Alignment Gate (SOFT): BTC HTF {btc_htf_bias_now} netral, confidence {confidence} < {neutral_min_conf}",
+            )
+    return True, ""
+
+
 def validate_and_guard_setup(
     ai_decision: AISetupDecision,
     db: Optional[Session] = None,
@@ -179,6 +219,7 @@ def validate_and_guard_setup(
     min_rr_override: Optional[float] = None,
     sl_sr_buffer_atr_override: Optional[float] = None,
     runtime_cfg: Optional[dict] = None,
+    btc_regime: Optional[dict] = None,
 ) -> tuple[bool, AISetupDecision, str]:
     """Validate confidence, price geometry, ATR/direction bounds, R:R ratio, and OPEN conflicts.
 
@@ -298,22 +339,16 @@ def validate_and_guard_setup(
                     "Hard filter F3: SCALP_LIQUIDITY_SWEEP_REVERSAL melarang SHORT melawan HTF BULLISH_ALIGNED",
                 )
 
-        # F4 / BTC context filter for scalp strategies (SCALP_LIQUIDITY_SWEEP_REVERSAL & MEAN_REVERSION_SCALP)
-        if strat_key in {"SCALP_LIQUIDITY_SWEEP_REVERSAL", "MEAN_REVERSION_SCALP"} and isinstance(snap_btc, dict):
-            btc_htf_bias = str((snap_btc.get("htf") or {}).get("ema_bias") or "").strip().upper()
-            btc_ltf_bias = str((snap_btc.get("ltf") or {}).get("ema_bias") or "").strip().upper()
-            if ai_decision.decision == "LONG" and btc_htf_bias == "BEARISH_ALIGNED" and btc_ltf_bias == "BEARISH_ALIGNED":
-                return (
-                    False,
-                    _clear_execution_levels(ai_decision),
-                    f"Hard filter BTC: {strat_key} melarang LONG saat BTC HTF & LTF BEARISH_ALIGNED",
-                )
-            if ai_decision.decision == "SHORT" and btc_htf_bias == "BULLISH_ALIGNED" and btc_ltf_bias == "BULLISH_ALIGNED":
-                return (
-                    False,
-                    _clear_execution_levels(ai_decision),
-                    f"Hard filter BTC: {strat_key} melarang SHORT saat BTC HTF & LTF BULLISH_ALIGNED",
-                )
+        # F4 / BTC context filter for scalp strategies (SCALP_LIQUIDITY_SWEEP_REVERSAL & MEAN_REVERSION_SCALP).
+        # Bila `btc_filter_source` = REGIME dan snapshot regime segar, F4 & F6 digantikan Gerbang Regime BTC (di bawah).
+        btc_source = str(
+            (rt_cfg.get("btc_filter_source") if rt_cfg is not None else None) or settings.btc_filter_source
+        ).strip().upper()
+        use_regime_gate = btc_source == "REGIME" and is_regime_fresh(btc_regime)
+        if not use_regime_gate:
+            f4_ok, f4_reason = legacy_btc_f4_check(strat_key, ai_decision.decision, snap_btc)
+            if not f4_ok:
+                return False, _clear_execution_levels(ai_decision), f4_reason
 
         # F5 / BTC Intraday Reversal Gate: prevent trend/pullback/breakout altcoin setups against a live BTC flip
         btc_guard_on = bool(
@@ -354,42 +389,34 @@ def validate_and_guard_setup(
         align_mode = str(
             (rt_cfg.get("btc_alignment_mode") if rt_cfg is not None else None) or settings.btc_alignment_mode
         ).strip().upper()
-        btc_htf_bias_now = (snap_btc.get("htf") or {}).get("ema_bias") if isinstance(snap_btc, dict) else None
-        if (
-            align_mode in {"SOFT", "STRICT"}
-            and btc_htf_bias_now
-            and (ai_decision.symbol or "").strip().upper() != "BTC_USDT"
-        ):
-            alignment = btc_alignment_for(ai_decision.decision, btc_htf_bias_now)
-            if alignment == "AGAINST":
-                return (
-                    False,
-                    _clear_execution_levels(ai_decision),
-                    f"BTC Alignment Gate ({align_mode}): {ai_decision.decision} melawan BTC HTF {btc_htf_bias_now}",
+        neutral_min_conf = int(
+            rt_cfg.get("btc_alignment_neutral_min_confidence", settings.btc_alignment_neutral_min_confidence)
+            if rt_cfg is not None
+            else settings.btc_alignment_neutral_min_confidence
+        )
+        if use_regime_gate:
+            if (ai_decision.symbol or "").strip().upper() != "BTC_USDT":
+                gate_ok, gate_reason = regime_gate(
+                    strat_key,
+                    ai_decision.decision,
+                    ai_decision.confidence,
+                    btc_regime,
+                    mode=align_mode,
+                    neutral_min_confidence=neutral_min_conf,
                 )
-            if alignment == "NEUTRAL":
-                if align_mode == "STRICT":
-                    return (
-                        False,
-                        _clear_execution_levels(ai_decision),
-                        f"BTC Alignment Gate (STRICT): BTC HTF {btc_htf_bias_now} belum searah {ai_decision.decision}",
-                    )
-                neutral_min_conf = int(
-                    rt_cfg.get(
-                        "btc_alignment_neutral_min_confidence", settings.btc_alignment_neutral_min_confidence
-                    )
-                    if rt_cfg is not None
-                    else settings.btc_alignment_neutral_min_confidence
-                )
-                if ai_decision.confidence < neutral_min_conf:
-                    return (
-                        False,
-                        _clear_execution_levels(ai_decision),
-                        (
-                            f"BTC Alignment Gate (SOFT): BTC HTF {btc_htf_bias_now} netral, "
-                            f"confidence {ai_decision.confidence} < {neutral_min_conf}"
-                        ),
-                    )
+                if not gate_ok:
+                    return False, _clear_execution_levels(ai_decision), gate_reason
+        else:
+            f6_ok, f6_reason = legacy_btc_f6_check(
+                ai_decision.decision,
+                ai_decision.symbol,
+                ai_decision.confidence,
+                snap_btc,
+                align_mode,
+                neutral_min_conf,
+            )
+            if not f6_ok:
+                return False, _clear_execution_levels(ai_decision), f6_reason
 
     # Cross-check AI checklist consistency when provided
     if ai_decision.checklist is not None:

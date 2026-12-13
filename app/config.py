@@ -159,6 +159,7 @@ class Settings(BaseSettings):
     # BTC regime alignment gate (validator): OFF | SOFT (block counter-BTC-HTF, neutral BTC needs high conf) | STRICT
     btc_alignment_mode: str = "SOFT"
     btc_alignment_neutral_min_confidence: int = 85
+    btc_filter_source: str = "LEGACY"  # LEGACY (F4/F6) | REGIME (Gerbang Regime BTC Desk)
     # Cap take-profit distance at max(strategy min_rr, tp_max_rr) R (0 = off). Far TPs rarely fill in replays.
     tp_max_rr: float = 2.0
 

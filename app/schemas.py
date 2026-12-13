@@ -497,6 +497,7 @@ class ScannerSettingsOut(BaseModel):
     btc_radar_poll_seconds: int = 60
     btc_alignment_mode: Literal["OFF", "SOFT", "STRICT"] = "SOFT"
     btc_alignment_neutral_min_confidence: int = 85
+    btc_filter_source: Literal["LEGACY", "REGIME"] = "LEGACY"
     tp_max_rr: float = 2.0
 
 
@@ -571,6 +572,7 @@ class ScannerSettingsUpdate(BaseModel):
     btc_radar_poll_seconds: Optional[int] = Field(default=None, ge=15, le=300)
     btc_alignment_mode: Optional[Literal["OFF", "SOFT", "STRICT"]] = None
     btc_alignment_neutral_min_confidence: Optional[int] = Field(default=None, ge=0, le=100)
+    btc_filter_source: Optional[Literal["LEGACY", "REGIME"]] = None
     tp_max_rr: Optional[float] = Field(default=None, ge=0.0, le=10.0)
 
 

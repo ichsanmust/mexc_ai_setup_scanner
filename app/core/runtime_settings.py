@@ -52,6 +52,7 @@ RUNTIME_SETTING_KEYS = [
     "btc_radar_poll_seconds",
     "btc_alignment_mode",
     "btc_alignment_neutral_min_confidence",
+    "btc_filter_source",
     "tp_max_rr",
     "auto_pair_min_volume",
     "auto_use_ai_ranking",
@@ -102,6 +103,7 @@ QUIET_MARKET_MIN_RR_RELAX = 0.2  # R:R minimal strategi dikurangi 0.2 (lantai 1.
 QUIET_MARKET_MIN_RR_FLOOR = 1.3
 
 BTC_ALIGNMENT_MODES = {"OFF", "SOFT", "STRICT"}
+BTC_FILTER_SOURCES = {"LEGACY", "REGIME"}
 AI_CRITIC_MODES = {"ADVISORY", "BLOCK"}
 # Mode yang bisa dipilih user (UI/API): AI Hunter + Autopilot (+ Hybrid Event Radar) atau Pilih Pair Manual.
 PAIR_SELECTION_MODES = {"AI_AUTOPILOT", "CUSTOM"}
@@ -170,6 +172,11 @@ def is_event_radar_active(rt_cfg: dict[str, Any]) -> bool:
 def _parse_btc_alignment_mode(raw: Optional[str], default: str = "SOFT") -> str:
     val = (raw if raw is not None else default or "SOFT").strip().upper()
     return val if val in BTC_ALIGNMENT_MODES else "SOFT"
+
+
+def _parse_btc_filter_source(raw: Optional[str], default: str = "LEGACY") -> str:
+    val = str(raw if raw is not None else default or "LEGACY").strip().upper()
+    return val if val in BTC_FILTER_SOURCES else "LEGACY"
 
 
 def _parse_ai_critic_mode(raw: Optional[str], default: str = "ADVISORY") -> str:
@@ -452,6 +459,7 @@ def _resolve_base_runtime_settings(db: Optional[Session] = None) -> dict[str, An
             rows.get("btc_radar_poll_seconds"), settings.btc_radar_poll_seconds, 15, 300
         ),
         "btc_alignment_mode": _parse_btc_alignment_mode(rows.get("btc_alignment_mode"), settings.btc_alignment_mode),
+        "btc_filter_source": _parse_btc_filter_source(rows.get("btc_filter_source"), settings.btc_filter_source),
         "btc_alignment_neutral_min_confidence": _parse_int(
             rows.get("btc_alignment_neutral_min_confidence"),
             settings.btc_alignment_neutral_min_confidence,
