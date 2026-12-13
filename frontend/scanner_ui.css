@@ -284,3 +284,11 @@ body.ui .toast { z-index: 300; border-radius: var(--ui-r-md); box-shadow: var(--
 @media (prefers-reduced-motion: reduce) {
   body.ui .btn, body.ui .tab { transition: none; }
 }
+
+/* Tanda "Ketuk untuk suara": muncul hanya bila suara ON tapi masih dikunci browser. */
+body.ui .sc-sound-unlock { color: var(--ui-warn-fg); border-color: color-mix(in srgb, var(--ui-warn-fg) 45%, transparent); }
+body.ui .sc-sound-unlock .ui-icon { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+body.ui .sc-sound-unlock.hidden { display: none; }
+@media (max-width: 760px) {
+  body.ui .sc-sound-unlock-label { display: none; }
+}

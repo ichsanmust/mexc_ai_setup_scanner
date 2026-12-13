@@ -427,11 +427,81 @@ function getAudioContext() {
   return _audioCtx;
 }
 
+// Browser mengunci suara sampai ada interaksi pengguna yang "sah". Di layar sentuh (tablet/HP)
+// pointerdown TIDAK dihitung (yang dihitung pointerup/touchend/click), jadi kunci dibuka di
+// setiap interaksi sampai benar-benar berhasil, dan dipasang lagi bila browser menguncinya kembali
+// (mis. tab di latar belakang / iOS menginterupsi audio).
+const AUDIO_UNLOCK_EVENTS = ["pointerup", "touchend", "click", "keydown"];
+let _audioUnlockListening = false;
+
+function isAudioReady() {
+  return Boolean(_audioCtx && _audioCtx.state === "running");
+}
+
 function unlockAudioContext() {
   const ctx = getAudioContext();
-  if (ctx && ctx.state === "suspended") {
-    ctx.resume().catch(() => {});
+  if (!ctx) return;
+  if (!ctx.__unlockWired) {
+    ctx.__unlockWired = true;
+    ctx.addEventListener?.("statechange", () => {
+      if (ctx.state === "running") stopAudioUnlockListeners();
+      else startAudioUnlockListeners();
+      renderSoundUnlockHint();
+    });
   }
+  if (ctx.state !== "running") {
+    ctx.resume().then(renderSoundUnlockHint).catch(() => {});
+    // iOS Safari baru benar-benar membuka audio setelah ada suara yang diputar di dalam interaksi.
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch (_) {}
+  }
+  if (ctx.state === "running") stopAudioUnlockListeners();
+  renderSoundUnlockHint();
+}
+
+function startAudioUnlockListeners() {
+  if (_audioUnlockListening) return;
+  _audioUnlockListening = true;
+  AUDIO_UNLOCK_EVENTS.forEach((ev) => document.addEventListener(ev, unlockAudioContext, { passive: true, capture: true }));
+}
+
+function stopAudioUnlockListeners() {
+  if (!_audioUnlockListening) return;
+  _audioUnlockListening = false;
+  AUDIO_UNLOCK_EVENTS.forEach((ev) => document.removeEventListener(ev, unlockAudioContext, { capture: true }));
+}
+
+function renderSoundUnlockHint() {
+  const hint = document.getElementById("btn-sound-unlock");
+  if (!hint) return;
+  hint.classList.toggle("hidden", !isSoundEnabled() || isAudioReady());
+}
+
+function initSoundUnlock() {
+  startAudioUnlockListeners();
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || !_audioCtx || _audioCtx.state === "running") return;
+    // Setelah pernah ada interaksi, beberapa browser mengizinkan resume tanpa interaksi baru.
+    _audioCtx.resume().then(renderSoundUnlockHint).catch(() => {});
+    startAudioUnlockListeners();
+    renderSoundUnlockHint();
+  });
+  document.getElementById("btn-sound-unlock")?.addEventListener("click", () => {
+    unlockAudioContext();
+    setTimeout(() => {
+      if (isAudioReady()) {
+        playNotificationSound("status");
+        showToast("Suara notifikasi aktif.");
+      }
+      renderSoundUnlockHint();
+    }, 60);
+  });
+  renderSoundUnlockHint();
 }
 
 // Satu pilihan tema untuk semua halaman (/, /automation, /spot, /live, /flow); bawaan gelap.
@@ -547,8 +617,11 @@ function playNotificationSound(kind = "status") {
   if (!isSoundEnabled()) return;
   const ctx = getAudioContext();
   if (!ctx) return;
-  if (ctx.state === "suspended") {
+  if (ctx.state !== "running") {
+    // Masih terkunci browser: suara ini tidak akan terdengar. Tampilkan tanda "Ketuk untuk suara".
     ctx.resume().catch(() => {});
+    startAudioUnlockListeners();
+    renderSoundUnlockHint();
   }
 
   // Tone presets (frequency in Hz, duration in sec, delay offset in sec)
@@ -6974,6 +7047,7 @@ function wireEvents() {
       const nextEnabled = !isSoundEnabled();
       localStorage.setItem(SOUND_ENABLED_KEY, nextEnabled ? "1" : "0");
       renderSoundToggleButton();
+      renderSoundUnlockHint();
       if (nextEnabled) {
         playNotificationSound("status");
         showToast("Suara notifikasi diaktifkan.");
@@ -9396,8 +9470,7 @@ async function bootstrap() {
   renderThemeToggleButton();
   renderSoundToggleButton();
   initMarketSessionsBar();
-  document.addEventListener("pointerdown", unlockAudioContext, { once: true, passive: true });
-  document.addEventListener("keydown", unlockAudioContext, { once: true, passive: true });
+  initSoundUnlock();
   const savedBtcCollapsed = localStorage.getItem(BTC_MOVER_COLLAPSED_KEY) === "1";
   setBtcMoverCollapsed(savedBtcCollapsed, false);
   const savedLiveMs = localStorage.getItem("mexc_live_chart_ms");

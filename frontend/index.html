@@ -18,7 +18,7 @@
   </script>
   <link rel="stylesheet" href="/static/styles.css?v=20261213b" />
   <link rel="stylesheet" href="/static/ui_tokens.css?v=20261213a" />
-  <link rel="stylesheet" href="/static/scanner_ui.css?v=20261213c" />
+  <link rel="stylesheet" href="/static/scanner_ui.css?v=20261213d" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -83,6 +83,10 @@
         <div class="sc-actions">
           <button type="button" id="btn-run-scan" class="ui-btn ui-btn-primary">Run Scan Now</button>
           <button type="button" id="btn-stop-scan" class="ui-btn sc-btn-stop hidden" title="Hentikan scan yang sedang berjalan">Stop Scan</button>
+          <button type="button" id="btn-sound-unlock" class="ui-btn sc-sound-unlock hidden" title="Browser mengunci suara sampai halaman disentuh/diklik. Ketuk untuk mengaktifkan suara notifikasi." aria-label="Ketuk untuk mengaktifkan suara notifikasi">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+            <span class="sc-sound-unlock-label">Ketuk untuk suara</span>
+          </button>
           <button type="button" id="btn-toggle-theme" class="ui-btn ui-btn-icon" title="Ganti tema" aria-label="Ganti tema tampilan" aria-pressed="false"></button>
           <div class="topbar-menu-dropdown" id="topbar-menu-dropdown">
             <button type="button" id="btn-topbar-menu" class="ui-btn topbar-menu-trigger" aria-haspopup="menu" aria-expanded="false" title="Pengaturan, utilitas &amp; akun">
@@ -2146,6 +2150,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=20261213-ui3"></script>
+  <script src="/static/app.js?v=20261213-ui4"></script>
 </body>
 </html>
