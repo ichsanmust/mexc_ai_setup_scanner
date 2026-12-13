@@ -83,7 +83,8 @@ RUNTIME_SETTING_KEYS = [
 # settings di-resolve (scan, radar, validator). Begitu checkbox dimatikan, semua nilai otomatis
 # kembali ke setting user. Setiap nilai hanya MELONGGARKAN: bila setting user sudah lebih longgar,
 # nilai user yang dipakai (min/max).
-QUIET_MARKET_ROUTER_STRATEGIES: tuple[str, ...] = ("MEAN_REVERSION_SCALP", "SWING_CONTRARIAN_SQUEEZE")
+# SWING_CONTRARIAN_SQUEEZE sengaja tidak dimasukkan: replay 4-12 Des 2026 = 0 TP dari 11 trade terisi.
+QUIET_MARKET_ROUTER_STRATEGIES: tuple[str, ...] = ("MEAN_REVERSION_SCALP",)
 QUIET_MARKET_LOOSEN_DOWN: dict[str, float] = {
     "auto_pair_min_volume": 500_000.0,  # pool pair: $2M -> $500K
     "min_atr_pct": 0.10,  # pre-filter ATR% LTF: 0.25 -> 0.10

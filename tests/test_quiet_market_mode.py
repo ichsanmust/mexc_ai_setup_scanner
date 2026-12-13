@@ -217,3 +217,17 @@ def test_settings_api_exposes_quiet_preset_for_ui_hints(api_client):
     assert preset["loosen_up"]["autopilot_max_picks"] == 12
     assert preset["min_rr_relax"] == 0.2
     assert "MEAN_REVERSION_SCALP" in preset["router_strategies"]
+
+
+def test_quiet_mode_does_not_route_contrarian_squeeze(db_session):
+    """Replay 4-12 Des 2026: SWING_CONTRARIAN_SQUEEZE 0 TP dari 11 trade -> tidak ikut preset Mode Sepi."""
+    db, _, _ = db_session
+    assert "SWING_CONTRARIAN_SQUEEZE" not in QUIET_MARKET_ROUTER_STRATEGIES
+    row = db.query(Strategy).filter(Strategy.name == "SWING_CONTRARIAN_SQUEEZE").first()
+    if row is not None:
+        row.is_active = False
+        db.commit()
+    _set(db, quiet_market_mode_enabled="true")
+    rt = resolve_runtime_settings(db)
+    assert "SWING_CONTRARIAN_SQUEEZE" not in rt["active_strategies"]
+    assert "SWING_CONTRARIAN_SQUEEZE" not in rt["quiet_router_strategies"]

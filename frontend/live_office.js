@@ -138,7 +138,7 @@ function quietTooltip(sys) {
     lines.push(`• ${QUIET_LABELS[k] || k}: ${v?.from} → ${v?.to}`);
   });
   lines.push("• Range 24h min 0,5%, penalti ATR kecil/choppy Stage-1 off, R:R min −0,2");
-  lines.push("• Router AI ikut memakai Mean Reversion & Contrarian Squeeze");
+  lines.push("• Router AI ikut memakai Mean Reversion Scalp");
   return lines.join("\n");
 }
 
