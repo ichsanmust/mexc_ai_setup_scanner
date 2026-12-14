@@ -587,3 +587,36 @@ def test_automation_phase1_api_endpoints(api_client, db_session):
     assert logs_data["total"] == 1
     assert logs_data["items"][0]["ai_action"] == "OPEN_ORDER"
     assert logs_data["items"][0]["risk_check_passed"] is True
+
+
+def test_risk_budget_floors_and_never_breaches_max_risk(db_session):
+    """Paper VPS 2026-12-14: equity 62.31, risk 3% -> round() naik ke 1.8694 dan ditolak '3.00% melebihi 3.00%'."""
+    import random
+
+    from app.automation.risk_engine import risk_budget_usdt
+
+    db, _, _ = db_session
+    now = utcnow()
+    cfg = _make_active_config(db, max_risk_per_trade_pct=3.0)
+
+    assert round(62.3125 * 0.03, 4) == 1.8694  # pembulatan lama: naik melewati batas
+    assert risk_budget_usdt(62.3125, 3.0) == 1.8693
+    assert risk_budget_usdt(1000.0, 1.0) == 10.0
+    assert risk_budget_usdt(10.0, 100.0, 0.5) == 5.0
+    assert risk_budget_usdt(0.0, 3.0) == 0.0
+
+    rng = random.Random(7)
+    for _ in range(300):
+        equity = round(rng.uniform(20.0, 5000.0), 6)
+        budget = risk_budget_usdt(equity, 3.0)
+        assert budget <= equity * 0.03 + 1e-12
+        res = HardRiskEngine.evaluate_entry(
+            cfg, _make_portfolio(now, equity_usdt=equity), _make_entry_req(risk_usdt=budget, confidence=80.0), now=now
+        )
+        assert res.reject_code != "MAX_RISK_PER_TRADE", (equity, budget, res.reason)
+
+    # Pelanggaran nyata tetap ditolak
+    res = HardRiskEngine.evaluate_entry(
+        cfg, _make_portfolio(now, equity_usdt=62.3125), _make_entry_req(risk_usdt=1.88, confidence=80.0), now=now
+    )
+    assert res.allowed is False and res.reject_code == "MAX_RISK_PER_TRADE"

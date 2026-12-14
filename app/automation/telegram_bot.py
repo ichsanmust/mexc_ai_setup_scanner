@@ -18,6 +18,7 @@ from ..models import AIDecisionLog, PaperPosition, TradeSetup, utcnow
 from .config import get_or_create_automation_config, set_kill_switch
 from .paper_broker import ACTIVE_PAPER_STATUSES, PaperBroker
 from .portfolio_state import build_portfolio_state
+from .risk_engine import risk_budget_usdt
 from .setup_sync import sync_setup_skipped_by_ai
 
 log = logging.getLogger(__name__)
@@ -168,7 +169,7 @@ def approve_pending_decision(
         portfolio = build_portfolio_state(db, mode="PAPER", now=now)
         base_equity = portfolio.equity_usdt if portfolio.equity_usdt > 0 else float(cfg.paper_initial_balance_usdt or 1000.0)
         mult = float(log_row.position_size_multiplier or 1.0)
-        risk_usdt = round(base_equity * (float(cfg.max_risk_per_trade_pct or 1.0) / 100.0) * mult, 4)
+        risk_usdt = risk_budget_usdt(base_equity, float(cfg.max_risk_per_trade_pct or 1.0), mult)
 
         pos, _created = PaperBroker.open_position(
             db,

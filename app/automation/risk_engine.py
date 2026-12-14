@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Optional
@@ -12,6 +13,19 @@ from sqlalchemy.orm import Session
 from ..core.order_sizing import effective_paper_leverage
 from ..models import AIDecisionLog, AutomationConfig, RiskCircuitEvent, utcnow
 from .portfolio_state import PortfolioStateSnapshot
+
+# Risk sizing is rounded DOWN to 4 decimals so it never exceeds max_risk_per_trade_pct.
+# Before 2026-12-14 it used round(), which rounded up ~50% of the time and made the Max Risk check
+# reject setups sized exactly at the limit ("Risiko 3.00% melebihi batas 3.00%").
+RISK_USDT_DECIMALS = 4
+RISK_USDT_TOLERANCE = 1e-4  # USDT; sub-rounding differences are not a limit breach
+
+
+def risk_budget_usdt(equity_usdt: float, max_risk_pct: float, multiplier: float = 1.0) -> float:
+    """Risk amount for a new trade = equity × max_risk_pct% × multiplier, floored to RISK_USDT_DECIMALS."""
+    raw = float(equity_usdt) * (float(max_risk_pct) / 100.0) * float(multiplier)
+    scale = 10 ** RISK_USDT_DECIMALS
+    return max(0.0, math.floor(raw * scale + 1e-9) / scale)
 
 MIN_SIZE_MULTIPLIER = 0.5
 MAX_SIZE_MULTIPLIER = 1.0
@@ -314,7 +328,8 @@ class HardRiskEngine:
         effective_risk_usdt = float(req.risk_usdt or 0.0) * clamped_mult
         if max_risk_pct > 0 and portfolio.equity_usdt > 0 and effective_risk_usdt > 0:
             risk_pct = (effective_risk_usdt / portfolio.equity_usdt) * 100.0
-            if risk_pct > max_risk_pct + 1e-6:
+            max_risk_usdt = portfolio.equity_usdt * max_risk_pct / 100.0
+            if effective_risk_usdt > max_risk_usdt + RISK_USDT_TOLERANCE:
                 return RiskCheckResult(
                     allowed=False,
                     reject_code="MAX_RISK_PER_TRADE",

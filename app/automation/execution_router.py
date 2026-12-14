@@ -16,6 +16,7 @@ from .config import get_or_create_automation_config, get_semi_auto_reject_cooldo
 from .paper_broker import PaperBroker
 from .portfolio_state import build_portfolio_state
 from .risk_engine import (
+    risk_budget_usdt,
     EntryRiskRequest,
     HardRiskEngine,
     PositionActionRiskRequest,
@@ -147,7 +148,7 @@ class ExecutionRouter:
         if risk_usdt is None or risk_usdt <= 0:
             max_risk_pct = float(cfg.max_risk_per_trade_pct or 1.0)
             base_equity = portfolio.equity_usdt if portfolio.equity_usdt > 0 else float(cfg.paper_initial_balance_usdt or 1000.0)
-            eff_risk_usdt = round(base_equity * (max_risk_pct / 100.0), 4)
+            eff_risk_usdt = risk_budget_usdt(base_equity, max_risk_pct)
         else:
             eff_risk_usdt = float(risk_usdt)
 
@@ -220,7 +221,7 @@ class ExecutionRouter:
                 decision_log_id=log_row.id,
             )
 
-        scaled_risk_usdt = round(eff_risk_usdt * risk_res.clamped_multiplier, 4)
+        scaled_risk_usdt = risk_budget_usdt(eff_risk_usdt, 100.0, risk_res.clamped_multiplier)
 
         if mode == "PAPER":
             pos, created = PaperBroker.open_position(
