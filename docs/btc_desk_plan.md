@@ -339,6 +339,36 @@ Rincian:
 - **Signifikansi statistik masih tipis.** Gabungan 366 trade dengan rata-rata ±0.17R, perkiraan t ≈ 1.9.
 - **Sifatnya swing, bukan intraday:** posisi dipegang sampai 7 hari dan ±30% keluar karena batas waktu.
 
+### 7.6 T2 "Premium Ekstrem Contrarian" (2026-12-14, riset; branch `btc_desk_t2`) — GAGAL
+
+**Ide:** saat perpetual terlalu mahal atau terlalu murah dibanding spot, posisi di sisi itu sedang terlalu ramai, jadi trade diambil ke arah sebaliknya.
+
+**Kenapa memakai premium index, bukan funding:** funding Binance BTC tertahan di 0.01% hampir separuh waktu dan tidak pernah di atas 0.01% sepanjang 2025–2026. Karena itu sinyal diambil dari **premium index 1h** (arsip `premiumIndexKlines`, 60.431 jam, 2020-01 → 2026-11).
+
+**Aturan** (`app/core/btc_basis.py`, `scripts/backtest_btc_basis.py`, `tests/test_btc_basis.py`)
+- Premium diukur sebagai persentil bergulir 720 jam.
+- Persentil ≥ q → SHORT; persentil ≤ 100 − q → LONG.
+- Maksimal satu trade per episode. Episode selesai saat persentil kembali < 90 (sisi short) atau > 10 (sisi long).
+- Konfirmasi opsional: close 1h menembus low/high candle sebelumnya.
+- Entry market di close 1h. SL = k × ATR14 1h. TP limit = R × risiko. Batas waktu 48 jam. Biaya dan funding dihitung sama seperti T1.
+
+**Grid DEV 2020–2023** (16 kombinasi; syarat lolos: n ≥ 80, PF > 1 di ≥ 3 dari 4 tahun, semua tetangga PF > 1)
+- Empat kombinasi lolos, semuanya memakai konfirmasi; varian tanpa konfirmasi lemah.
+- Terpilih: q 97.5, dengan konfirmasi, SL 1.5 ATR, TP 2.5R. Hasil DEV: n 411, PF 1.20, PF per tahun 1.36 / 1.07 / 1.14 / 1.33.
+
+**Validasi**
+
+| Periode | Trade | /hari | WR | avg R | PF | Total | Maks DD | Korelasi bulanan dengan T1 |
+|---|---|---|---|---|---|---|---|---|
+| VAL Binance 2024–Nov 2025 | 209 | 0.30 | 37% | +0.035 | 1.05 | +7.3R | −14.2R | −0.37 |
+| MEXC 2026 | 86 | 0.25 | 33% | −0.007 | 0.99 | −0.6R | −18.7R | +0.57 |
+
+- PF VAL per tahun: 2024 1.11, 2025 0.99.
+- Bulan terbaik (Mei 2024, +10R) lebih besar dari total R VAL.
+- **Gagal** di semua kriteria kecuali jumlah trade. R kotor masih positif (±+0.1R), tetapi habis oleh biaya entry market (±0.08R per trade).
+- Korelasi dengan T1 tidak stabil (−0.37 lalu +0.57), jadi sifat "pelengkap T1" juga tidak terbukti.
+- Catatan deskriptif saja, **bukan untuk disetel**: sisi SHORT positif di VAL (PF 1.20) dan di MEXC (PF 1.51), sedangkan sisi LONG negatif. Pola ini baru boleh diuji sebagai hipotesis baru dengan data forward, karena semua data historis sudah terpakai.
+
 ## 8. Deploy
 
 - Dikembangkan di lokal; VPS dan epoch alt tetap berjalan.
