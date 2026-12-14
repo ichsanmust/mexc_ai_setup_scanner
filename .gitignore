@@ -32,3 +32,6 @@ backups/
 
 # BTC Desk replay cache (kline MEXC)
 data/btc_klines/
+
+# Konfigurasi Claude Code lokal (preview server, dll.)
+.claude/
