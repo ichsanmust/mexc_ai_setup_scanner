@@ -16,6 +16,11 @@ Alur kerja (dari root proyek):
     .venv/bin/python -m scripts.replay_btc_playbooks run --sample IN --save
     .venv/bin/python -m scripts.replay_btc_playbooks run --sample OUT --playbooks P2 --save
 
+    # validasi multi-tahun di arsip publik Binance (parameter terkunci, tanpa grid, tanpa simpan DB)
+    .venv/bin/python -m scripts.replay_btc_playbooks --source binance fetch
+    .venv/bin/python -m scripts.replay_btc_playbooks --source binance regime --workers 8
+    .venv/bin/python -m scripts.replay_btc_playbooks --source binance run --sample VAL --playbooks P2,P3
+
 Detektor dan pelacak sama persis dengan loop live (app/core/btc_playbooks.py). Data funding/OI historis
 tidak dipakai (P1–P3 tidak membutuhkannya). SHOCK direkonstruksi dari detektor BTC Radar pada close 15m
 (live: polling 60 detik), alert aktif 45 menit. Tidak ada order, tidak ada panggilan AI.
@@ -28,6 +33,7 @@ import asyncio
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta, timezone
 import gzip
+import os
 import itertools
 import json
 from pathlib import Path
@@ -42,12 +48,38 @@ SYMBOL = "BTC_USDT"
 INTERVAL_STEP = {"Min5": 300, "Min15": 900, "Min30": 1800, "Min60": 3600, "Hour4": 14400, "Day1": 86400}
 REGIME_LIMITS = {"Min5": 250, "Min15": 250, "Min30": 250, "Min60": 750, "Hour4": 220, "Day1": 120}
 
-# Periode replay (UTC). In-sample untuk menyetel; out-of-sample hanya diuji sekali dengan parameter terkunci.
-DATA_START = "2025-12-18"  # 5m/15m MEXC tersedia mulai ±18 Des 2025
-SPLITS = {
-    "IN": ("2026-01-01", "2026-09-01"),
-    "OUT": ("2026-09-01", "2026-12-14"),
+# Sumber data. "mexc" (default): data kerja B2. "binance": arsip publik BTCUSDT perpetual (data.binance.vision)
+# 2020-01 → 2025-11, dipakai sebagai VALIDASI tambahan dengan parameter terkunci (docs/btc_desk_plan.md §7.4).
+# Sumber dipilih dengan `--source` (diteruskan ke proses worker lewat env BTC_REPLAY_SOURCE).
+SOURCES: dict[str, dict[str, Any]] = {
+    "mexc": {
+        "dir": CACHE_DIR,
+        "data_start": "2025-12-18",  # 5m/15m MEXC tersedia mulai ±18 Des 2025
+        "regime_start": "2025-12-20",
+        # In-sample untuk menyetel; out-of-sample hanya diuji sekali dengan parameter terkunci.
+        "splits": {"IN": ("2026-01-01", "2026-09-01"), "OUT": ("2026-09-01", "2026-12-14")},
+    },
+    "binance": {
+        "dir": CACHE_DIR / "binance",
+        "data_start": "2020-01-01",  # arsip bulanan BTCUSDT perpetual mulai 2020-01
+        "regime_start": "2020-04-30",  # pemanasan Day1 120 candle
+        "splits": {"VAL": ("2020-05-01", "2025-12-01")},  # tidak tumpang-tindih dengan data MEXC 2026
+    },
 }
+SOURCE = os.environ.get("BTC_REPLAY_SOURCE", "mexc")
+DATA_START = SOURCES[SOURCE]["data_start"]
+SPLITS: dict[str, tuple[str, str]] = SOURCES[SOURCE]["splits"]
+
+
+def _apply_source(name: str) -> None:
+    global SOURCE, DATA_START, SPLITS
+    os.environ["BTC_REPLAY_SOURCE"] = name
+    SOURCE, DATA_START, SPLITS = name, SOURCES[name]["data_start"], SOURCES[name]["splits"]
+
+
+def _cache_dir() -> Path:
+    return SOURCES[SOURCE]["dir"]
+
 SHOCK_PCT = 1.5
 SHOCK_TTL_MIN = 45
 
@@ -66,7 +98,7 @@ def _iso(ts: int) -> str:
 
 
 def _cache_path(interval: str) -> Path:
-    return CACHE_DIR / f"{SYMBOL}_{interval}.json.gz"
+    return _cache_dir() / f"{SYMBOL}_{interval}.json.gz"
 
 
 def load_candles(interval: str) -> list[dict[str, Any]]:
@@ -95,10 +127,74 @@ async def _fetch_interval(mexc: Any, interval: str, start_ts: int, end_ts: int) 
     return candles
 
 
+BINANCE_ARCHIVE = "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT"
+BINANCE_IV = {"Min5": "5m", "Min15": "15m", "Min30": "30m", "Min60": "1h", "Hour4": "4h", "Day1": "1d"}
+
+
+def _binance_month(iv: str, ym: str) -> list[dict[str, Any]]:
+    """Unduh satu ZIP bulanan arsip Binance dan ubah ke format candle MEXC (time detik, OHLCV)."""
+    import csv
+    import io
+    import urllib.request
+    import zipfile
+
+    url = f"{BINANCE_ARCHIVE}/{BINANCE_IV[iv]}/BTCUSDT-{BINANCE_IV[iv]}-{ym}.zip"
+    try:
+        import ssl
+
+        import certifi
+
+        ctx = ssl.create_default_context(cafile=certifi.where())
+        with urllib.request.urlopen(url, timeout=60, context=ctx) as resp:
+            raw = resp.read()
+    except Exception as exc:  # noqa: BLE001 — bulan yang tidak ada di arsip dilewati
+        print(f"  lewati {iv} {ym}: {exc}")
+        return []
+    out = []
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        for name in zf.namelist():
+            if not name.endswith(".csv"):
+                continue
+            with zf.open(name) as fh:
+                for row in csv.reader(io.TextIOWrapper(fh)):
+                    if not row or not row[0].strip().isdigit():
+                        continue  # baris header (file baru) dilewati
+                    ms = int(row[0])
+                    out.append({
+                        "time": ms // 1000 if ms > 10**12 else ms,
+                        "open": float(row[1]), "high": float(row[2]), "low": float(row[3]),
+                        "close": float(row[4]), "volume": float(row[5]),
+                    })
+    return out
+
+
+def cmd_fetch_binance(args: argparse.Namespace) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    _cache_dir().mkdir(parents=True, exist_ok=True)
+    start = datetime.strptime(args.start or DATA_START, "%Y-%m-%d")
+    end = datetime.strptime(args.end or SPLITS["VAL"][1], "%Y-%m-%d")  # bulan `end` tidak ikut
+    months = []
+    y, m = start.year, start.month
+    while (y, m) < (end.year, end.month):
+        months.append(f"{y:04d}-{m:02d}")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    print(f"Unduh arsip Binance BTCUSDT perpetual {months[0]} → {months[-1]} ({len(months)} bulan)")
+    for iv, step in INTERVAL_STEP.items():
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            parts = list(ex.map(lambda ym: _binance_month(iv, ym), months))
+        by_t = {c["time"]: c for part in parts for c in part}
+        candles = [by_t[t] for t in sorted(by_t)]
+        gaps = sum(1 for a, b in zip(candles, candles[1:]) if b["time"] - a["time"] != step)
+        print(f"  {iv}: {len(candles)} candle {_iso(candles[0]['time'])} → {_iso(candles[-1]['time'])}, celah {gaps}")
+        with gzip.open(_cache_path(iv), "wt") as fh:
+            json.dump(candles, fh)
+
+
 async def cmd_fetch(args: argparse.Namespace) -> None:
     from app.scanner.mexc_public import MexcPublicClient
 
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    _cache_dir().mkdir(parents=True, exist_ok=True)
     end_ts = _ts(args.end) if args.end else int(datetime.now(timezone.utc).timestamp())
     starts = {
         "Min5": _ts(args.start),
@@ -164,12 +260,12 @@ def _regime_chunk(ts_list: list[int]) -> list[dict[str, Any]]:
 
 
 def regime_cache_path() -> Path:
-    return CACHE_DIR / f"{SYMBOL}_regime_series.json.gz"
+    return _cache_dir() / f"{SYMBOL}_regime_series.json.gz"
 
 
 def cmd_regime(args: argparse.Namespace) -> None:
     c15 = load_candles("Min15")
-    first = _ts(DATA_START) + 2 * 86400
+    first = _ts(SOURCES[SOURCE]["regime_start"])
     last = int(c15[-1]["time"]) + 900
     all_ts = list(range(first - first % 900, last + 1, 900))
     n_chunks = max(1, args.workers * 4)
@@ -254,12 +350,34 @@ def print_report(sample: str, rows: list[dict[str, Any]]) -> None:
         print(f"  {pb} sesi    {fmt(by_sess)}")
         print(f"  {pb} arah    {fmt(by_side)}")
         print(f"  {pb} bulan   " + "  ".join(f"{m}:{r:+.1f}" for m, r in bp.summarize(sub)["by_month"].items()))
+        if sample == "VAL":
+            print_yearly(pb, sub)
         if sample == "IN":
             a, b = half_stats(sub)
             print(f"  {pb} paruh   A: n {a['n']} PF {a['pf']} avgR {a['avg_r']}  |  B: n {b['n']} PF {b['pf']} avgR {b['avg_r']}")
 
 
+def print_yearly(pb: str, sub: list[dict[str, Any]]) -> None:
+    """Rincian per tahun + kriteria konsistensi validasi (ditetapkan sebelum melihat hasil)."""
+    years: dict[str, list[dict[str, Any]]] = {}
+    for r in sub:
+        years.setdefault(datetime.fromtimestamp(int(r["detected_ts"]), tz=timezone.utc).strftime("%Y"), []).append(r)
+    good = 0
+    print(f"  {pb} per tahun:")
+    for y, rows_y in sorted(years.items()):
+        s = bp.summarize(rows_y, 365.0)
+        good += 1 if (s["pf"] or 0) > 1.0 else 0
+        print(f"    {y}: n {s['n']:>4}  isi {(s['fill_rate'] or 0):>3.0f}%  WR {(s['win_rate'] or 0):>5.1f}%  "
+              f"avgR {(s['avg_r'] or 0):+.3f}  PF {(s['pf'] or 0):.2f}  totR {s['total_r']:+.1f}  maxDD {s['max_dd_r']:.1f}")
+    total = bp.summarize(sub)
+    ok = good >= 4 and (total["pf"] or 0) >= 1.2
+    print(f"  {pb} kriteria: PF > 1 di {good}/{len(years)} tahun (syarat ≥ 4), PF total {total['pf']} (syarat ≥ 1.2) → "
+          f"{'KONSISTEN' if ok else 'TIDAK KONSISTEN'}")
+
+
 def cmd_run(args: argparse.Namespace) -> None:
+    if args.sample not in SPLITS:
+        sys.exit(f"Sampel {args.sample} tidak ada untuk sumber {SOURCE} (pilihan: {', '.join(SPLITS)}).")
     params = load_params(args.params)
     rows = replay(args.sample, params, tuple(x.strip().upper() for x in args.playbooks.split(",") if x.strip()))
     print(f"param_version {bp.param_version(params)}")
@@ -356,15 +474,16 @@ def cmd_grid(args: argparse.Namespace) -> None:
 
 def main(argv: Optional[list[str]] = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--source", choices=list(SOURCES), default=SOURCE, help="sumber data (default mexc)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fetch")
     f.add_argument("--base-url", default="https://contract.mexc.fm")
-    f.add_argument("--start", default=DATA_START)
+    f.add_argument("--start", default=None)
     f.add_argument("--end", default=None)
     r = sub.add_parser("regime")
     r.add_argument("--workers", type=int, default=6)
     rn = sub.add_parser("run")
-    rn.add_argument("--sample", choices=list(SPLITS), required=True)
+    rn.add_argument("--sample", choices=sorted({k for src in SOURCES.values() for k in src["splits"]}), required=True)
     rn.add_argument("--params", default=None)
     rn.add_argument("--csv", default=None)
     rn.add_argument("--save", action="store_true")
@@ -375,13 +494,22 @@ def main(argv: Optional[list[str]] = None) -> None:
     g.add_argument("--params", default=None)
     g.add_argument("--workers", type=int, default=6)
     args = ap.parse_args(argv)
+    _apply_source(args.source)
     if args.cmd == "fetch":
-        asyncio.run(cmd_fetch(args))
+        if SOURCE == "binance":
+            cmd_fetch_binance(args)
+        else:
+            args.start = args.start or DATA_START
+            asyncio.run(cmd_fetch(args))
     elif args.cmd == "regime":
         cmd_regime(args)
     elif args.cmd == "run":
-            cmd_run(args)
+        if SOURCE != "mexc" and args.save:
+            sys.exit("--save hanya untuk data MEXC; validasi Binance tidak disimpan ke DB.")
+        cmd_run(args)
     else:
+        if SOURCE != "mexc":
+            sys.exit("Grid hanya boleh di in-sample MEXC; data Binance khusus validasi parameter terkunci.")
         cmd_grid(args)
 
 

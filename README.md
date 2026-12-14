@@ -598,7 +598,7 @@ BTC Desk tahap B2 (desain & hasil: `docs/btc_desk_plan.md` §7.2). Detektor P1�
 .venv/bin/python -m scripts.replay_btc_playbooks run --sample IN --save                      # simpan run ke DB (tampil di /btc)
 ```
 
-Detektor memasang order limit di atas kertas (status menunggu isi / berjalan / selesai / tidak terisi) dengan SL minimal k × ATR 1h. Hasil in-sample desain ulang 2026-12-14: P2 PF 1.57 tetapi Januari menyumbang 71% total R, P3 gagal di paruh Mei–Agu, P1 diparkir. P2 kemudian gagal di out-of-sample (PF 0.65), sehingga tidak ada playbook yang lolos.
+Detektor memasang order limit di atas kertas (status menunggu isi / berjalan / selesai / tidak terisi) dengan SL minimal k × ATR 1h. Hasil in-sample desain ulang 2026-12-14: P2 PF 1.57 tetapi Januari menyumbang 71% total R, P3 gagal di paruh Mei–Agu, P1 diparkir. P2 kemudian gagal di out-of-sample (PF 0.65), dan validasi multi-tahun di arsip publik Binance 2020–2025 (`--source binance fetch|regime|run --sample VAL`) menunjukkan P2/P3 tidak punya keunggulan (PF 0.94 / 0.91). Tidak ada playbook yang lolos.
 
 ### Replay Manajemen Posisi (Invalidasi, BTC Reversal, SL→BEP) — data VPS 4–12 Des 2026
 

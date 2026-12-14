@@ -1,6 +1,6 @@
 # BTC Desk — Rencana Desain (Draft)
 
-> Status: **B1 live di VPS sejak 2026-12-14**. **B2 selesai di kode lokal (2026-12-14, belum di-deploy)**, sudah didesain ulang sekali (entry limit + SL berbasis ATR 1h). Replay in-sample: **tidak ada yang lolos**: P1 diparkir, P3 gagal di paruh Mei–Agu, dan P2 lolos in-sample tetapi gagal out-of-sample (PF 0.65) (lihat 7.2 dan 7.3). B3–B4 belum dikerjakan. Ringkasan implementasi B1 di bagian 7.1.
+> Status: **B1 live di VPS sejak 2026-12-14**. **B2 selesai di kode lokal (2026-12-14, belum di-deploy)**, sudah didesain ulang sekali (entry limit + SL berbasis ATR 1h). Replay in-sample: **tidak ada yang lolos**: P1 diparkir, P3 gagal di paruh Mei–Agu, P2 lolos in-sample tetapi gagal out-of-sample (PF 0.65), dan validasi Binance 2020–2025 memastikan P2/P3 tidak punya keunggulan (PF 0.94 / 0.91) (lihat 7.2–7.4). B3–B4 belum dikerjakan. Ringkasan implementasi B1 di bagian 7.1.
 > Basis: arsitektur yang ada di [HANDOVER.md](HANDOVER.md) dan [ai_automation_implementation_plan.md](ai_automation_implementation_plan.md).
 > Tidak mengubah apa pun di LIVE (Phase 6 tetap terkunci) dan tidak me-reset epoch paper alt yang berjalan sejak 2026-12-13.
 
@@ -267,6 +267,39 @@ Grid P2 dan P3 masing-masing 12 kombinasi. Pola yang konsisten: k = 0.75 rugi di
 **Out-of-sample P2** (atas keputusan user, dijalankan sekali; parameter tetap `pv-5ed6462b`, replay run #3): 25 trade, 83% order terisi, 0.24/hari, WR 44%, **avg −0.18R, PF 0.65**, total −4.6R, maks DD −7.0R, losing streak 7. Per bulan: Sep +1.2R, Okt −5.2R, Nov −0.6R. Kerugian datang dari SHORT di TREND_DOWN (19 trade, −0.35R); di in-sample sisi ini justru +0.44R. **P2 gagal.** Data OOS tidak dipakai untuk menyetel ulang, karena itu sama saja menjadikannya in-sample.
 
 **Kesimpulan B2:** tidak ada playbook yang lolos. Loop live tetap mencatat P2/P3 sebagai sinyal saja (data forward, tanpa efek ke trading). B3 (eksekusi) tidak boleh dimulai di atas playbook ini.
+
+### 7.4 Validasi multi-tahun di arsip Binance (2026-12-14)
+
+Tujuannya memeriksa apakah P2/P3 punya keunggulan nyata, atau hasil in-sample MEXC 2026 hanya kebetulan. Pengujiannya **tanpa menyetel apa pun**: parameter tetap `pv-5ed6462b` dan biaya MEXC.
+
+**Data dan cara kerja**
+- Data: arsip publik BTCUSDT perpetual dari `data.binance.vision`. API Binance diblokir dari jaringan lokal, tetapi arsipnya bisa diakses.
+- Periode: candle 2020-01 → 2025-11, tanpa celah. Periode validasi 2020-05-01 → 2025-12-01; empat bulan pertama dipakai untuk pemanasan indikator harian B1.
+- Seri regime B1 dihitung ulang: 195.937 snapshot (±50 menit dengan 8 proses).
+- Perintah: `scripts/replay_btc_playbooks.py --source binance {fetch,regime,run --sample VAL}`. Cache disimpan di `data/btc_klines/binance/`.
+- Grid dan `--save` diblokir untuk sumber ini.
+- Kriteria konsistensi ditetapkan **sebelum** melihat hasil: PF > 1 di minimal 4 dari 6 tahun, dan PF total ≥ 1.2.
+
+**Hasil**
+
+| | Trade | /hari | Terisi | WR | avg R | PF | total R | maks DD | Tahun dengan PF > 1 |
+|---|---|---|---|---|---|---|---|---|---|
+| P2 | 350 | 0.17 | 81% | 41% | −0.03 | 0.94 | −10.3 | −32.4R | 1 dari 6 (hanya 2024: PF 1.43) |
+| P3 | 509 | 0.25 | 75% | 27% | −0.05 | 0.91 | −25.2 | −39.5R | 1 dari 6 (hanya 2024: PF 1.01) |
+
+PF per tahun:
+- P2: 2020 0.71 · 2021 0.79 · 2022 0.80 · 2023 0.95 · 2024 1.43 · 2025 0.86
+- P3: 2020 0.96 · 2021 0.92 · 2022 0.97 · 2023 0.93 · 2024 1.01 · 2025 0.75
+
+Tidak ada pola regime, sesi, atau arah yang konsisten.
+
+**Kesimpulan: kedua playbook TIDAK KONSISTEN.** Hasil MEXC 2026 (P2 PF 1.57) adalah tahun yang beruntung, bukan keunggulan yang bertahan. Hasil ini menutup P1–P3 dalam bentuk sekarang. Dengan entry limit dan SL lebar, R kotornya hanya mendekati impas, sehingga yang tersisa praktis hanya biaya.
+
+Ide playbook baru tetap boleh diuji dengan protokol ini:
+- ide ditetapkan sebelum melihat hasil;
+- penyetelan hanya di Binance 2020–2023;
+- validasi sekali di Binance 2024–Nov 2025;
+- MEXC 2026 sebagai uji tambahan.
 
 ## 8. Deploy
 
