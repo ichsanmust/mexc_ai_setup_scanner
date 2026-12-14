@@ -26,6 +26,14 @@ DEFAULT_PARAMS: dict[str, Any] = {
     "sl_atr": 2.0,  # SL = k x ATR14 TF sinyal
     "tp_r": 3.0,  # TP tetap di R x risiko
     "max_hours": 168,  # batas waktu 7 hari
+    # Filter anti-sideways (§7.7), nilai standar literatur, tidak disetel:
+    #   None | "ma200": LONG hanya bila close harian terakhir > MA200 harian, SHORT hanya bila di bawahnya
+    #        | "adx"  : ADX14 (Wilder) TF sinyal >= 20 | "er": Kaufman Efficiency Ratio 10 candle TF sinyal >= 0.3
+    "filter": None,
+    "ma_days": 200,
+    "adx_min": 20.0,
+    "er_period": 10,
+    "er_min": 0.3,
     "taker_fee_pct": 0.02,
     "maker_fee_pct": 0.0,
     "slippage_pct": 0.03,
@@ -46,6 +54,53 @@ def _atr(highs: list[float], lows: list[float], closes: list[float], k: int, per
     return total / period
 
 
+def adx_series(highs: list[float], lows: list[float], closes: list[float], period: int = 14) -> list[Optional[float]]:
+    """ADX Wilder per indeks candle (None sampai cukup data)."""
+    n = len(closes)
+    out: list[Optional[float]] = [None] * n
+    if n < 2 * period + 1:
+        return out
+    tr_s = pdm_s = mdm_s = 0.0
+    dxs: list[float] = []
+    adx: Optional[float] = None
+    for i in range(1, n):
+        up = highs[i] - highs[i - 1]
+        dn = lows[i - 1] - lows[i]
+        pdm = up if up > dn and up > 0 else 0.0
+        mdm = dn if dn > up and dn > 0 else 0.0
+        tr = max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1]))
+        if i <= period:
+            tr_s += tr
+            pdm_s += pdm
+            mdm_s += mdm
+            if i < period:
+                continue
+        else:
+            tr_s = tr_s - tr_s / period + tr
+            pdm_s = pdm_s - pdm_s / period + pdm
+            mdm_s = mdm_s - mdm_s / period + mdm
+        if tr_s <= 0:
+            continue
+        pdi, mdi = 100.0 * pdm_s / tr_s, 100.0 * mdm_s / tr_s
+        dx = 100.0 * abs(pdi - mdi) / (pdi + mdi) if (pdi + mdi) > 0 else 0.0
+        if adx is None:
+            dxs.append(dx)
+            if len(dxs) == period:
+                adx = sum(dxs) / period
+        else:
+            adx = (adx * (period - 1) + dx) / period
+        out[i] = adx
+    return out
+
+
+def efficiency_ratio(closes: list[float], k: int, period: int) -> Optional[float]:
+    """Kaufman ER: |gerak bersih| / total gerak absolut selama `period` candle yang berakhir di k."""
+    if k < period:
+        return None
+    path = sum(abs(closes[i] - closes[i - 1]) for i in range(k - period + 1, k + 1))
+    return abs(closes[k] - closes[k - period]) / path if path > 0 else 0.0
+
+
 def _funding_r(funding_ts: list[int], funding_rate: list[float], start: int, end: int, side: str, entry: float, risk: float) -> float:
     """Biaya funding dalam R untuk event funding di (start, end]. Positif = biaya."""
     if not funding_ts:
@@ -63,8 +118,10 @@ def run_breakout(
     end_ts: int,
     params: Optional[dict[str, Any]] = None,
     funding: Iterable[tuple[int, float]] = (),
+    daily: Optional[list[dict[str, Any]]] = None,
 ) -> list[dict[str, Any]]:
-    """Backtest T1 untuk entry di [start_ts, end_ts). Posisi yang masih terbuka di end_ts dilacak sampai selesai."""
+    """Backtest T1 untuk entry di [start_ts, end_ts). Posisi yang masih terbuka di end_ts dilacak sampai selesai.
+    `daily` (candle 1d) hanya dibutuhkan untuk filter "ma200"."""
     p = {**DEFAULT_PARAMS, **(params or {})}
     step = TF_STEP[p["tf"]]
     n = int(p["channel"])
@@ -79,6 +136,40 @@ def run_breakout(
     s_high = [float(c["high"]) for c in csig]
     s_low = [float(c["low"]) for c in csig]
     s_close = [float(c["close"]) for c in csig]
+    flt = p.get("filter")
+    adx = adx_series(s_high, s_low, s_close) if flt == "adx" else None
+    d_time: list[int] = []
+    d_cum: list[float] = [0.0]
+    d_close: list[float] = []
+    if flt == "ma200":
+        if not daily:
+            raise ValueError("filter ma200 butuh candle harian")
+        for dc in daily:
+            d_time.append(int(dc["time"]))
+            d_close.append(float(dc["close"]))
+            d_cum.append(d_cum[-1] + float(dc["close"]))
+
+    def sides_allowed(t: int, k: int) -> tuple[bool, bool]:
+        """(long_ok, short_ok) menurut filter pada close candle sinyal k (awal bar t)."""
+        if flt is None:
+            return True, True
+        if flt == "adx":
+            v = adx[k] if adx is not None else None
+            ok = v is not None and v >= float(p["adx_min"])
+            return ok, ok
+        if flt == "er":
+            v = efficiency_ratio(s_close, k, int(p["er_period"]))
+            ok = v is not None and v >= float(p["er_min"])
+            return ok, ok
+        if flt == "ma200":
+            m = int(p["ma_days"])
+            j = bisect.bisect_right(d_time, t - 86400)  # candle harian yang sudah tertutup di t
+            if j < m:
+                return False, False
+            ma = (d_cum[j] - d_cum[j - m]) / m
+            last = d_close[j - 1]
+            return last > ma, last < ma
+        raise ValueError(f"filter tidak dikenal: {flt}")
 
     trades: list[dict[str, Any]] = []
     armed: Optional[dict[str, float]] = None
@@ -144,10 +235,11 @@ def run_breakout(
             armed = None
             if start_ts <= t < end_ts and k_sig >= n:
                 atr = _atr(s_high, s_low, s_close, k_sig)
-                if atr:
+                long_ok, short_ok = sides_allowed(t, k_sig)
+                if atr and (long_ok or short_ok):
                     armed = {
-                        "hi": max(s_high[k_sig - n + 1 : k_sig + 1]),
-                        "lo": min(s_low[k_sig - n + 1 : k_sig + 1]),
+                        "hi": max(s_high[k_sig - n + 1 : k_sig + 1]) if long_ok else float("inf"),
+                        "lo": min(s_low[k_sig - n + 1 : k_sig + 1]) if short_ok else float("-inf"),
                         "risk": float(p["sl_atr"]) * atr,
                     }
         if armed is None:
@@ -190,4 +282,4 @@ def yearly(trades: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     return out
 
 
-__all__ = ["DEFAULT_PARAMS", "LOCKED_PARAMS", "TF_STEP", "run_breakout", "yearly"]
+__all__ = ["DEFAULT_PARAMS", "LOCKED_PARAMS", "adx_series", "efficiency_ratio", "TF_STEP", "run_breakout", "yearly"]

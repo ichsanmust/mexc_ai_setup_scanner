@@ -78,3 +78,51 @@ def test_no_entries_outside_period_and_rearm_after_exit():
     trades = run(five_min(START, rows))
     assert len(trades) == 1
     assert bb.run_breakout(five_min(START, rows), sig_candles(), START + 86400, START + 2 * 86400, P) == []
+
+
+# --- Filter anti-sideways (§7.7) ---
+
+LONG_BREAK = [(100, 100.5, 99.5, 100.2), (100.2, 101.5, 100.1, 101.4), (101.4, 107.2, 101.2, 107)]  # long → TP
+
+
+def daily_series(last_close, ma_level=100.0, days=210):
+    start = START - days * 86400
+    rows = [bar(start + i * 86400, ma_level, ma_level, ma_level, ma_level) for i in range(days - 1)]
+    rows.append(bar(START - 86400, ma_level, last_close, last_close, last_close))
+    return rows
+
+
+def test_ma200_filter_only_allows_trend_side():
+    c5 = five_min(START, LONG_BREAK)
+    above = bb.run_breakout(c5, sig_candles(), START, START + 86400, {**P, "filter": "ma200"}, daily=daily_series(120))
+    assert len(above) == 1 and above[0]["side"] == "LONG"
+    below = bb.run_breakout(c5, sig_candles(), START, START + 86400, {**P, "filter": "ma200"}, daily=daily_series(80))
+    assert below == []  # harga harian di bawah MA200 → long diblokir
+    # Short di bawah MA200 tetap boleh.
+    short = five_min(START, [(98.5, 98.8, 98.0, 98.2), (98.2, 98.3, 92.0, 92.5)])  # short → TP
+    assert bb.run_breakout(short, sig_candles(), START, START + 86400, {**P, "filter": "ma200"}, daily=daily_series(80))[0]["side"] == "SHORT"
+    # Riwayat harian kurang dari 200 hari → tidak ada entry.
+    assert bb.run_breakout(c5, sig_candles(), START, START + 86400, {**P, "filter": "ma200"}, daily=daily_series(120, days=50)) == []
+
+
+def test_efficiency_ratio_and_er_filter():
+    trend = [100.0 + i for i in range(11)]
+    chop = [100.0 + (1 if i % 2 else 0) for i in range(11)]
+    assert bb.efficiency_ratio(trend, 10, 10) == 1.0
+    assert bb.efficiency_ratio(chop, 10, 10) < 0.15
+    # Candle sinyal datar (ER 0) → filter ER memblokir breakout.
+    assert bb.run_breakout(five_min(START, LONG_BREAK), sig_candles(), START, START + 86400, {**P, "filter": "er"}) == []
+
+
+def test_adx_series_high_in_trend_low_in_chop():
+    n = 60
+    th = [100.0 + i + 0.5 for i in range(n)]
+    tl = [100.0 + i - 0.5 for i in range(n)]
+    tc = [100.0 + i for i in range(n)]
+    assert bb.adx_series(th, tl, tc)[-1] > 50
+    ch = [101.0 if i % 2 else 100.5 for i in range(n)]
+    cl = [99.0 if i % 2 else 99.5 for i in range(n)]
+    cc = [100.0] * n
+    assert bb.adx_series(ch, cl, cc)[-1] < 20
+    # Candle sinyal datar → ADX rendah → filter ADX memblokir.
+    assert bb.run_breakout(five_min(START, LONG_BREAK), sig_candles(), START, START + 86400, {**P, "filter": "adx"}) == []

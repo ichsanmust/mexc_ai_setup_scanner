@@ -369,6 +369,35 @@ Rincian:
 - Korelasi dengan T1 tidak stabil (−0.37 lalu +0.57), jadi sifat "pelengkap T1" juga tidak terbukti.
 - Catatan deskriptif saja, **bukan untuk disetel**: sisi SHORT positif di VAL (PF 1.20) dan di MEXC (PF 1.51), sedangkan sisi LONG negatif. Pola ini baru boleh diuji sebagai hipotesis baru dengan data forward, karena semua data historis sudah terpakai.
 
+### 7.7 Filter anti-sideways untuk T1 (2026-12-14, riset; branch `btc_desk_t1_filter`) — tidak ada yang lolos
+
+**Tujuan:** mengurangi kerugian T1 saat pasar sideways. Parameter T1 tetap terkunci. Tiga filter diuji, masing-masing dengan **satu nilai standar literatur, tanpa grid**:
+- **ma200:** LONG hanya bila close harian terakhir > MA200 harian; SHORT hanya bila di bawahnya.
+- **er:** Kaufman Efficiency Ratio 10 candle 4h ≥ 0.3.
+- **adx:** ADX14 Wilder 4h ≥ 20.
+
+**Periode:** Binance 2020-08 → 2025-11 ditambah MEXC 2026. Candle harian untuk MA200 = Binance, disambung MEXC mulai Desember 2025.
+
+**Kriteria** (ditetapkan sebelum hasil terlihat):
+- PF lebih baik dari T1 tanpa filter di ≥ 5 dari 7 tahun;
+- maks DD turun;
+- kalah beruntun turun;
+- total R tahun tren (2020, 2024, 2026) tetap ≥ 75%.
+
+Bila lebih dari satu filter lolos, dipilih yang paling sederhana. Perintah: `scripts/backtest_btc_breakout.py filters`.
+
+| | Trade | WR | avg R | PF | Total | Maks DD | Kalah beruntun | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 | Hasil |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| tanpa filter | 338 | 32% | +0.165 | 1.24 | +55.7R | −17.1R | 9 | 1.98 | 0.87 | 1.12 | 1.50 | 1.23 | 1.28 | 1.21 | — |
+| ma200 | 202 | 32% | +0.209 | 1.30 | +42.2R | −19.8R | 9 | 3.04 | 0.55 | 1.60 | 1.39 | 1.09 | 0.94 | 2.11 | gagal (3/7 tahun, DD naik) |
+| er | 297 | 32% | +0.149 | 1.21 | +44.1R | −16.4R | 10 | 1.94 | 0.64 | 1.35 | 1.59 | 1.32 | 1.11 | 1.16 | gagal (3/7 tahun, streak naik) |
+| adx | 283 | 35% | +0.221 | 1.34 | +62.6R | −15.3R | 8 | 2.68 | 0.88 | 1.06 | 2.07 | 1.11 | 1.65 | 1.12 | gagal tipis (4/7 tahun; syarat lain lolos) |
+
+**Kesimpulan:** T1 tetap **tanpa filter**.
+- Tidak ada filter yang memperbaiki 2021, tahun yang paling bolak-balik (0.55 / 0.64 / 0.88 vs 0.87 tanpa filter). Artinya kerugian di pasar bolak-balik tidak bisa dihindari dengan indikator sederhana; itu memang ongkos trend-following.
+- ADX paling dekat lolos (PF 1.34, DD dan streak lebih baik, total R lebih tinggi), tetapi gagal di syarat utama: hanya 4 dari 7 tahun yang membaik.
+- Karena semua data historis sudah terpakai, ADX tidak boleh "diloloskan" sekarang. Bila ingin dikejar, ADX hanya boleh dicatat **berdampingan dengan T1 di paper forward** sebagai pembanding.
+
 ## 8. Deploy
 
 - Dikembangkan di lokal; VPS dan epoch alt tetap berjalan.

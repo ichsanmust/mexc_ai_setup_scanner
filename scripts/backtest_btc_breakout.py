@@ -173,6 +173,70 @@ def cmd_run(args: argparse.Namespace) -> None:
         print(f"  KRITERIA VALIDASI (PF ≥ 1.2, tidak ada tahun > 50% total R): {'LOLOS' if ok else 'GAGAL'}")
 
 
+# Uji filter anti-sideways (§7.7): parameter T1 tetap terkunci; satu nilai standar per filter, tanpa grid.
+FILTERS = ["ma200", "er", "adx"]  # urutan = urutan kesederhanaan (dipilih yang paling sederhana bila >1 lolos)
+FILTER_SEGMENTS = [("binance", "2020-08-01", "2025-12-01"), ("mexc", "2026-01-01", "2026-12-14")]
+TREND_YEARS = ("2020", "2024", "2026")
+
+
+def _daily_merged() -> list[dict[str, Any]]:
+    """Candle harian Binance (2020-01 → 2025-11) disambung MEXC (2025-12 →) untuk MA200."""
+    rp._apply_source("binance")
+    b = rp.load_candles("Day1")
+    rp._apply_source("mexc")
+    m = rp.load_candles("Day1")
+    last_b = int(b[-1]["time"])
+    return b + [c for c in m if int(c["time"]) > last_b]
+
+
+def _filter_trades(flt: Optional[str], daily: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    params = {**bb.DEFAULT_PARAMS, **(bb.LOCKED_PARAMS or {}), "filter": flt}
+    out: list[dict[str, Any]] = []
+    for source, start, end in FILTER_SEGMENTS:
+        d = _load(source)
+        out += bb.run_breakout(d["Min5"], d["Hour4"], rp._ts(start), rp._ts(end), params, d["funding"], daily=daily)
+    return sorted(out, key=lambda t: t["detected_ts"])
+
+
+def cmd_filters(args: argparse.Namespace) -> None:
+    daily = _daily_merged()
+    base = _filter_trades(None, daily)
+    base_s = bp.summarize(base)
+    base_y = {y: bp.summarize(t) for y, t in sorted(bb.yearly(base).items())}
+    print(f"T1 terkunci {bb.LOCKED_PARAMS}; Binance 2020-08 → 2025-11 + MEXC 2026")
+    hdr = f"{'':10}{'n':>5}{'WR%':>6}{'avgR':>7}{'PF':>6}{'total':>8}{'maxDD':>7}{'streak':>7}  " + " ".join(f"{y:>6}" for y in base_y)
+    print(hdr)
+
+    def line(name: str, s: dict[str, Any], ys: dict[str, dict[str, Any]]) -> None:
+        print(f"{name:10}{s['n']:>5}{(s['win_rate'] or 0):>6.1f}{(s['avg_r'] or 0):>7.3f}{(s['pf'] or 0):>6.2f}{s['total_r']:>8.1f}"
+              f"{s['max_dd_r']:>7.1f}{s['max_losing_streak']:>7}  " + " ".join(f"{(ys.get(y, {}).get('pf') or 0):>6.2f}" for y in base_y))
+
+    line("tanpa", base_s, base_y)
+    base_trend = sum(base_y[y]["total_r"] for y in TREND_YEARS if y in base_y)
+    verdicts = []
+    for flt in FILTERS:
+        tr = _filter_trades(flt, daily)
+        s = bp.summarize(tr)
+        ys = {y: bp.summarize(t) for y, t in sorted(bb.yearly(tr).items())}
+        line(flt, s, ys)
+        better = sum(1 for y in base_y if (ys.get(y, {}).get("pf") or 0) > (base_y[y]["pf"] or 0))
+        trend = sum(ys[y]["total_r"] for y in TREND_YEARS if y in ys)
+        keep = trend / base_trend * 100 if base_trend > 0 else 0
+        dd_ok = s["max_dd_r"] > base_s["max_dd_r"]
+        streak_ok = s["max_losing_streak"] < base_s["max_losing_streak"]
+        ok = better >= 5 and dd_ok and streak_ok and keep >= 75
+        verdicts.append((flt, ok))
+        print(f"          → PF lebih baik di {better}/{len(base_y)} tahun (≥5) · maxDD {s['max_dd_r']} vs {base_s['max_dd_r']} "
+              f"({'turun' if dd_ok else 'tidak turun'}) · streak {s['max_losing_streak']} vs {base_s['max_losing_streak']} "
+              f"({'turun' if streak_ok else 'tidak turun'}) · R tahun tren {trend:+.1f} vs {base_trend:+.1f} ({keep:.0f}%, ≥75%) "
+              f"→ {'LOLOS' if ok else 'GAGAL'}")
+        for side in ("LONG", "SHORT"):
+            ss = bp.summarize([t for t in tr if t["side"] == side])
+            print(f"            {side}: n {ss['n']} avgR {ss['avg_r']} PF {ss['pf']}")
+    winners = [f for f, ok in verdicts if ok]
+    print(f"\nTerpilih (paling sederhana yang lolos): {winners[0]}" if winners else "\nTidak ada filter yang lolos → T1 tetap tanpa filter.")
+
+
 def main(argv: Optional[list[str]] = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -182,8 +246,9 @@ def main(argv: Optional[list[str]] = None) -> None:
     g.add_argument("--workers", type=int, default=os.cpu_count() or 4)
     r = sub.add_parser("run")
     r.add_argument("--sample", choices=["VAL", "MEXC"], required=True)
+    sub.add_parser("filters")
     args = ap.parse_args(argv)
-    {"funding": cmd_funding, "grid": cmd_grid, "run": cmd_run}[args.cmd](args)
+    {"funding": cmd_funding, "grid": cmd_grid, "run": cmd_run, "filters": cmd_filters}[args.cmd](args)
 
 
 if __name__ == "__main__":
