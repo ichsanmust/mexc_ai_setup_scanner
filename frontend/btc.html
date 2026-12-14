@@ -115,6 +115,9 @@
     .pb-toolbar select { min-height: 34px; }
     .pb-more { display: flex; justify-content: center; margin-top: 10px; }
     .pb-agg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .pb-archive-head { margin-bottom: 6px; }
+    .pb-archive-sub { margin: 0; }
+    #pb-archive-body { margin-top: 12px; }
     .t1p-status { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; font-size: var(--ui-fs-xs); color: var(--ui-muted); }
     .t1p-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-gap); margin-bottom: 12px; }
     .t1p-pos { padding: 10px; border-radius: var(--ui-r-sm); background: var(--ui-surface); border: 1px solid var(--ui-border); margin-bottom: 10px; font-size: var(--ui-fs-sm); line-height: 1.5; }
@@ -293,35 +296,6 @@
         <div class="pb-more"><button type="button" class="ui-btn hidden" id="t1p-more">Muat lagi</button></div>
       </section>
 
-      <!-- Playbook B2 -->
-      <section class="ui-card bd-card" aria-labelledby="pb-title">
-        <div class="bd-card-head">
-          <h2 class="bd-card-title" id="pb-title">Playbook B2 (arsip riset)</h2>
-          <span class="ui-chip" id="pb-pv-chip" title="Versi parameter detektor yang dipakai loop live">-</span>
-          <button type="button" class="ui-btn" id="pb-toggle" title="Nyalakan/matikan detektor live">-</button>
-        </div>
-        <p class="bd-note" style="margin-bottom: 12px;"><strong>P1–P3 gagal validasi</strong> (lihat docs §7.2–7.4); detektor live tidak lagi mencatat kandidat baru. Detektor deterministik P1–P3 memasang order limit <em>di atas kertas</em> tiap candle 5m, lalu melacaknya sampai terisi dan TP/SL/batas waktu (atau tidak terisi). <strong>Tanpa order nyata, tanpa AI.</strong> R sudah dipotong fee + slippage (sama dengan paper broker). Replay: in-sample untuk menyetel parameter, out-of-sample hanya diuji sekali.</p>
-        <div class="pb-cards" id="pb-cards"><div class="bd-empty">Memuat…</div></div>
-        <div class="pb-agg" id="pb-agg"></div>
-        <div class="pb-toolbar">
-          <select class="ui-select" id="pb-source" aria-label="Sumber kandidat"></select>
-          <div class="ui-seg" role="tablist" aria-label="Filter playbook" id="pb-filter">
-            <button type="button" role="tab" data-pb="" aria-selected="true">Semua</button>
-            <button type="button" role="tab" data-pb="P1" aria-selected="false">P1</button>
-            <button type="button" role="tab" data-pb="P2" aria-selected="false">P2</button>
-            <button type="button" role="tab" data-pb="P3" aria-selected="false">P3</button>
-          </div>
-          <span class="ui-muted" style="font-size: var(--ui-fs-xs);" id="pb-count">-</span>
-        </div>
-        <div class="bd-table-wrap">
-          <table class="bd-table">
-            <thead><tr><th>Waktu</th><th>Playbook</th><th>Arah</th><th>Regime</th><th>Entry</th><th>SL</th><th>Target</th><th>Hasil</th><th>R</th></tr></thead>
-            <tbody id="pb-body"><tr><td colspan="9" class="bd-empty">Memuat…</td></tr></tbody>
-          </table>
-        </div>
-        <div class="pb-more"><button type="button" class="ui-btn hidden" id="pb-more">Muat lagi</button></div>
-      </section>
-
       <!-- Gerbang alt bayangan -->
       <section class="ui-card bd-card" aria-labelledby="bd-gate-title">
         <div class="bd-card-head">
@@ -347,10 +321,45 @@
           </table>
         </div>
       </section>
+
+      <!-- Playbook B2 -->
+      <section class="ui-card bd-card" aria-labelledby="pb-title">
+        <div class="bd-card-head pb-archive-head">
+          <h2 class="bd-card-title" id="pb-title">Playbook B2 (arsip riset)</h2>
+          <span class="ui-chip is-err">Gagal validasi</span>
+          <button type="button" class="ui-btn" id="pb-expand" aria-expanded="false" aria-controls="pb-archive-body">Buka arsip</button>
+        </div>
+        <p class="bd-note pb-archive-sub" id="pb-archive-sub">P1–P3 tidak lolos (docs §7.2–7.4) dan tidak lagi mencatat kandidat live. Data replay disimpan sebagai catatan riset.</p>
+        <div id="pb-archive-body" class="hidden">
+        <div class="pb-toolbar" style="margin-bottom: 8px;">
+          <span class="ui-chip" id="pb-pv-chip" title="Versi parameter detektor">-</span>
+        </div>
+        <p class="bd-note" style="margin-bottom: 12px;">Detektor deterministik P1–P3 memasang order limit <em>di atas kertas</em> tiap candle 5m, lalu melacaknya sampai terisi dan TP/SL/batas waktu (atau tidak terisi). <strong>Tanpa order nyata, tanpa AI.</strong> R sudah dipotong fee + slippage (sama dengan paper broker). Replay: in-sample untuk menyetel parameter, out-of-sample hanya diuji sekali.</p>
+        <div class="pb-cards" id="pb-cards"><div class="bd-empty">Memuat…</div></div>
+        <div class="pb-agg" id="pb-agg"></div>
+        <div class="pb-toolbar">
+          <select class="ui-select" id="pb-source" aria-label="Sumber kandidat"></select>
+          <div class="ui-seg" role="tablist" aria-label="Filter playbook" id="pb-filter">
+            <button type="button" role="tab" data-pb="" aria-selected="true">Semua</button>
+            <button type="button" role="tab" data-pb="P1" aria-selected="false">P1</button>
+            <button type="button" role="tab" data-pb="P2" aria-selected="false">P2</button>
+            <button type="button" role="tab" data-pb="P3" aria-selected="false">P3</button>
+          </div>
+          <span class="ui-muted" style="font-size: var(--ui-fs-xs);" id="pb-count">-</span>
+        </div>
+        <div class="bd-table-wrap">
+          <table class="bd-table">
+            <thead><tr><th>Waktu</th><th>Playbook</th><th>Arah</th><th>Regime</th><th>Entry</th><th>SL</th><th>Target</th><th>Hasil</th><th>R</th></tr></thead>
+            <tbody id="pb-body"><tr><td colspan="9" class="bd-empty">Memuat…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="pb-more"><button type="button" class="ui-btn hidden" id="pb-more">Muat lagi</button></div>
+        </div>
+      </section>
     </main>
   </div>
 
   <div id="bd-toast" class="bd-toast" role="status" aria-live="polite"></div>
-  <script src="/static/btc.js?v=20261214d"></script>
+  <script src="/static/btc.js?v=20261214f"></script>
 </body>
 </html>

@@ -26,7 +26,7 @@ const state = {
   gateHours: 24,
   ws: null,
   wsTimer: null,
-  pb: { summary: null, source: "LIVE", filter: "", items: [], total: 0, pageSize: 50 },
+  pb: { open: false, summary: null, source: "LIVE", filter: "", items: [], total: 0, pageSize: 50 },
   t1p: { summary: null, filter: "", items: [], total: 0, pageSize: 50 },
 };
 
@@ -407,9 +407,6 @@ function renderPlaybookCards() {
   const pvChip = $("pb-pv-chip");
   pvChip.className = "ui-chip is-info";
   pvChip.innerHTML = `<span class="dot"></span>${esc(sm.param_version || "-")}`;
-  const tg = $("pb-toggle");
-  tg.textContent = sm.enabled ? "Detektor live: ON" : "Detektor live: OFF";
-  tg.classList.toggle("ui-btn-primary", !sm.enabled);
 
   const sel = $("pb-source");
   const opts = [`<option value="LIVE">Kandidat live</option>`];
@@ -655,23 +652,22 @@ async function loadPlaybooks() {
   await loadCandidates(true);
 }
 
-async function togglePlaybookDetector() {
-  const sm = state.pb.summary;
-  if (!sm) return;
-  const btn = $("pb-toggle");
-  btn.disabled = true;
-  try {
-    await api("/api/btc/playbooks/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled: !sm.enabled }),
-    });
-    await loadPlaybooks();
-    toast(state.pb.summary.enabled ? "Detektor playbook live dinyalakan." : "Detektor playbook live dimatikan.");
-  } catch (e) {
-    toast(e.message || "Gagal mengubah setting detektor", true);
-  } finally {
-    btn.disabled = false;
+/** Arsip B2 dilipat secara default; datanya baru dimuat saat pertama dibuka. */
+async function togglePlaybookArchive() {
+  const btn = $("pb-expand");
+  state.pb.open = !state.pb.open;
+  btn.setAttribute("aria-expanded", String(state.pb.open));
+  btn.textContent = state.pb.open ? "Tutup arsip" : "Buka arsip";
+  $("pb-archive-body").classList.toggle("hidden", !state.pb.open);
+  if (state.pb.open && !state.pb.summary) {
+    btn.disabled = true;
+    try {
+      await loadPlaybooks();
+    } catch (e) {
+      toast(e.message || "Gagal memuat arsip B2", true);
+    } finally {
+      btn.disabled = false;
+    }
   }
 }
 
@@ -691,7 +687,9 @@ async function loadGate() {
 }
 
 async function loadAll() {
-  const results = await Promise.allSettled([loadRegime(), loadGate(), loadT1Paper(), loadPlaybooks()]);
+  const jobs = [loadRegime(), loadGate(), loadT1Paper()];
+  if (state.pb.open) jobs.push(loadPlaybooks());
+  const results = await Promise.allSettled(jobs);
   const failed = results.find((r) => r.status === "rejected");
   if (failed) toast(failed.reason.message || "Gagal memuat data BTC Desk", true);
 }
@@ -735,7 +733,7 @@ function connectWs() {
       const msg = JSON.parse(ev.data);
       const type = msg.type || msg.event;
       if (type === "btc_regime_updated") loadRegime().catch(() => {});
-      else if (type === "btc_playbook_updated") loadPlaybooks().catch(() => {});
+      else if (type === "btc_playbook_updated" && state.pb.open) loadPlaybooks().catch(() => {});
       else if (type === "btc_t1_paper_updated") loadT1Paper().catch(() => {});
       else if (type === "config_updated") loadGate().catch(() => {});
       else if (type === "setups_updated") loadGate().catch(() => {});
@@ -770,7 +768,7 @@ async function boot() {
   $("btn-bd-refresh").addEventListener("click", refreshNow);
   bindRange("bd-hist-range", "histHours", loadRegime);
   bindRange("bd-gate-range", "gateHours", loadGate);
-  $("pb-toggle").addEventListener("click", togglePlaybookDetector);
+  $("pb-expand").addEventListener("click", togglePlaybookArchive);
   $("pb-source").addEventListener("change", (ev) => {
     state.pb.source = ev.target.value;
     loadCandidates(true).catch((e) => toast(e.message, true));

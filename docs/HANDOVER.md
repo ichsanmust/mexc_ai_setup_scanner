@@ -255,7 +255,7 @@ Lakukan code review read-only terhadap seluruh jalur eksekusi live di project me
   - Detektor live B2 dimatikan.
   - Semua data historis sudah terpakai; keputusan berikutnya menunggu ≥ 30 trade paper per varian.
 - Baseline test per 2026-12-14 (setelah paper T1): 385 lulus, 2 gagal pre-existing yang sama.
-- **Deploy BTC Desk B2 → paper T1 tertunda (VPS down 2026-12-14).** Sementara itu paper T1 dijalankan di lokal (uvicorn port 8001 dengan scheduler; aman karena di DB lokal scan otomatis, Event Radar, automation, dan order MEXC semuanya mati, serta bot Telegram lokal berbeda dari VPS). Tanggal mulai paper lokal 2026-12-14 ±05:50 UTC. Data paper lokal terpisah dari VPS. Checklist deploy:
+- **Deploy BTC Desk B2 → paper T1 tertunda (VPS down 2026-12-14).** Sementara itu paper T1 dijalankan di lokal (uvicorn port 8001 dengan scheduler; aman karena di DB lokal scan otomatis, Event Radar, automation, dan order MEXC semuanya mati, serta bot Telegram lokal berbeda dari VPS). Tanggal mulai paper lokal 2026-12-14 05:55 UTC (12:55 WIB). Data paper lokal terpisah dari VPS. Checklist deploy:
   1. Backup DB VPS.
   2. Pull `main`.
   3. Jalankan migrasi `update_database/20261214_btc_desk_playbook_journal.sql`.
