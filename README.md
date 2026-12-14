@@ -600,6 +600,26 @@ BTC Desk tahap B2 (desain & hasil: `docs/btc_desk_plan.md` §7.2). Detektor P1�
 
 Detektor memasang order limit di atas kertas (status menunggu isi / berjalan / selesai / tidak terisi) dengan SL minimal k × ATR 1h. Hasil in-sample desain ulang 2026-12-14: P2 PF 1.57 tetapi Januari menyumbang 71% total R, P3 gagal di paruh Mei–Agu, P1 diparkir. P2 kemudian gagal di out-of-sample (PF 0.65), dan validasi multi-tahun di arsip publik Binance 2020–2025 (`--source binance fetch|regime|run --sample VAL`) menunjukkan P2/P3 tidak punya keunggulan (PF 0.94 / 0.91). Tidak ada playbook yang lolos.
 
+### BTC Desk T1 — Breakout 4h (backtest & paper forward)
+
+Desain dan hasil: `docs/btc_desk_plan.md` §7.5–7.8.
+
+**Strategi T1:**
+- Order stop di kanal Donchian 55 candle 4h.
+- SL 2 × ATR14, TP 5R, maks 7 hari.
+- PF ±1.2 di Binance 2020–2025 dan MEXC 2026.
+
+**Backtest** (`scripts/backtest_btc_breakout.py`):
+- `funding`, `grid` (khusus DEV), `run --sample VAL|MEXC`, `filters`.
+- Cache arsip `data.binance.vision`.
+
+**Paper forward** (`app/core/btc_t1_paper.py`, bagian "Paper T1" di `/btc`):
+- Mencatat **T1** dan **T1 + ADX ≥ 20** bersamaan.
+- Setiap candle 5m tutup, fungsi backtest yang sama diputar ulang pada data MEXC sejak tanggal mulai paper. Paritas dengan backtest dicek otomatis.
+- Modal virtual 1.000 USDT, risiko 1% per trade.
+- Tanpa order nyata, tanpa AI.
+- Matikan dengan `POST /api/btc/t1-paper/settings {"enabled": false}`.
+
 ### Replay Manajemen Posisi (Invalidasi, BTC Reversal, SL→BEP) — data VPS 4–12 Des 2026
 
 Diukur dengan candle **MEXC** (`contract.mexc.fm`, dicek silang dengan Gate.io — selisih harga BTC median 0.006%) pada 114 setup terisi (TP dibatasi 2R) dan subset yang lolos Filter Searah BTC SOFT (57 trade, PF 1.64). Hanya kesimpulan yang sama di kedua sumber data yang dijadikan setting:

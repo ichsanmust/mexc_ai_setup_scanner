@@ -115,6 +115,17 @@
     .pb-toolbar select { min-height: 34px; }
     .pb-more { display: flex; justify-content: center; margin-top: 10px; }
     .pb-agg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .t1p-status { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; font-size: var(--ui-fs-xs); color: var(--ui-muted); }
+    .t1p-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-gap); margin-bottom: 12px; }
+    .t1p-pos { padding: 10px; border-radius: var(--ui-r-sm); background: var(--ui-surface); border: 1px solid var(--ui-border); margin-bottom: 10px; font-size: var(--ui-fs-sm); line-height: 1.5; }
+    .t1p-pos-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 10px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+    .t1p-pos-grid span { display: block; font-size: var(--ui-fs-xs); color: var(--ui-muted); }
+    .t1p-equity { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: var(--ui-fs-sm); font-variant-numeric: tabular-nums; }
+    .t1p-spark { flex: 1 1 auto; min-width: 80px; height: 34px; }
+    .t1p-spark polyline { fill: none; stroke: var(--ui-accent, currentColor); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+    .t1p-spark line { stroke: var(--ui-border); stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+    .t1p-eval { margin-top: 8px; height: 6px; border-radius: 3px; background: var(--ui-surface); overflow: hidden; border: 1px solid var(--ui-border); }
+    .t1p-eval > div { height: 100%; background: var(--ui-info-fg, var(--ui-muted)); }
 
     .bd-toast { position: fixed; right: 20px; bottom: max(20px, env(safe-area-inset-bottom)); max-width: min(420px, calc(100vw - 24px)); padding: 10px 14px; border-radius: var(--ui-r-md); background: var(--ui-text); color: var(--ui-bg); font: 600 var(--ui-fs-md) / 1.4 var(--ui-font); box-shadow: var(--ui-shadow-lg); z-index: 300; opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
     .bd-toast.show { opacity: 1; }
@@ -149,6 +160,8 @@
       .bd-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .bd-kpis > :first-child { grid-column: 1 / -1; }
       .pb-cards { grid-template-columns: 1fr; }
+      .t1p-cards { grid-template-columns: 1fr; }
+      .t1p-pos-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .pb-agg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .pb-toolbar > * { flex: 1 1 auto; }
       .bd-table thead { display: none; }
@@ -252,14 +265,42 @@
         <div class="bd-legend" id="bd-legend"></div>
       </section>
 
+      <!-- Paper forward T1 (§7.8) -->
+      <section class="ui-card bd-card" aria-labelledby="t1p-title">
+        <div class="bd-card-head">
+          <h2 class="bd-card-title" id="t1p-title">Paper T1 · Breakout 4h</h2>
+          <span class="ui-chip" id="t1p-start" title="Awal paper forward (dikunci)">-</span>
+          <button type="button" class="ui-btn" id="t1p-refresh" title="Proses candle terbaru sekarang">Proses</button>
+          <button type="button" class="ui-btn" id="t1p-toggle" title="Nyalakan/matikan loop paper T1">-</button>
+        </div>
+        <p class="bd-note" style="margin-bottom: 12px;">Dua varian dicatat bersamaan dari data MEXC yang sama: <strong>T1</strong> (tanpa filter) dan <strong>T1 + ADX ≥ 20</strong>. Order stop di kanal Donchian 55 candle 4h, SL 2 ATR, TP 5R, maks 7 hari. Diputar ulang dengan fungsi backtest yang sama tiap candle 5m. <strong>Tanpa order nyata, tanpa AI.</strong> R sudah dipotong fee, slippage &amp; funding. Evaluasi setelah ≥ 30 trade per varian.</p>
+        <div class="t1p-status" id="t1p-status">Memuat…</div>
+        <div class="t1p-cards" id="t1p-cards"><div class="bd-empty">Memuat…</div></div>
+        <div class="pb-toolbar">
+          <div class="ui-seg" role="tablist" aria-label="Filter varian" id="t1p-filter">
+            <button type="button" role="tab" data-v="" aria-selected="true">Semua</button>
+            <button type="button" role="tab" data-v="T1" aria-selected="false">T1</button>
+            <button type="button" role="tab" data-v="T1A" aria-selected="false">T1 + ADX</button>
+          </div>
+          <span class="ui-muted" style="font-size: var(--ui-fs-xs);" id="t1p-count">-</span>
+        </div>
+        <div class="bd-table-wrap">
+          <table class="bd-table">
+            <thead><tr><th>Terisi</th><th>Varian</th><th>Arah</th><th>Entry</th><th>SL</th><th>TP</th><th>Keluar</th><th>Hasil</th><th>R</th></tr></thead>
+            <tbody id="t1p-body"><tr><td colspan="9" class="bd-empty">Memuat…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="pb-more"><button type="button" class="ui-btn hidden" id="t1p-more">Muat lagi</button></div>
+      </section>
+
       <!-- Playbook B2 -->
       <section class="ui-card bd-card" aria-labelledby="pb-title">
         <div class="bd-card-head">
-          <h2 class="bd-card-title" id="pb-title">Playbook BTC (sinyal saja)</h2>
+          <h2 class="bd-card-title" id="pb-title">Playbook B2 (arsip riset)</h2>
           <span class="ui-chip" id="pb-pv-chip" title="Versi parameter detektor yang dipakai loop live">-</span>
           <button type="button" class="ui-btn" id="pb-toggle" title="Nyalakan/matikan detektor live">-</button>
         </div>
-        <p class="bd-note" style="margin-bottom: 12px;">Detektor deterministik P1–P3 memasang order limit <em>di atas kertas</em> tiap candle 5m, lalu melacaknya sampai terisi dan TP/SL/batas waktu (atau tidak terisi). <strong>Tanpa order nyata, tanpa AI.</strong> R sudah dipotong fee + slippage (sama dengan paper broker). Replay: in-sample untuk menyetel parameter, out-of-sample hanya diuji sekali.</p>
+        <p class="bd-note" style="margin-bottom: 12px;"><strong>P1–P3 gagal validasi</strong> (lihat docs §7.2–7.4); detektor live tidak lagi mencatat kandidat baru. Detektor deterministik P1–P3 memasang order limit <em>di atas kertas</em> tiap candle 5m, lalu melacaknya sampai terisi dan TP/SL/batas waktu (atau tidak terisi). <strong>Tanpa order nyata, tanpa AI.</strong> R sudah dipotong fee + slippage (sama dengan paper broker). Replay: in-sample untuk menyetel parameter, out-of-sample hanya diuji sekali.</p>
         <div class="pb-cards" id="pb-cards"><div class="bd-empty">Memuat…</div></div>
         <div class="pb-agg" id="pb-agg"></div>
         <div class="pb-toolbar">
@@ -310,6 +351,6 @@
   </div>
 
   <div id="bd-toast" class="bd-toast" role="status" aria-live="polite"></div>
-  <script src="/static/btc.js?v=20261214c"></script>
+  <script src="/static/btc.js?v=20261214d"></script>
 </body>
 </html>

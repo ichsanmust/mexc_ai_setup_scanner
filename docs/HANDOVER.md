@@ -23,7 +23,7 @@ Dokumen lengkap lain:
 | [docs/ai_automation_implementation_plan.md](ai_automation_implementation_plan.md) | Arsitektur & roadmap Phase 1–6 (**sumber kebenaran milestone**) |
 | [docs/mexc_order_implementation.md](mexc_order_implementation.md) | Integrasi MEXC private API/order |
 | [docs/vps_deployment_guide.md](vps_deployment_guide.md) | Deploy VPS 24/7 |
-| [docs/btc_desk_plan.md](btc_desk_plan.md) | Desain modul BTC Desk (trading khusus BTC_USDT + Regime Engine pengganti filter BTC alt) — B1 live, B2 selesai di lokal (belum lolos replay), B3–B4 belum |
+| [docs/btc_desk_plan.md](btc_desk_plan.md) | Desain modul BTC Desk (trading khusus BTC_USDT + Regime Engine pengganti filter BTC alt) — B1 live; B2 gagal; T1 breakout 4h jalan sebagai paper forward (§7.8, belum deploy); B3–B4 belum |
 | [docs/deploy-updates-routine-prompt.md](deploy-updates-routine-prompt.md) | Rutinitas deploy update |
 
 ---
@@ -248,6 +248,13 @@ Lakukan code review read-only terhadap seluruh jalur eksekusi live di project me
 - Baseline test per 2026-12-14 (setelah pembulatan risiko): 350 lulus, 2 gagal pre-existing yang sama.
 - **BTC Desk tahap B2 — Detektor Playbook mode sinyal (2026-12-14, lokal, BELUM di-deploy & BELUM di-commit; `tests/test_btc_playbooks.py`, migrasi `update_database/20261214_btc_desk_playbook_journal.sql`):** aturan & hasil di `docs/btc_desk_plan.md` §7.2 (versi pertama) dan §7.3 (desain ulang, berlaku). `app/core/btc_playbooks.py` = detektor murni P1/P2/P3 yang memasang **order limit di atas kertas** (PENDING → OPEN bila candle 5m menembus limit → CLOSED, atau NO_FILL karena EXPIRED/TARGET_FIRST), SL minimal k × ATR 1h, pelacak per candle 5m (SL dulu; di candle pengisian hanya SL), biaya = paper broker (limit/TP maker 0%, SL/trailing/waktu taker+slippage), `run_replay`. Live & replay memakai fungsi yang sama (test paritas). `app/core/btc_journal.py` = tabel `btc_playbook_candidates` (status PENDING/OPEN/CLOSED/NO_FILL, payload menyimpan state pelacak) + `btc_replay_runs`; `run_playbook_cycle` dipanggil `_btc_playbook_loop` (tiap close 5m +20 dtk, hanya bila scheduler aktif & `btc_playbook_detector_enabled`, default true) dan hanya untuk `LIVE_PLAYBOOKS` = P2, P3 (P1 diparkir). Tanpa order nyata, AI, atau Telegram; tidak menyentuh tabel alt/paper/LIVE; `btc_filter_source` tetap LEGACY. API `/api/btc/playbooks/{summary,candidates,settings,refresh}`; bagian "Playbook BTC" di `/btc`. Replay: `scripts/replay_btc_playbooks.py` (`fetch` → `regime` → `run`/`grid`; cache `data/btc_klines/`, gitignored; lokal pakai mexc.fm; data 1m MEXC hanya ±30 hari sehingga replay memakai 5m). **Hasil in-sample desain ulang (Jan–Agu 2026, `pv-5ed6462b`): P2 PF 1.57 tapi Januari 71% total R dan 0.18/hari → belum lolos; P3 PF 1.42 tapi paruh Mei–Agu 0.89; P1 diparkir.** Out-of-sample P2 sudah dijalankan sekali (run #3): **PF 0.65, −0.18R → gagal**. Tidak ada playbook B2 yang lolos; jangan bangun B3 di atasnya. Data OOS sudah terpakai, jadi jangan dipakai untuk menyetel ulang. DB lokal berisi replay run #1 (versi pertama), #2 (desain ulang IS), dan #3 (OOS P2). **Validasi arsip Binance 2020–Nov 2025** (`--source binance`, parameter terkunci, rencana §7.4): P2 PF 0.94 dan P3 PF 0.91, masing-masing hanya 1 dari 6 tahun yang positif → keduanya tidak konsisten. P1–P3 ditutup dalam bentuk sekarang.
 - Baseline test per 2026-12-14 (setelah BTC Desk B2 desain ulang): 367 lulus, 2 gagal pre-existing yang sama.
+- **BTC Desk riset T1/T2/filter (2026-12-14, branch bertumpuk `btc_desk_b2` → `btc_desk_t1` → `btc_desk_t2` → `btc_desk_t1_filter` → `btc_desk_t1_paper`, belum di-merge/deploy):** aturan & hasil di `docs/btc_desk_plan.md` §7.5–7.8.
+  - Satu-satunya kandidat adalah **T1 Donchian 55 candle 4h** (PF ±1.2 di DEV/VAL/MEXC).
+  - T2 dan semua filter anti-sideways gagal.
+  - **Paper forward T1 + T1A (ADX)** berjalan di `app/core/btc_t1_paper.py`: memutar ulang mesin backtest yang sama tiap 5m, jurnal `source = PAPER` di `btc_playbook_candidates`, dan bagian "Paper T1" di `/btc`.
+  - Detektor live B2 dimatikan.
+  - Semua data historis sudah terpakai; keputusan berikutnya menunggu ≥ 30 trade paper per varian.
+- Baseline test per 2026-12-14 (setelah paper T1): 385 lulus, 2 gagal pre-existing yang sama.
 - Baseline test per 2026-12-14 (setelah track record sampel kecil): 349 lulus, 2 gagal pre-existing yang sama.
 - Baseline test per 2026-12-13 (setelah BTC Desk B1): 347 lulus, 2 gagal pre-existing yang sama.
 - Baseline test per 2026-12-13 (setelah UI /automation): 331 lulus, 2 gagal pre-existing yang sama.

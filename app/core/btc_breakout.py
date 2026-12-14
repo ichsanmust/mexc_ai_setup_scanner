@@ -119,9 +119,14 @@ def run_breakout(
     params: Optional[dict[str, Any]] = None,
     funding: Iterable[tuple[int, float]] = (),
     daily: Optional[list[dict[str, Any]]] = None,
+    state: Optional[dict[str, Any]] = None,
 ) -> list[dict[str, Any]]:
     """Backtest T1 untuk entry di [start_ts, end_ts). Posisi yang masih terbuka di end_ts dilacak sampai selesai.
-    `daily` (candle 1d) hanya dibutuhkan untuk filter "ma200"."""
+    `daily` (candle 1d) hanya dibutuhkan untuk filter "ma200".
+
+    Bila `state` (dict) diberikan, diisi kondisi di akhir data untuk paper forward: `open` (posisi yang belum
+    selesai + R berjalan), `armed` (order stop yang sedang terpasang, sisi yang diblokir filter = None),
+    `last_bar_ts` (candle 5m terakhir yang diproses) dan `last_sig_ts` (waktu buka candle sinyal tertutup terakhir)."""
     p = {**DEFAULT_PARAMS, **(params or {})}
     step = TF_STEP[p["tf"]]
     n = int(p["channel"])
@@ -269,6 +274,34 @@ def run_breakout(
         # Candle pengisian: hanya SL.
         if (hit_long and l <= pos["sl"]) or (hit_short and h >= pos["sl"]):
             close_pos("SL", pos["sl"], bar_close)
+    if state is not None:
+        last = c5[-1] if c5 else None
+        open_info = None
+        if pos is not None and last is not None:
+            d = 1.0 if pos["side"] == "LONG" else -1.0
+            mark = float(last["close"])
+            open_info = {
+                "side": pos["side"],
+                "entry": round(pos["entry"], 2),
+                "sl": round(pos["sl"], 2),
+                "tp": round(pos["tp"], 2),
+                "filled_ts": pos["filled_ts"],
+                "risk": round(pos["risk"], 2),
+                "sl_pct": round(pos["risk"] / pos["entry"] * 100.0, 3),
+                "mark": mark,
+                "r_open": round(d * (mark - pos["entry"]) / pos["risk"], 3),
+                "expires_ts": pos["filled_ts"] + max_sec,
+            }
+        state.update({
+            "open": open_info,
+            "armed": None if armed is None else {
+                "long_stop": None if armed["hi"] == float("inf") else round(armed["hi"], 2),
+                "short_stop": None if armed["lo"] == float("-inf") else round(armed["lo"], 2),
+                "risk": round(armed["risk"], 2),
+            },
+            "last_bar_ts": int(last["time"]) if last is not None else None,
+            "last_sig_ts": s_time[k_sig] if k_sig >= 0 else None,
+        })
     return trades
 
 

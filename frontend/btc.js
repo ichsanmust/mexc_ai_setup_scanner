@@ -27,6 +27,7 @@ const state = {
   ws: null,
   wsTimer: null,
   pb: { summary: null, source: "LIVE", filter: "", items: [], total: 0, pageSize: 50 },
+  t1p: { summary: null, filter: "", items: [], total: 0, pageSize: 50 },
 };
 
 const PB_LABELS = { P1: "Sweep & Reclaim", P2: "Trend Pullback", P3: "Squeeze Breakout & Retest" };
@@ -41,6 +42,7 @@ const OUTCOME_LABELS = {
   TP1_TRAIL: "TP1 → trailing",
   TP1_SL: "TP1 → SL",
 };
+const T1P_LABELS = { T1: "T1 tanpa filter", T1A: "T1 + ADX ≥ 20" };
 
 /* ---------- util ---------- */
 const $ = (id) => document.getElementById(id);
@@ -453,6 +455,185 @@ function renderCandidates() {
     .join("");
 }
 
+/* ---------- Paper T1 ---------- */
+function fmtTs(ts, withDate = true) {
+  return ts ? fmtTime(new Date(Number(ts) * 1000), withDate) : "-";
+}
+
+function sparkline(curve, capital) {
+  if (!curve || !curve.length) return `<svg class="t1p-spark" aria-hidden="true"></svg>`;
+  const vals = [capital].concat(curve.map((p) => p.equity));
+  const lo = Math.min(...vals);
+  const hi = Math.max(...vals);
+  const span = hi - lo || 1;
+  const pts = vals.map((v, i) => `${((i / Math.max(1, vals.length - 1)) * 100).toFixed(2)},${(30 - ((v - lo) / span) * 28 - 1).toFixed(2)}`).join(" ");
+  const base = (30 - ((capital - lo) / span) * 28 - 1).toFixed(2);
+  return `<svg class="t1p-spark" viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="Kurva equity virtual"><line x1="0" x2="100" y1="${base}" y2="${base}"></line><polyline points="${pts}"></polyline></svg>`;
+}
+
+function renderT1PaperCards() {
+  const sm = state.t1p.summary;
+  if (!sm) return;
+  const toggle = $("t1p-toggle");
+  toggle.textContent = sm.enabled ? "Aktif" : "Mati";
+  toggle.classList.toggle("is-ok", !!sm.enabled);
+  $("t1p-start").textContent = sm.start_ts ? `Mulai ${fmtTs(sm.start_ts)} · ${fmtNum(sm.days || 0, 1)} hari` : "Belum mulai";
+  const st = sm.status || {};
+  const adx = st.adx || {};
+  const parity = (st.parity_issues || []).length;
+  const statusBits = [
+    st.updated_at ? `Diproses ${fmtAgo(new Date(st.updated_at * 1000))}` : "Belum pernah diproses",
+    st.last_bar_ts ? `candle 5m terakhir ${fmtTs(st.last_bar_ts + 300)}` : "",
+    adx.value != null ? chip(`ADX 4h ${fmtNum(adx.value, 1)}`, adx.value >= adx.min ? "is-ok" : "is-quiet", `Filter T1+ADX membuka order bila ADX ≥ ${adx.min}`) : "",
+    st.funding_events != null ? `funding ${fmtNum(st.funding_events)} event` : "",
+    st.gaps_5m || st.gaps_4h ? chip(`Celah data 5m ${st.gaps_5m || 0} · 4h ${st.gaps_4h || 0}`, "is-warn") : "",
+    parity ? chip(`${parity} selisih paritas`, "is-err", "Hasil putar ulang berbeda dengan jurnal; cek log server") : st.updated_at ? chip("Paritas OK", "is-ok") : "",
+  ].filter(Boolean);
+  $("t1p-status").innerHTML = statusBits.join(" · ");
+
+  $("t1p-cards").innerHTML = ["T1", "T1A"]
+    .map((v) => {
+      const d = (sm.variants || {})[v];
+      if (!d) return "";
+      const s = d.stats || {};
+      const e = d.expected || {};
+      const ev = d.evaluation || {};
+      const op = d.open;
+      const armed = d.armed;
+      let posHtml;
+      if (op) {
+        posHtml = `<div class="t1p-pos"><strong class="bd-side-${esc(op.side)}">${esc(op.side)}</strong> berjalan sejak ${fmtTime(parseUtc(op.filled_at), true)} · ${op.r_open == null ? "-" : fmtR(op.r_open)}
+          <div class="t1p-pos-grid">
+            <div><span>Entry</span>${fmtNum(op.entry, 1)}</div>
+            <div><span>SL</span>${fmtNum(op.sl, 1)}</div>
+            <div><span>TP 5R</span>${fmtNum(op.tp, 1)}</div>
+            <div><span>Batas</span>${fmtTs(op.expires_ts)}</div>
+          </div></div>`;
+      } else if (armed) {
+        posHtml = `<div class="t1p-pos">Menunggu breakout · order stop terpasang
+          <div class="t1p-pos-grid">
+            <div><span>Buy stop</span>${armed.long_stop == null ? '<span class="ui-muted">diblokir</span>' : fmtNum(armed.long_stop, 1)}</div>
+            <div><span>Sell stop</span>${armed.short_stop == null ? '<span class="ui-muted">diblokir</span>' : fmtNum(armed.short_stop, 1)}</div>
+            <div><span>Risiko/unit</span>${fmtNum(armed.risk, 1)}</div>
+            <div><span>Status</span>${armed.long_stop == null && armed.short_stop == null ? "Filter ADX menahan" : "Siap"}</div>
+          </div></div>`;
+      } else {
+        posHtml = `<div class="t1p-pos ui-muted">Belum ada order terpasang (menunggu candle 4h tertutup pertama).</div>`;
+      }
+      const row = (label, actual, expected) => `<tr><td>${label}</td><td>${actual}</td><td class="ui-muted">${expected}</td></tr>`;
+      const pct = Math.min(100, ((s.n || 0) / (ev.min_trades || 30)) * 100);
+      const evalText = ev.ready
+        ? ev.passed ? chip("Lolos kriteria", "is-ok") : chip("Belum lolos kriteria", "is-err")
+        : `${fmtNum(s.n || 0)} / ${fmtNum(ev.min_trades || 30)} trade menuju evaluasi`;
+      const eqChange = sm.capital ? ((d.equity - sm.capital) / sm.capital) * 100 : 0;
+      return `<div class="pb-card">
+        <div class="pb-card-head"><div class="pb-card-title">${esc(d.label || T1P_LABELS[v])}</div><span class="ui-chip" title="Versi parameter">${esc(d.param_version || "")}</span></div>
+        ${posHtml}
+        <table class="pb-metrics">
+          <thead><tr><th></th><th>Paper</th><th>Backtest</th></tr></thead>
+          <tbody>
+            ${row("Trade", fmtNum(s.n || 0), "")}
+            ${row("Trade/bulan", s.trades_per_month == null ? "-" : fmtNum(s.trades_per_month, 1), fmtNum(e.trades_per_month, 1))}
+            ${row("Win rate", s.n ? `${fmtNum(s.win_rate, 0)}%` : "-", `${fmtNum(e.win_rate, 0)}%`)}
+            ${row("Rata-rata R", s.n ? fmtR(s.avg_r) : "-", fmtR(e.avg_r))}
+            ${row("Profit factor", s.pf == null ? "-" : fmtNum(s.pf, 2), fmtNum(e.pf, 2))}
+            ${row("Total R", s.n ? fmtR(s.total_r, 1) : "-", "")}
+            ${row("Maks drawdown", s.n ? fmtR(s.max_dd_r, 1) : "-", fmtR(e.max_dd_r, 1))}
+            ${row("Kalah beruntun", s.n ? fmtNum(s.max_losing_streak || 0) : "-", "")}
+          </tbody>
+        </table>
+        <div class="t1p-equity"><div><div class="ui-muted" style="font-size: var(--ui-fs-xs);">Equity virtual (${fmtNum(sm.risk_pct, 1)}%/trade)</div><strong>${fmtNum(d.equity, 2)} USDT</strong> <span class="${eqChange > 0 ? "pb-pos" : eqChange < 0 ? "pb-neg" : ""}">${eqChange > 0 ? "+" : ""}${fmtNum(eqChange, 1)}%</span></div>${sparkline(d.equity_curve, sm.capital)}</div>
+        <div class="t1p-eval" title="Progres menuju evaluasi"><div style="width:${pct.toFixed(1)}%"></div></div>
+        <div class="pb-card-note">${evalText}. Kriteria: ≥ ${fmtNum(ev.min_trades || 30)} trade, PF ≥ ${fmtNum(ev.min_pf || 1.1, 1)} dan rata-rata R &gt; 0.</div>
+      </div>`;
+    })
+    .join("");
+}
+
+function renderT1PaperTrades() {
+  const body = $("t1p-body");
+  const items = state.t1p.items;
+  $("t1p-count").textContent = `${fmtNum(items.length)} dari ${fmtNum(state.t1p.total)} trade`;
+  $("t1p-more").classList.toggle("hidden", items.length >= state.t1p.total);
+  if (!items.length) {
+    body.innerHTML = `<tr><td colspan="9" class="bd-empty">Belum ada trade paper. Breakout kanal 55 candle 4h rata-rata ±4–5 kali per bulan.</td></tr>`;
+    return;
+  }
+  body.innerHTML = items
+    .map((t) => {
+      let result;
+      if (t.status === "OPEN") result = chip("Berjalan", "is-info");
+      else if (t.status === "VOID") result = chip("Batal (paritas)", "is-warn", "Posisi hilang dari hasil putar ulang");
+      else result = chip(OUTCOME_LABELS[t.outcome] || t.outcome || "-", t.r_net > 0 ? "is-ok" : t.r_net < 0 ? "is-err" : "");
+      const costs = t.status === "CLOSED" && t.fee_r != null
+        ? `<div class="bd-reason">kotor ${fmtNum(t.r_gross, 2)} · biaya ${fmtNum(-t.fee_r, 2)} · funding ${fmtNum(-(t.funding_r || 0), 3)}</div>`
+        : "";
+      return `<tr>
+        <td data-label="Terisi" class="ui-num"><div>${fmtTime(parseUtc(t.filled_at), true)}</div></td>
+        <td data-label="Varian"><div><strong>${esc(t.variant)}</strong> <span class="ui-muted">${esc(T1P_LABELS[t.variant] || "")}</span></div></td>
+        <td data-label="Arah"><div><span class="bd-side-${esc(t.side)}">${esc(t.side)}</span></div></td>
+        <td data-label="Entry" class="ui-num"><div>${fmtNum(t.entry, 1)}<div class="bd-reason">order stop</div></div></td>
+        <td data-label="SL" class="ui-num"><div>${fmtNum(t.sl, 1)}<div class="bd-reason">${fmtPct(t.sl_pct, 2, false)}</div></div></td>
+        <td data-label="TP" class="ui-num"><div>${t.tp == null ? "-" : fmtNum(t.tp, 1)}</div></td>
+        <td data-label="Keluar" class="ui-num"><div>${t.exit_price == null ? "-" : fmtNum(t.exit_price, 1)}${t.exit_at ? `<div class="bd-reason">${fmtTime(parseUtc(t.exit_at), true)}</div>` : ""}</div></td>
+        <td data-label="Hasil"><div>${result}</div></td>
+        <td data-label="R" class="ui-num"><div>${t.status === "OPEN" ? (t.r_open == null ? "-" : fmtR(t.r_open)) : t.r_net == null ? "-" : fmtR(t.r_net)}${costs}</div></td>
+      </tr>`;
+    })
+    .join("");
+}
+
+async function loadT1PaperTrades(reset = true) {
+  const offset = reset ? 0 : state.t1p.items.length;
+  const q = new URLSearchParams({ limit: String(state.t1p.pageSize), offset: String(offset) });
+  if (state.t1p.filter) q.set("variant", state.t1p.filter);
+  const data = await api(`/api/btc/t1-paper/trades?${q}`);
+  state.t1p.items = reset ? data.items : state.t1p.items.concat(data.items);
+  state.t1p.total = data.total;
+  renderT1PaperTrades();
+}
+
+async function loadT1Paper() {
+  state.t1p.summary = await api("/api/btc/t1-paper/summary");
+  renderT1PaperCards();
+  await loadT1PaperTrades(true);
+}
+
+async function toggleT1Paper() {
+  const sm = state.t1p.summary;
+  if (!sm) return;
+  const btn = $("t1p-toggle");
+  btn.disabled = true;
+  try {
+    await api("/api/btc/t1-paper/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: !sm.enabled }),
+    });
+    await loadT1Paper();
+    toast(state.t1p.summary.enabled ? "Paper T1 dinyalakan." : "Paper T1 dimatikan.");
+  } catch (e) {
+    toast(e.message || "Gagal mengubah setting paper T1", true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function refreshT1Paper() {
+  const btn = $("t1p-refresh");
+  btn.disabled = true;
+  try {
+    const res = await api("/api/btc/t1-paper/refresh", { method: "POST" });
+    await loadT1Paper();
+    const issues = (res.parity_issues || []).length;
+    toast(issues ? `Diproses, ${issues} selisih paritas.` : "Paper T1 diproses.", issues > 0);
+  } catch (e) {
+    toast(e.message || "Gagal memproses paper T1", true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function loadCandidates(reset = true) {
   const src = state.pb.source;
   const offset = reset ? 0 : state.pb.items.length;
@@ -510,7 +691,7 @@ async function loadGate() {
 }
 
 async function loadAll() {
-  const results = await Promise.allSettled([loadRegime(), loadGate(), loadPlaybooks()]);
+  const results = await Promise.allSettled([loadRegime(), loadGate(), loadT1Paper(), loadPlaybooks()]);
   const failed = results.find((r) => r.status === "rejected");
   if (failed) toast(failed.reason.message || "Gagal memuat data BTC Desk", true);
 }
@@ -555,6 +736,7 @@ function connectWs() {
       const type = msg.type || msg.event;
       if (type === "btc_regime_updated") loadRegime().catch(() => {});
       else if (type === "btc_playbook_updated") loadPlaybooks().catch(() => {});
+      else if (type === "btc_t1_paper_updated") loadT1Paper().catch(() => {});
       else if (type === "config_updated") loadGate().catch(() => {});
       else if (type === "setups_updated") loadGate().catch(() => {});
     } catch (_e) {}
@@ -600,6 +782,16 @@ async function boot() {
     $("pb-filter").querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
     loadCandidates(true).catch((e) => toast(e.message, true));
   });
+  $("t1p-toggle").addEventListener("click", toggleT1Paper);
+  $("t1p-refresh").addEventListener("click", refreshT1Paper);
+  $("t1p-filter").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-v]");
+    if (!btn) return;
+    state.t1p.filter = btn.dataset.v;
+    $("t1p-filter").querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
+    loadT1PaperTrades(true).catch((e) => toast(e.message, true));
+  });
+  $("t1p-more").addEventListener("click", () => loadT1PaperTrades(false).catch((e) => toast(e.message, true)));
   $("pb-more").addEventListener("click", () => loadCandidates(false).catch((e) => toast(e.message, true)));
   await loadAll();
   connectWs();

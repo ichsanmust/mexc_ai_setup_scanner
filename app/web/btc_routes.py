@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..core import btc_playbooks as bp
+from ..core import btc_t1_paper as t1p
 from ..core.btc_journal import list_replay_runs, live_summary, query_candidates, run_playbook_cycle
 
 from ..core.btc_regime import (
@@ -131,6 +132,49 @@ def set_playbook_settings(body: PlaybookSettingsBody, db: Session = Depends(get_
                           description="BTC Desk B2: catat kandidat playbook P1-P3 tiap candle 5m ke jurnal (tanpa order, tanpa AI)"))
     db.commit()
     return {"enabled": body.enabled}
+
+
+# ---------------------------------------------------------------------------
+# Paper forward T1 / T1+ADX (§7.8)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/t1-paper/summary")
+def get_t1_paper_summary(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Statistik, posisi terbuka, order stop terpasang & equity virtual kedua varian paper T1."""
+    return t1p.paper_summary(db)
+
+
+@router.get("/t1-paper/trades")
+def get_t1_paper_trades(
+    variant: str | None = Query(None, pattern="^(T1|T1A)$"),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return t1p.list_trades(db, variant=variant, limit=limit, offset=offset)
+
+
+class T1PaperSettingsBody(BaseModel):
+    enabled: bool
+
+
+@router.post("/t1-paper/settings")
+def set_t1_paper_settings(body: T1PaperSettingsBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Nyalakan/matikan loop paper T1 (tanpa order; tidak memengaruhi scanner alt, automation, maupun LIVE)."""
+    t1p.set_enabled(db, body.enabled)
+    return {"enabled": body.enabled}
+
+
+@router.post("/t1-paper/refresh")
+async def refresh_t1_paper(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Jalankan satu siklus paper T1 sekarang."""
+    try:
+        res = await t1p.run_paper_cycle(db, resolve_runtime_settings(db))
+    except Exception as exc:
+        log.warning("Manual BTC T1 paper cycle failed: %s", exc)
+        raise HTTPException(status_code=502, detail=f"Gagal memproses paper T1: {exc}") from exc
+    return {k: res[k] for k in ("new", "closed", "parity_issues")}
 
 
 @router.post("/playbooks/refresh")

@@ -377,6 +377,8 @@ async def run_playbook_cycle(db: Session, rt_cfg: dict[str, Any], params: Option
         (r.payload or {}).get("state") or {}
         for r in db.query(BtcPlaybookCandidate).filter(BtcPlaybookCandidate.source == "LIVE", BtcPlaybookCandidate.status.in_(ACTIVE_STATUSES)).all()
     ]
+    if not bp.LIVE_PLAYBOOKS and not open_states:
+        return {"closed": [], "new": [], "regime": None, "skipped": "tidak ada playbook live aktif"}
     since = min((int(s.get("last_bar_ts") or 0) for s in open_states if s.get("last_bar_ts")), default=None)
     candles = await _fetch_live(rt_cfg, since)
     regime, history = _live_regime(db, now)

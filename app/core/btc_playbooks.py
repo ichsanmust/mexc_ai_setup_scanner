@@ -39,8 +39,9 @@ PLAYBOOK_STATUS: dict[str, dict[str, str]] = {
     "P3": {"status": "GAGAL", "note": "In-sample PF 1.42 tapi paruh Mei–Agu PF 0.89."},
 }
 
-# Playbook yang dijalankan loop live. P1 diparkir setelah desain ulang tetap gagal in-sample.
-LIVE_PLAYBOOKS: tuple[str, ...] = ("P2", "P3")
+# Playbook yang dijalankan loop live. Semua dimatikan: P1–P3 gagal (P2 gagal OOS, validasi Binance 2020–2025 PF < 1).
+# Penerusnya adalah paper forward T1 (app/core/btc_t1_paper.py).
+LIVE_PLAYBOOKS: tuple[str, ...] = ()
 
 STEP_5M = 300
 STEP_15M = 900

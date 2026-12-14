@@ -398,6 +398,40 @@ Bila lebih dari satu filter lolos, dipilih yang paling sederhana. Perintah: `scr
 - ADX paling dekat lolos (PF 1.34, DD dan streak lebih baik, total R lebih tinggi), tetapi gagal di syarat utama: hanya 4 dari 7 tahun yang membaik.
 - Karena semua data historis sudah terpakai, ADX tidak boleh "diloloskan" sekarang. Bila ingin dikejar, ADX hanya boleh dicatat **berdampingan dengan T1 di paper forward** sebagai pembanding.
 
+### 7.8 Paper forward T1 dan T1 + ADX (2026-12-14, lokal; branch `btc_desk_t1_paper`)
+
+**Tujuan:** mengumpulkan data baru yang belum pernah dilihat. Dua varian dicatat bersamaan dari data yang sama:
+- **T1:** tanpa filter.
+- **T1A:** dengan ADX14 4h ≥ 20.
+
+Parameter keduanya terkunci: kanal 55 candle 4h, SL 2 × ATR14, TP 5R, maks 168 jam. Tanpa order nyata, tanpa AI, tanpa Telegram.
+
+**Cara kerja (`app/core/btc_t1_paper.py`):**
+- Loop `_btc_t1_paper_loop` berjalan setiap candle 5m tutup + 25 detik. Hanya aktif bila scheduler aktif dan setting `btc_t1_paper_enabled` bernilai true (default true).
+- Tanggal mulai dikunci satu kali saat siklus pertama (`btc_t1_paper_start_ts`, dibulatkan ke close 5m). Order pertama baru dipasang di close candle 4h berikutnya.
+- Data MEXC disimpan di cache memori dan diambil bertahap:
+  - candle 5m sejak tanggal mulai;
+  - 300 candle 4h untuk pemanasan kanal, ATR, dan ADX;
+  - riwayat funding `/funding_rate/history`.
+- Setiap siklus memutar ulang **`btc_breakout.run_breakout` yang sama dengan backtest**, dari tanggal mulai sampai data terakhir. Opsi `state` mengembalikan posisi terbuka dan order stop yang sedang terpasang.
+- Hasil di-upsert ke `btc_playbook_candidates` dengan `source = PAPER`, `playbook = T1/T1A`, dan `dedupe_key = varian:filled_ts:sisi`. Tidak ada migrasi baru.
+- Trade yang sudah CLOSED tidak pernah ditimpa. Bila hasil ulang berbeda, selisihnya dicatat sebagai masalah paritas dan muncul di UI serta log. Posisi OPEN yang hilang dari hasil ulang ditandai VOID.
+- Modal virtual 1.000 USDT per varian, risiko 1% per trade, majemuk (`btc_t1_paper_capital` / `btc_t1_paper_risk_pct`).
+- API: `/api/btc/t1-paper/{summary,trades,settings,refresh}`. Bagian "Paper T1 · Breakout 4h" di `/btc`.
+- Detektor live B2 dimatikan (`LIVE_PLAYBOOKS = ()`). Loop B2 tidak lagi mengambil data selama tidak ada kandidat yang terbuka. Bagian B2 di `/btc` menjadi arsip riset.
+
+**Paritas yang sudah diverifikasi:**
+- Data live MEXC 2026-10-01 → 2026-12-14 dibandingkan dengan backtest di atas cache riset MEXC. Kedua varian menghasilkan 11 trade dengan waktu isi, arah, entry, hasil, dan R kotor yang identik.
+- Selisih R bersih hanya dari funding (±0.003R total), karena backtest riset memakai funding Binance dan paper memakai funding MEXC.
+- Simulasi lengkap butuh ±0,04 detik per siklus. Pengambilan bertahap butuh ±0,6 detik.
+
+**Kriteria evaluasi** (ditetapkan sebelum data terkumpul):
+- Tiga bulan pertama hanya untuk cek paritas dan teknis. Frekuensi ±4–5 trade per bulan terlalu sedikit untuk menilai edge.
+- Penilaian dilakukan setelah tiap varian punya ≥ 30 trade (±6–7 bulan). Kandidat untuk B3 (eksekusi): PF ≥ 1.1 **dan** rata-rata R > 0. Pemenangnya ditentukan lewat perbandingan T1 vs T1A.
+- Pembanding dari backtest 2020-08 → 2026:
+  - T1: avg R +0.165, PF 1.24, maks DD −17.1R, ±4.6 trade/bulan.
+  - T1A: avg R +0.221, PF 1.34, maks DD −15.3R, ±3.9 trade/bulan.
+
 ## 8. Deploy
 
 - Dikembangkan di lokal; VPS dan epoch alt tetap berjalan.
