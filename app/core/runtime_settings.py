@@ -53,6 +53,7 @@ RUNTIME_SETTING_KEYS = [
     "btc_alignment_mode",
     "btc_alignment_neutral_min_confidence",
     "btc_filter_source",
+    "btc_playbook_detector_enabled",
     "tp_max_rr",
     "auto_pair_min_volume",
     "auto_use_ai_ranking",
@@ -460,6 +461,9 @@ def _resolve_base_runtime_settings(db: Optional[Session] = None) -> dict[str, An
         ),
         "btc_alignment_mode": _parse_btc_alignment_mode(rows.get("btc_alignment_mode"), settings.btc_alignment_mode),
         "btc_filter_source": _parse_btc_filter_source(rows.get("btc_filter_source"), settings.btc_filter_source),
+        "btc_playbook_detector_enabled": _parse_bool(
+            rows.get("btc_playbook_detector_enabled"), settings.btc_playbook_detector_enabled
+        ),
         "btc_alignment_neutral_min_confidence": _parse_int(
             rows.get("btc_alignment_neutral_min_confidence"),
             settings.btc_alignment_neutral_min_confidence,

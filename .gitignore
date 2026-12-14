@@ -29,3 +29,6 @@ logs/
 # Backup files
 *.bak
 backups/
+
+# BTC Desk replay cache (kline MEXC)
+data/btc_klines/

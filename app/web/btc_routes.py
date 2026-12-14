@@ -1,4 +1,4 @@
-"""BTC Desk API (tahap B1): snapshot Regime Engine, riwayat regime, dan perbandingan Gerbang Regime bayangan."""
+"""BTC Desk API: snapshot Regime Engine, riwayat regime, Gerbang Regime bayangan (B1) dan jurnal playbook (B2)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,11 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
+
+from ..core import btc_playbooks as bp
+from ..core.btc_journal import list_replay_runs, live_summary, query_candidates, run_playbook_cycle
 
 from ..core.btc_regime import (
     REGIME_FRESH_MAX_MINUTES,
@@ -19,6 +23,7 @@ from ..core.btc_regime import (
 )
 from ..core.runtime_settings import resolve_runtime_settings
 from ..database import get_db
+from ..models import AppSetting
 
 log = logging.getLogger(__name__)
 
@@ -75,3 +80,65 @@ def get_gate_shadow(
     summary = gate_shadow_summary(db, hours=hours, limit=limit)
     summary["settings"] = _gate_settings(resolve_runtime_settings(db))
     return summary
+
+
+# ---------------------------------------------------------------------------
+# B2: Detektor Playbook (mode sinyal)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/playbooks/summary")
+def get_playbook_summary(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Statistik jurnal LIVE + daftar run replay (in-sample / out-of-sample) beserta ringkasannya."""
+    rt_cfg = resolve_runtime_settings(db)
+    return {
+        "enabled": bool(rt_cfg.get("btc_playbook_detector_enabled", True)),
+        "playbooks": bp.PLAYBOOKS,
+        "param_version": bp.param_version(bp.DEFAULT_PARAMS),
+        "playbook_status": bp.PLAYBOOK_STATUS,
+        "live": live_summary(db),
+        "replay_runs": list_replay_runs(db),
+    }
+
+
+@router.get("/playbooks/candidates")
+def get_playbook_candidates(
+    source: str = Query("LIVE", pattern="^(LIVE|REPLAY)$"),
+    run_id: int | None = Query(None, ge=1),
+    playbook: str | None = Query(None, pattern="^P[1-3]$"),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if source == "REPLAY" and run_id is None:
+        raise HTTPException(status_code=422, detail="run_id wajib untuk source REPLAY")
+    return query_candidates(db, source=source, run_id=run_id, playbook=playbook, limit=limit, offset=offset)
+
+
+class PlaybookSettingsBody(BaseModel):
+    enabled: bool
+
+
+@router.post("/playbooks/settings")
+def set_playbook_settings(body: PlaybookSettingsBody, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Nyalakan/matikan loop detektor playbook (tidak memengaruhi scanner alt maupun automation)."""
+    row = db.query(AppSetting).filter(AppSetting.key == "btc_playbook_detector_enabled").first()
+    value = "true" if body.enabled else "false"
+    if row:
+        row.value = value
+    else:
+        db.add(AppSetting(key="btc_playbook_detector_enabled", value=value,
+                          description="BTC Desk B2: catat kandidat playbook P1-P3 tiap candle 5m ke jurnal (tanpa order, tanpa AI)"))
+    db.commit()
+    return {"enabled": body.enabled}
+
+
+@router.post("/playbooks/refresh")
+async def refresh_playbooks(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Jalankan satu siklus detektor sekarang (lacak kandidat terbuka + cek kandidat baru)."""
+    try:
+        res = await run_playbook_cycle(db, resolve_runtime_settings(db))
+    except Exception as exc:
+        log.warning("Manual BTC playbook cycle failed: %s", exc)
+        raise HTTPException(status_code=502, detail=f"Gagal mengambil data BTC dari MEXC: {exc}") from exc
+    return res

@@ -99,6 +99,23 @@
     .bd-side-LONG { color: var(--ui-ok-fg); font-weight: 650; }
     .bd-side-SHORT { color: var(--ui-err-fg); font-weight: 650; }
 
+    /* ---------- playbook (B2) ---------- */
+    .pb-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ui-gap); margin-bottom: 12px; }
+    .pb-card { padding: 12px; border-radius: var(--ui-r-sm); background: var(--ui-surface-2); border: 1px solid var(--ui-border); min-width: 0; }
+    .pb-card-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+    .pb-card-title { font-size: var(--ui-fs-md); font-weight: 650; margin-right: auto; }
+    .pb-card-note { font-size: var(--ui-fs-xs); color: var(--ui-muted); line-height: 1.45; margin-top: 8px; }
+    .pb-metrics { width: 100%; border-collapse: collapse; font-size: var(--ui-fs-sm); font-variant-numeric: tabular-nums; }
+    .pb-metrics th { font-size: var(--ui-fs-xs); font-weight: 600; color: var(--ui-muted); text-align: right; padding: 3px 4px; white-space: nowrap; }
+    .pb-metrics th:first-child, .pb-metrics td:first-child { text-align: left; color: var(--ui-muted); font-size: var(--ui-fs-xs); }
+    .pb-metrics td { text-align: right; padding: 3px 4px; border-top: 1px solid var(--ui-border); white-space: nowrap; }
+    .pb-pos { color: var(--ui-ok-fg); font-weight: 600; }
+    .pb-neg { color: var(--ui-err-fg); font-weight: 600; }
+    .pb-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    .pb-toolbar select { min-height: 34px; }
+    .pb-more { display: flex; justify-content: center; margin-top: 10px; }
+    .pb-agg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+
     .bd-toast { position: fixed; right: 20px; bottom: max(20px, env(safe-area-inset-bottom)); max-width: min(420px, calc(100vw - 24px)); padding: 10px 14px; border-radius: var(--ui-r-md); background: var(--ui-text); color: var(--ui-bg); font: 600 var(--ui-fs-md) / 1.4 var(--ui-font); box-shadow: var(--ui-shadow-lg); z-index: 300; opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
     .bd-toast.show { opacity: 1; }
     .bd-toast.error { background: var(--ui-err); color: #fff; }
@@ -114,6 +131,8 @@
       .bd-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
       .bd-subtitle { display: none; }
       .bd-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .pb-cards { grid-template-columns: 1fr 1fr; }
+      .pb-cards > :last-child { grid-column: 1 / -1; }
     }
     /* ---------- HP (iPhone 15 Pro 393px) ---------- */
     @media (max-width: 760px) {
@@ -129,6 +148,9 @@
       .bd-style-sum { grid-column: 1 / -1; }
       .bd-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .bd-kpis > :first-child { grid-column: 1 / -1; }
+      .pb-cards { grid-template-columns: 1fr; }
+      .pb-agg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .pb-toolbar > * { flex: 1 1 auto; }
       .bd-table thead { display: none; }
       .bd-table, .bd-table tbody, .bd-table tr, .bd-table td { display: block; width: 100%; }
       .bd-table tr { padding: 8px 10px; border-bottom: 1px solid var(--ui-border); }
@@ -161,7 +183,7 @@
             <span class="bd-logo"><svg class="ui-icon" aria-hidden="true"><use href="#i-btc"/></svg></span>
             <div>
               <div class="bd-title">BTC Desk</div>
-              <div class="bd-subtitle">Tahap B1 · Regime Engine (baca saja)</div>
+              <div class="bd-subtitle">B1 Regime Engine · B2 Playbook (sinyal saja)</div>
             </div>
           </div>
           <nav class="ui-seg bd-modnav" aria-label="Modul">
@@ -230,6 +252,35 @@
         <div class="bd-legend" id="bd-legend"></div>
       </section>
 
+      <!-- Playbook B2 -->
+      <section class="ui-card bd-card" aria-labelledby="pb-title">
+        <div class="bd-card-head">
+          <h2 class="bd-card-title" id="pb-title">Playbook BTC (sinyal saja)</h2>
+          <span class="ui-chip" id="pb-pv-chip" title="Versi parameter detektor yang dipakai loop live">-</span>
+          <button type="button" class="ui-btn" id="pb-toggle" title="Nyalakan/matikan detektor live">-</button>
+        </div>
+        <p class="bd-note" style="margin-bottom: 12px;">Detektor deterministik P1–P3 memasang order limit <em>di atas kertas</em> tiap candle 5m, lalu melacaknya sampai terisi dan TP/SL/batas waktu (atau tidak terisi). <strong>Tanpa order nyata, tanpa AI.</strong> R sudah dipotong fee + slippage (sama dengan paper broker). Replay: in-sample untuk menyetel parameter, out-of-sample hanya diuji sekali.</p>
+        <div class="pb-cards" id="pb-cards"><div class="bd-empty">Memuat…</div></div>
+        <div class="pb-agg" id="pb-agg"></div>
+        <div class="pb-toolbar">
+          <select class="ui-select" id="pb-source" aria-label="Sumber kandidat"></select>
+          <div class="ui-seg" role="tablist" aria-label="Filter playbook" id="pb-filter">
+            <button type="button" role="tab" data-pb="" aria-selected="true">Semua</button>
+            <button type="button" role="tab" data-pb="P1" aria-selected="false">P1</button>
+            <button type="button" role="tab" data-pb="P2" aria-selected="false">P2</button>
+            <button type="button" role="tab" data-pb="P3" aria-selected="false">P3</button>
+          </div>
+          <span class="ui-muted" style="font-size: var(--ui-fs-xs);" id="pb-count">-</span>
+        </div>
+        <div class="bd-table-wrap">
+          <table class="bd-table">
+            <thead><tr><th>Waktu</th><th>Playbook</th><th>Arah</th><th>Regime</th><th>Entry</th><th>SL</th><th>Target</th><th>Hasil</th><th>R</th></tr></thead>
+            <tbody id="pb-body"><tr><td colspan="9" class="bd-empty">Memuat…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="pb-more"><button type="button" class="ui-btn hidden" id="pb-more">Muat lagi</button></div>
+      </section>
+
       <!-- Gerbang alt bayangan -->
       <section class="ui-card bd-card" aria-labelledby="bd-gate-title">
         <div class="bd-card-head">
@@ -259,6 +310,6 @@
   </div>
 
   <div id="bd-toast" class="bd-toast" role="status" aria-live="polite"></div>
-  <script src="/static/btc.js?v=20261214a"></script>
+  <script src="/static/btc.js?v=20261214c"></script>
 </body>
 </html>

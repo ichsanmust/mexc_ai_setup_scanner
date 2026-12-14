@@ -665,6 +665,63 @@ class BtcRegimeSnapshot(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
 
+class BtcReplayRun(Base):
+    """BTC Desk B2: satu run replay historis Detektor Playbook (in-sample atau out-of-sample)."""
+
+    __tablename__ = "btc_replay_runs"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    sample: Mapped[str] = mapped_column(String(8), nullable=False, index=True)  # IN | OUT
+    period_start: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    period_end: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    param_version: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    params: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    summary: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    candidate_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    notes: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class BtcPlaybookCandidate(Base):
+    """BTC Desk B2: kandidat Detektor Playbook (P1–P3) dan hasilnya di atas kertas. Tanpa order, tanpa AI."""
+
+    __tablename__ = "btc_playbook_candidates"
+    __table_args__ = (
+        UniqueConstraint("source", "replay_run_id", "dedupe_key", name="uq_btc_playbook_candidates_dedupe"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    source: Mapped[str] = mapped_column(String(8), nullable=False, index=True)  # LIVE | REPLAY
+    replay_run_id: Mapped[int | None] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), nullable=True, index=True)
+    sample: Mapped[str] = mapped_column(String(8), nullable=False)  # LIVE | IN | OUT
+    param_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    playbook: Mapped[str] = mapped_column(String(4), nullable=False, index=True)  # P1 | P2 | P3
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    detected_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    regime: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    session_key: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    level_key: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    dedupe_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    entry: Mapped[Decimal] = mapped_column(Numeric(20, 2), nullable=False)
+    sl: Mapped[Decimal] = mapped_column(Numeric(20, 2), nullable=False)
+    tp1: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
+    tp2: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
+    sl_pct: Mapped[Decimal | None] = mapped_column(Numeric(8, 3), nullable=True)
+    rr_planned: Mapped[Decimal | None] = mapped_column(Numeric(8, 2), nullable=True)
+    status: Mapped[str] = mapped_column(String(8), default="PENDING", nullable=False, index=True)  # PENDING | OPEN | CLOSED | NO_FILL
+    outcome: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    exit_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
+    exit_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    r_net: Mapped[Decimal | None] = mapped_column(Numeric(8, 3), nullable=True)
+    mfe_r: Mapped[Decimal | None] = mapped_column(Numeric(8, 3), nullable=True)
+    mae_r: Mapped[Decimal | None] = mapped_column(Numeric(8, 3), nullable=True)
+    bars_held: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # kandidat lengkap + state pelacak (LIVE)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+
 class BtcGateShadowLog(Base):
     """Perbandingan filter BTC lama (F4/F6) vs Gerbang Regime BTC per setup alt LONG/SHORT (mode bayangan)."""
 

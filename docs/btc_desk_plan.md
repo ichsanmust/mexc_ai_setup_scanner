@@ -1,6 +1,6 @@
 # BTC Desk — Rencana Desain (Draft)
 
-> Status: **B1 selesai di kode (2026-12-13, belum di-deploy)**; B2–B4 belum dikerjakan. Ringkasan implementasi B1 di bagian 7.1.
+> Status: **B1 live di VPS sejak 2026-12-14**. **B2 selesai di kode lokal (2026-12-14, belum di-deploy)**, sudah didesain ulang sekali (entry limit + SL berbasis ATR 1h). Replay in-sample: **tidak ada yang lolos**: P1 diparkir, P3 gagal di paruh Mei–Agu, dan P2 lolos in-sample tetapi gagal out-of-sample (PF 0.65) (lihat 7.2 dan 7.3). B3–B4 belum dikerjakan. Ringkasan implementasi B1 di bagian 7.1.
 > Basis: arsitektur yang ada di [HANDOVER.md](HANDOVER.md) dan [ai_automation_implementation_plan.md](ai_automation_implementation_plan.md).
 > Tidak mengubah apa pun di LIVE (Phase 6 tetap terkunci) dan tidak me-reset epoch paper alt yang berjalan sejak 2026-12-13.
 
@@ -183,7 +183,7 @@ Catatan: open interest BTC sudah tersedia dari field `holdVol` ticker publik MEX
 | Tahap | Isi | Trading? | Selesai jika |
 |---|---|---|---|
 | **B1** Regime Engine + `/btc` read-only | Perluas `market_mover.py` (SQUEEZE, SEPI, sesi, level, persentil vol, OI); snapshot; halaman `/btc`; filter alt membaca snapshot yang sama | Tidak | Snapshot stabil 1 minggu di VPS, unit test regime & level |
-| **B2** Detektor mode sinyal | P1–P3 mencatat kandidat ke jurnal tanpa order; replay data 1m dengan pemisahan in-sample / out-of-sample | Tidak | Frekuensi & kualitas kandidat masuk akal; tidak ada parameter yang hanya bagus di in-sample |
+| **B2** Detektor mode sinyal | P1–P3 mencatat kandidat ke jurnal tanpa order; replay data 5m (1m MEXC hanya tersedia ±30 hari) dengan pemisahan in-sample / out-of-sample | Tidak | Frekuensi & kualitas kandidat masuk akal; tidak ada parameter yang hanya bagus di in-sample |
 | **B3** AI Judge + paper lane BTC | Judge, state machine, rem, manajemen posisi, lane & epoch BTC, metrik | Paper | Berjalan 24/7 tanpa error; biaya LLM sesuai target |
 | **B4** Evaluasi | Go/No-Go per playbook, counterfactual AI | Paper | ≥ 30 trade per playbook dievaluasi |
 
@@ -197,6 +197,76 @@ Live untuk BTC Desk **tidak** dibahas sebelum B4 lolos dan Phase 6 sendiri sudah
 - Gerbang Regime memakai bucket strategi TREND / BREAKOUT / SCALP / CONTRARIAN dan setting `btc_alignment_mode` + `btc_alignment_neutral_min_confidence` yang sudah ada. Snapshot basi (> 40 menit) → validator kembali ke filter lama.
 - Setting `btc_filter_source` (LEGACY default / REGIME) ada di Settings Scanner → "Sumber Filter BTC".
 - Belum di B1 (ditunda): Mode Market Sepi otomatis dari regime SEPI, penggabungan setting ambang BTC Shock, panel Market Mover penuh digantikan. Semuanya menunggu data bayangan.
+
+### 7.2 Implementasi B2 (2026-12-14, lokal)
+
+**Kode**
+- `app/core/btc_playbooks.py`: detektor murni P1–P3, pelacak kandidat per candle 5m (`advance_candidate`), statistik (`summarize`, simulasi rem B3 `apply_b3_brakes`), mesin replay (`run_replay`). Fungsi yang sama dipakai live dan replay; ada test paritas.
+- `app/core/btc_journal.py`: tabel `btc_playbook_candidates` (LIVE/REPLAY) dan `btc_replay_runs`, siklus live `run_playbook_cycle`.
+- Loop `_btc_playbook_loop` di `dashboard.py`: tiap candle 5m ditutup +20 detik (setelah snapshot regime 15m), hanya bila scheduler aktif dan setting `btc_playbook_detector_enabled` (default true). Tanpa order, AI, atau Telegram.
+- Skrip `scripts/replay_btc_playbooks.py` (`fetch` → `regime` → `run`/`grid`), cache di `data/btc_klines/` (gitignored).
+- API `GET /api/btc/playbooks/summary`, `GET /api/btc/playbooks/candidates`, `POST /api/btc/playbooks/settings`, `POST /api/btc/playbooks/refresh`; bagian "Playbook BTC" di `/btc`.
+- Migrasi `update_database/20261214_btc_desk_playbook_journal.sql`, test `tests/test_btc_playbooks.py`.
+
+**Aturan versi pertama** (`pv-1a903a18`; digantikan desain ulang di 7.3)
+- Umum: detektor diam saat SHOCK/UNKNOWN atau snapshot > 40 menit; SL 0.15–1.5% dari entry; satu kandidat terbuka per playbook. Biaya = paper broker (entry & keluar SL/trailing/waktu: taker 0.02% + slippage 0.03%; keluar TP: maker 0%). SL dan target di candle 5m yang sama → SL dulu.
+- P1: pemicu candle 15m. Sweep PDL/PDH, high/low sesi lalu, atau open mingguan sedalam 0.05–1.0 ATR15 dalam 6 candle, reclaim di candle terakhir, volume ≥ 2× SMA20. SL = ujung wick ± 0.5 ATR. TP1 = 1R (tutup 50%, SL ke BE), TP2 = sisi seberang range (≥ 2R). Batas 8 jam. Regime RANGE/SEPI/MIXED; saat TREND hanya searah di PDH/PDL/open mingguan.
+- P2: TREND_UP/DOWN, `htf_bias` tidak berlawanan, EMA20 1h vs EMA50 1h searah. Pullback dalam 4 candle 15m ke EMA20 1h ± 0.25 ATR1h atau VWAP ± 0.1%, candle pembalik 15m (tembus high/low sebelumnya). SL = swing 6 candle ± 0.2 ATR15, minimal 0.45%. Level kunci berlawanan ≥ 1.5R. TP 2R; di +1.5R SL dikunci +0.5R lalu trailing 3 candle 15m. Batas 12 jam.
+- P3: box 16 candle 15m ≤ 3.5 ATR, SQUEEZE dalam 4 jam sebelum breakout, close 15m tembus box ± 0.1 ATR, volume ≥ 2×, body ≥ 50%. Retest 5m ke tepi box dalam 2 jam, batal jika close 15m kembali ke tengah box. SL = tengah box. BE di +1R, chandelier 2 ATR di +2R, batas 8R / 24 jam.
+
+**Replay**
+- Data MEXC (`contract.mexc.fm`): 5m/15m mulai 18 Des 2025. In-sample 2026-01-01 → 2026-09-01 (243 hari), out-of-sample 2026-09-01 → 2026-12-14.
+- Snapshot regime B1 dihitung ulang tiap close 15m. SHOCK direkonstruksi dari detektor BTC Radar (ambang 1.5%, TTL 45 menit) pada close 15m. Sebaran in+out: TREND_DOWN 22%, SHOCK 19%, TREND_UP 18%, SQUEEZE 17%, RANGE 10%, SEPI 8%, MIXED 6%.
+- Grid ditetapkan sebelum melihat hasil, hanya di in-sample: P1 24 kombinasi, P2 18, P3 18.
+
+**Hasil in-sample (parameter terbaik)**
+
+| Playbook | n | /hari | WR | avg R | PF | maks DD | Catatan |
+|---|---|---|---|---|---|---|---|
+| P1 | 35 | 0.14 | 54% | −0.21 | 0.66 | −7.5R | semua 24 kombinasi negatif |
+| P2 | 105 | 0.43 | 47% | −0.01 | 0.99 | −9.5R | membaik seiring SL minimum dilebarkan; SHORT +0.20R vs LONG −0.24R |
+| P3 | 43 | 0.18 | 30% | +0.13 | 1.21 | −8.0R | puncak terisolasi: tetangga grid PF < 1.0; Feb menyumbang 108% total R |
+| Gabungan + rem B3 | 174 | 0.72 | 44% | +0.01 | 1.01 | −15.1R | |
+
+**Status B2: belum lolos.** Tidak ada playbook yang memenuhi kriteria in-sample (PF ≥ 1.2, expectancy ≥ +0.10R, ketahanan tetangga, tidak bergantung satu bulan). Out-of-sample **belum dijalankan** supaya tetap bersih untuk desain berikutnya. Loop live tetap mencatat ketiga playbook sebagai data forward. `PLAYBOOK_STATUS` di kode memberi tahu UI/B3 statusnya.
+
+Temuan utama: biaya round-trip ±0.10% setara ±0.4R pada SL BTC 0.25%, sehingga setup ber-SL sempit hampir pasti kalah. SL minimum yang lebih lebar konsisten membaik di P2 maupun P3.
+
+### 7.3 Desain ulang B2 (2026-12-14, lokal)
+
+Alasan: R kotor P2 (+0.13R, PF 1.25) dan P3 (+0.39R, PF 1.83) positif, tetapi habis dimakan biaya entry market dan SL sempit.
+
+**Perubahan**
+- Semua kandidat menjadi **order limit di atas kertas**: status `PENDING` → terisi (`OPEN`) hanya bila candle 5m **menembus** harga limit → `CLOSED`; atau `NO_FILL` bila kedaluwarsa (`EXPIRED`) atau harga lari ke target sebelum retest (`TARGET_FIRST`).
+  - Di candle pengisian hanya SL yang diperiksa (konservatif).
+  - Batas waktu dihitung sejak terisi.
+  - Biaya: entry limit dan TP kena maker 0%; keluar lewat SL/trailing/waktu kena taker 0.02% + slippage 0.03%.
+- **SL minimal k × ATR 1h.** SL struktur yang lebih sempit dilebarkan, bukan kandidatnya dibuang. Batas SL maksimal 2.0%.
+- **Harga limit:**
+  - P1: di level yang di-reclaim, berlaku 1 jam.
+  - P2: di 50% badan candle pemicu, berlaku 1 jam.
+  - P3: di tepi box + 0.1 ATR15, dipasang saat candle breakout 15m ditutup, berlaku 2 jam. Pemicu retest 5m dan pembatalan "kembali ke tengah box" dihapus karena limit di tepi box sudah mewakilinya.
+- **P1 diparkir:** `LIVE_PLAYBOOKS = ("P2", "P3")`, sehingga loop live tidak lagi mencatat P1.
+- **Disiplin penyetelan:** grid ditetapkan sebelum hasil dilihat; in-sample dibelah dua (A: Jan–Apr, B: Mei–Agu) dan keduanya wajib PF > 1.0; PF tetangga grid minimal 1.0; tingkat order terisi ≥ 40%.
+
+**Hasil in-sample** (`pv-5ed6462b`, replay run #2 di DB lokal)
+
+| Playbook | Varian | Trade | Terisi | /hari | WR | avg R | PF | PF paruh A / B | PF tetangga min | maks DD | bulan terbesar |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| P1 | k 1.0 (satu varian) | 31 | 76% | 0.13 | 52% | −0.16 | 0.72 | 0.80 / 0.60 | – | −6.1R | – |
+| P2 | k 1.5, htf tidak berlawanan, TP 2.5R | 43 | 72% | 0.18 | 49% | +0.28 | 1.57 | 1.92 / 1.15 | 1.18 | −2.8R | Jan 71% |
+| P3 | k 1.5, squeeze dari regime, box ≤ 3.5 ATR | 43 | 70% | 0.18 | 37% | +0.23 | 1.42 | 2.04 / 0.89 | 0.90 | −5.3R | 56% |
+
+Grid P2 dan P3 masing-masing 12 kombinasi. Pola yang konsisten: k = 0.75 rugi di semua kombinasi, k = 1.0 sekitar impas, k = 1.5 terbaik. Karena k = 1.5 berada di **ujung grid**, kemungkinan ada nilai lebih tinggi yang lebih baik, tetapi grid sengaja tidak diperluas.
+
+**Status: belum lolos.**
+- **P2** memenuhi PF, expectancy, kedua paruh, tetangga, dan tingkat terisi, tetapi **gagal** di dua kriteria: Januari menyumbang 71% total R (batas 50%) dan frekuensi 0.18/hari (batas 0.2). Tanpa Januari, P2 hanya ±+0.1R/trade.
+- **P3** gagal di paruh B.
+- **P1** diparkir.
+
+**Out-of-sample P2** (atas keputusan user, dijalankan sekali; parameter tetap `pv-5ed6462b`, replay run #3): 25 trade, 83% order terisi, 0.24/hari, WR 44%, **avg −0.18R, PF 0.65**, total −4.6R, maks DD −7.0R, losing streak 7. Per bulan: Sep +1.2R, Okt −5.2R, Nov −0.6R. Kerugian datang dari SHORT di TREND_DOWN (19 trade, −0.35R); di in-sample sisi ini justru +0.44R. **P2 gagal.** Data OOS tidak dipakai untuk menyetel ulang, karena itu sama saja menjadikannya in-sample.
+
+**Kesimpulan B2:** tidak ada playbook yang lolos. Loop live tetap mencatat P2/P3 sebagai sinyal saja (data forward, tanpa efek ke trading). B3 (eksekusi) tidak boleh dimulai di atas playbook ini.
 
 ## 8. Deploy
 

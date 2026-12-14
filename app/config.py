@@ -160,6 +160,7 @@ class Settings(BaseSettings):
     btc_alignment_mode: str = "SOFT"
     btc_alignment_neutral_min_confidence: int = 85
     btc_filter_source: str = "LEGACY"  # LEGACY (F4/F6) | REGIME (Gerbang Regime BTC Desk)
+    btc_playbook_detector_enabled: bool = True  # BTC Desk B2: detektor playbook mode sinyal (tanpa order/AI)
     # Cap take-profit distance at max(strategy min_rr, tp_max_rr) R (0 = off). Far TPs rarely fill in replays.
     tp_max_rr: float = 2.0
 

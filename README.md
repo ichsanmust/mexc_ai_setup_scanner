@@ -587,6 +587,19 @@ Catatan: sampel ±1 minggu saat BTC bearish (belum ada sampel LONG saat BTC bull
 
 Temuan lain dari replay yang sama: confidence AI tidak berkorelasi dengan hasil (band 65 justru terbaik, jadi menaikkan `min_confidence` bukan solusi akurasi); `SWING_CONTRARIAN_SQUEEZE` 0 TP dari 11 trade terisi; mode `AI_EVENT_DRIVEN` 0 TP dari 17; detektor BTC Intraday Reversal **tidak** memprediksi arah BTC 1–4 jam berikutnya (±48% benar dalam replay 60 hari) — gunakan sebagai alarm risiko, bukan pemicu entry.
 
+### Replay BTC Desk Playbook (`scripts/replay_btc_playbooks.py`)
+
+BTC Desk tahap B2 (desain & hasil: `docs/btc_desk_plan.md` §7.2). Detektor P1–P3 di replay sama persis dengan loop live di `/btc` (mode sinyal, tanpa order/AI). In-sample 2026-01-01 → 2026-09-01 untuk menyetel, out-of-sample 2026-09-01 → 2026-12-14 hanya diuji sekali dengan parameter terkunci.
+
+```bash
+.venv/bin/python -m scripts.replay_btc_playbooks fetch --base-url https://contract.mexc.fm   # cache kline ke data/btc_klines/
+.venv/bin/python -m scripts.replay_btc_playbooks regime --workers 8                         # snapshot regime B1 historis (±7 menit)
+.venv/bin/python -m scripts.replay_btc_playbooks grid --playbook P2                         # grid in-sample (PF per paruh + tetangga)
+.venv/bin/python -m scripts.replay_btc_playbooks run --sample IN --save                      # simpan run ke DB (tampil di /btc)
+```
+
+Detektor memasang order limit di atas kertas (status menunggu isi / berjalan / selesai / tidak terisi) dengan SL minimal k × ATR 1h. Hasil in-sample desain ulang 2026-12-14: P2 PF 1.57 tetapi Januari menyumbang 71% total R, P3 gagal di paruh Mei–Agu, P1 diparkir. P2 kemudian gagal di out-of-sample (PF 0.65), sehingga tidak ada playbook yang lolos.
+
 ### Replay Manajemen Posisi (Invalidasi, BTC Reversal, SL→BEP) — data VPS 4–12 Des 2026
 
 Diukur dengan candle **MEXC** (`contract.mexc.fm`, dicek silang dengan Gate.io — selisih harga BTC median 0.006%) pada 114 setup terisi (TP dibatasi 2R) dan subset yang lolos Filter Searah BTC SOFT (57 trade, PF 1.64). Hanya kesimpulan yang sama di kedua sumber data yang dijadikan setting:

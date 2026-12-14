@@ -1,4 +1,4 @@
-/* BTC Desk — tahap B1 (Regime Engine, baca saja). Desain: docs/btc_desk_plan.md */
+/* BTC Desk — B1 Regime Engine (baca saja) + B2 Detektor Playbook (sinyal saja). Desain: docs/btc_desk_plan.md */
 "use strict";
 
 const AUTH_TOKEN_KEY = "mexc_auth_token";
@@ -26,6 +26,20 @@ const state = {
   gateHours: 24,
   ws: null,
   wsTimer: null,
+  pb: { summary: null, source: "LIVE", filter: "", items: [], total: 0, pageSize: 50 },
+};
+
+const PB_LABELS = { P1: "Sweep & Reclaim", P2: "Trend Pullback", P3: "Squeeze Breakout & Retest" };
+const PB_STATUS_CLS = { LOLOS: "is-ok", GAGAL: "is-err", EVALUASI: "is-info" };
+const OUTCOME_LABELS = {
+  TP: "TP",
+  SL: "SL",
+  BE: "BE",
+  TRAIL: "Trailing",
+  TIME: "Waktu habis",
+  TP1_BE: "TP1 → BE",
+  TP1_TRAIL: "TP1 → trailing",
+  TP1_SL: "TP1 → SL",
 };
 
 /* ---------- util ---------- */
@@ -319,6 +333,167 @@ function renderGate(g) {
     .join("");
 }
 
+/* ---------- render: playbook (B2) ---------- */
+function fmtR(v, digits = 2) {
+  if (v === null || v === undefined || isNaN(v)) return "-";
+  const n = Number(v);
+  return `<span class="${n > 0 ? "pb-pos" : n < 0 ? "pb-neg" : ""}">${n > 0 ? "+" : ""}${n.toFixed(digits).replace(".", ",")}R</span>`;
+}
+
+/** Run replay terbaru per sampel; utamakan yang memakai versi parameter live. */
+function pickRuns(summary) {
+  const runs = (summary && summary.replay_runs) || [];
+  const pv = summary && summary.param_version;
+  const pick = (sample) => runs.find((r) => r.sample === sample && r.param_version === pv) || runs.find((r) => r.sample === sample) || null;
+  return { IN: pick("IN"), OUT: pick("OUT") };
+}
+
+function metricCols(stat) {
+  if (!stat || !stat.signals) return ["-", "-", "-", "-", "-", "-", "-"];
+  if (!stat.n) return [fmtNum(0), stat.fill_rate == null ? "-" : `${fmtNum(stat.fill_rate, 0)}%`, "-", "-", "-", "-", "-"];
+  return [
+    fmtNum(stat.n),
+    stat.fill_rate == null ? "-" : `${fmtNum(stat.fill_rate, 0)}%`,
+    stat.per_day == null ? "-" : fmtNum(stat.per_day, 2),
+    stat.win_rate == null ? "-" : `${fmtNum(stat.win_rate, 0)}%`,
+    fmtR(stat.avg_r),
+    stat.pf == null ? "-" : fmtNum(stat.pf, 2),
+    fmtR(stat.max_dd_r, 1),
+  ];
+}
+
+function renderPlaybookCards() {
+  const sm = state.pb.summary;
+  if (!sm) return;
+  const runs = pickRuns(sm);
+  const cols = [
+    { key: "IN", label: "In-sample", stats: runs.IN && runs.IN.summary },
+    { key: "OUT", label: "Out-of-sample", stats: runs.OUT && runs.OUT.summary },
+    { key: "LIVE", label: "Live", stats: sm.live },
+  ];
+  const rows = ["Trade terisi", "Order terisi", "Per hari", "Win rate", "Rata-rata R", "PF", "Maks DD"];
+  $("pb-cards").innerHTML = Object.keys(PB_LABELS)
+    .map((pb) => {
+      const st = (sm.playbook_status || {})[pb] || {};
+      const vals = cols.map((c) => metricCols(c.stats && c.stats.playbooks && c.stats.playbooks[pb]));
+      const openLive = ((sm.live && sm.live.open) || []).filter((o) => o.playbook === pb).length;  // menunggu isi + berjalan
+      return `<div class="pb-card">
+        <div class="pb-card-head">
+          <span class="pb-card-title">${pb} · ${esc(PB_LABELS[pb])}</span>
+          ${chip(st.status || "EVALUASI", PB_STATUS_CLS[st.status] || "", st.note || "")}
+        </div>
+        <table class="pb-metrics">
+          <thead><tr><th></th>${cols.map((c) => `<th>${c.label}</th>`).join("")}</tr></thead>
+          <tbody>${rows.map((label, i) => `<tr><td>${label}</td>${vals.map((v) => `<td>${v[i]}</td>`).join("")}</tr>`).join("")}</tbody>
+        </table>
+        <div class="pb-card-note">${esc(st.note || "")}${openLive ? `${st.note ? " · " : ""}${openLive} kandidat live masih berjalan` : ""}</div>
+      </div>`;
+    })
+    .join("");
+
+  const agg = [];
+  for (const c of cols) {
+    const a = c.stats && c.stats.all;
+    const b = c.stats && c.stats.with_b3_brakes;
+    agg.push(`<div class="bd-stat"><div class="bd-stat-label">Gabungan · ${c.label}</div><div class="bd-stat-value">${a && a.n ? fmtR(a.avg_r) : "-"}</div><div class="bd-stat-sub">${a && a.n ? `${fmtNum(a.n)} kandidat · PF ${a.pf == null ? "-" : fmtNum(a.pf, 2)} · total ${fmtNum(a.total_r, 1)}R` : "belum ada data"}</div></div>`);
+    if (c.key === "OUT") {
+      agg.push(`<div class="bd-stat" title="Simulasi kasar rem B3: 1 posisi sekaligus, cooldown 45 menit setelah SL, stop harian −3R, maks 6/hari"><div class="bd-stat-label">OOS + rem B3</div><div class="bd-stat-value">${b && b.n ? fmtR(b.avg_r) : "-"}</div><div class="bd-stat-sub">${b && b.n ? `${fmtNum(b.n)} trade · PF ${b.pf == null ? "-" : fmtNum(b.pf, 2)} · DD ${fmtNum(b.max_dd_r, 1)}R` : "-"}</div></div>`);
+    }
+  }
+  $("pb-agg").innerHTML = agg.join("");
+
+  const pvChip = $("pb-pv-chip");
+  pvChip.className = "ui-chip is-info";
+  pvChip.innerHTML = `<span class="dot"></span>${esc(sm.param_version || "-")}`;
+  const tg = $("pb-toggle");
+  tg.textContent = sm.enabled ? "Detektor live: ON" : "Detektor live: OFF";
+  tg.classList.toggle("ui-btn-primary", !sm.enabled);
+
+  const sel = $("pb-source");
+  const opts = [`<option value="LIVE">Kandidat live</option>`];
+  for (const r of sm.replay_runs || []) {
+    opts.push(`<option value="run:${r.id}">Replay #${r.id} · ${r.sample === "IN" ? "in-sample" : "out-of-sample"} ${esc(r.period_start)}→${esc(r.period_end)} · ${esc(r.param_version)}</option>`);
+  }
+  sel.innerHTML = opts.join("");
+  if (![...sel.options].some((o) => o.value === state.pb.source)) state.pb.source = "LIVE";
+  sel.value = state.pb.source;
+}
+
+function renderCandidates() {
+  const body = $("pb-body");
+  const items = state.pb.items;
+  $("pb-count").textContent = `${fmtNum(items.length)} dari ${fmtNum(state.pb.total)} kandidat`;
+  $("pb-more").classList.toggle("hidden", items.length >= state.pb.total);
+  if (!items.length) {
+    body.innerHTML = `<tr><td colspan="9" class="bd-empty">${
+      state.pb.source === "LIVE" ? "Belum ada kandidat live. Detektor memeriksa tiap candle 5m ditutup." : "Run ini tidak punya kandidat untuk filter tersebut."
+    }</td></tr>`;
+    return;
+  }
+  body.innerHTML = items
+    .map((c) => {
+      const target = [c.tp1 != null ? `TP1 ${fmtNum(c.tp1, 1)}` : "", c.tp2 != null ? `${c.playbook === "P3" ? "Batas" : "TP"} ${fmtNum(c.tp2, 1)}` : ""].filter(Boolean).join("<br>");
+      let result;
+      if (c.status === "PENDING") result = chip("Menunggu isi", "is-quiet", "Order limit belum tersentuh harga");
+      else if (c.status === "OPEN") result = chip("Berjalan", "is-info");
+      else if (c.status === "NO_FILL") result = chip("Tidak terisi", "", "Limit kedaluwarsa atau harga lari ke target tanpa retest");
+      else result = chip(OUTCOME_LABELS[c.outcome] || c.outcome || "-", c.r_net > 0 ? "is-ok" : c.r_net < 0 ? "is-err" : "");
+      return `<tr>
+        <td data-label="Waktu" class="ui-num"><div>${fmtTime(parseUtc(c.detected_at), true)}</div></td>
+        <td data-label="Playbook"><div><strong>${esc(c.playbook)}</strong> ${esc(PB_LABELS[c.playbook] || "")}<div class="bd-reason">${esc(c.reason || "")}</div></div></td>
+        <td data-label="Arah"><div><span class="bd-side-${esc(c.side)}">${esc(c.side)}</span></div></td>
+        <td data-label="Regime"><div>${c.regime ? chip(regimeLabel(c.regime), `rg-${c.regime}`) : "-"}</div></td>
+        <td data-label="Entry" class="ui-num"><div>${fmtNum(c.entry, 1)}<div class="bd-reason">${c.entry_type === "LIMIT" ? "limit" : "market"}${c.filled_at ? ` · terisi ${fmtTime(parseUtc(c.filled_at), true)}` : ""}</div></div></td>
+        <td data-label="SL" class="ui-num"><div>${fmtNum(c.sl, 1)}<div class="bd-reason">${fmtPct(c.sl_pct, 2, false)}</div></div></td>
+        <td data-label="Target" class="ui-num"><div>${target || "-"}</div></td>
+        <td data-label="Hasil"><div>${result}${c.exit_at ? `<div class="bd-reason">${fmtTime(parseUtc(c.exit_at), true)}</div>` : ""}</div></td>
+        <td data-label="R" class="ui-num"><div>${c.status === "OPEN" ? `<span class="ui-muted">MFE ${fmtNum(c.mfe_r, 2)}</span>` : c.r_net == null ? "-" : fmtR(c.r_net)}</div></td>
+      </tr>`;
+    })
+    .join("");
+}
+
+async function loadCandidates(reset = true) {
+  const src = state.pb.source;
+  const offset = reset ? 0 : state.pb.items.length;
+  const q = new URLSearchParams({ limit: String(state.pb.pageSize), offset: String(offset) });
+  if (src.startsWith("run:")) {
+    q.set("source", "REPLAY");
+    q.set("run_id", src.slice(4));
+  } else q.set("source", "LIVE");
+  if (state.pb.filter) q.set("playbook", state.pb.filter);
+  const data = await api(`/api/btc/playbooks/candidates?${q}`);
+  state.pb.items = reset ? data.items : state.pb.items.concat(data.items);
+  state.pb.total = data.total;
+  renderCandidates();
+}
+
+async function loadPlaybooks() {
+  state.pb.summary = await api("/api/btc/playbooks/summary");
+  renderPlaybookCards();
+  await loadCandidates(true);
+}
+
+async function togglePlaybookDetector() {
+  const sm = state.pb.summary;
+  if (!sm) return;
+  const btn = $("pb-toggle");
+  btn.disabled = true;
+  try {
+    await api("/api/btc/playbooks/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: !sm.enabled }),
+    });
+    await loadPlaybooks();
+    toast(state.pb.summary.enabled ? "Detektor playbook live dinyalakan." : "Detektor playbook live dimatikan.");
+  } catch (e) {
+    toast(e.message || "Gagal mengubah setting detektor", true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 /* ---------- load ---------- */
 async function loadRegime() {
   const data = await api(`/api/btc/regime?hours=${state.histHours}`);
@@ -335,7 +510,7 @@ async function loadGate() {
 }
 
 async function loadAll() {
-  const results = await Promise.allSettled([loadRegime(), loadGate()]);
+  const results = await Promise.allSettled([loadRegime(), loadGate(), loadPlaybooks()]);
   const failed = results.find((r) => r.status === "rejected");
   if (failed) toast(failed.reason.message || "Gagal memuat data BTC Desk", true);
 }
@@ -379,6 +554,7 @@ function connectWs() {
       const msg = JSON.parse(ev.data);
       const type = msg.type || msg.event;
       if (type === "btc_regime_updated") loadRegime().catch(() => {});
+      else if (type === "btc_playbook_updated") loadPlaybooks().catch(() => {});
       else if (type === "config_updated") loadGate().catch(() => {});
       else if (type === "setups_updated") loadGate().catch(() => {});
     } catch (_e) {}
@@ -412,6 +588,19 @@ async function boot() {
   $("btn-bd-refresh").addEventListener("click", refreshNow);
   bindRange("bd-hist-range", "histHours", loadRegime);
   bindRange("bd-gate-range", "gateHours", loadGate);
+  $("pb-toggle").addEventListener("click", togglePlaybookDetector);
+  $("pb-source").addEventListener("change", (ev) => {
+    state.pb.source = ev.target.value;
+    loadCandidates(true).catch((e) => toast(e.message, true));
+  });
+  $("pb-filter").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-pb]");
+    if (!btn) return;
+    state.pb.filter = btn.dataset.pb;
+    $("pb-filter").querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
+    loadCandidates(true).catch((e) => toast(e.message, true));
+  });
+  $("pb-more").addEventListener("click", () => loadCandidates(false).catch((e) => toast(e.message, true)));
   await loadAll();
   connectWs();
   setInterval(renderFreshness, 30000);

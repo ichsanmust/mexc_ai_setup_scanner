@@ -39,6 +39,7 @@ from ..core.auth import (
     resolve_user_from_token,
 )
 from ..core.agent_activity import agent_hub, emit_agent_event, iso_in_seconds
+from ..core.btc_journal import run_playbook_cycle
 from ..core.btc_regime import prune_regime_snapshots, run_regime_cycle, seconds_until_next_close
 from ..core.event_radar import event_radar
 from ..core.invalidation_checker import check_setups_invalidation, evaluate_setup_invalidation_with_ai
@@ -540,6 +541,33 @@ async def _btc_regime_loop() -> None:
             last_shock_key = shock_key
             next_due_mono = time.monotonic() + 60.0
         await asyncio.sleep(30)
+
+
+async def _btc_playbook_loop() -> None:
+    """BTC Desk B2: detektor playbook P1-P3 tiap candle 5m ditutup (+20 detik, setelah snapshot regime 15m).
+
+    Mode sinyal saja: kandidat dicatat ke jurnal dan dilacak di atas kertas. Tanpa order, tanpa AI, tanpa Telegram.
+    """
+    await asyncio.sleep(45)
+    while True:
+        try:
+            db = SessionLocal()
+            try:
+                rt_cfg = resolve_runtime_settings(db)
+                if rt_cfg.get("btc_playbook_detector_enabled", True):
+                    res = await run_playbook_cycle(db, rt_cfg)
+                    if res.get("new") or res.get("closed"):
+                        await ws_manager.broadcast(
+                            "btc_playbook_updated",
+                            {"new": len(res.get("new") or []), "closed": len(res.get("closed") or [])},
+                        )
+            finally:
+                db.close()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("BTC playbook loop error: %s", exc)
+        await asyncio.sleep(seconds_until_next_close(utcnow(), "Min5", delay_seconds=20))
 
 
 async def _scheduler_scan_loop() -> None:
@@ -1158,6 +1186,7 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(_scheduler_invalidation_loop()))
         tasks.append(asyncio.create_task(_btc_radar_and_mover_loop()))
         tasks.append(asyncio.create_task(_btc_regime_loop()))
+        tasks.append(asyncio.create_task(_btc_playbook_loop()))
         tasks.append(asyncio.create_task(position_manager_background_loop(poll_interval_seconds=60.0)))
         tasks.append(asyncio.create_task(telegram_bot_polling_loop()))
         await _reconcile_realtime_trackers()
