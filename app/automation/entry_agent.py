@@ -138,8 +138,18 @@ def deterministic_entry_size_multiplier(consecutive_losses: int, reduce_after: i
     return 1.0
 
 
+# Minimum closed trades before win rate / avg R are shown to the Entry Agent.
+# Below this the LLM only sees the count: paper 2026-12-14 showed qwen SKIP-ing every setup on 0–5 trade samples
+# despite the prompt rule, which starves new epochs of data (fewer trades -> stats never improve).
+TRACK_RECORD_MIN_SAMPLE = 10
+
+
 def _collect_strategy_track_record(db: Session, strategy: str, direction: str, limit: int = 200) -> dict[str, Any]:
-    """Closed paper results for this strategy (all directions and same direction), as context for the agent."""
+    """Closed paper results for this strategy (all directions and same direction), as context for the agent.
+
+    Win rate / avg R are only included once `closed_trades >= TRACK_RECORD_MIN_SAMPLE`; otherwise the bucket is
+    marked `sample_status = BELUM_CUKUP` so the agent cannot SKIP on statistically meaningless numbers.
+    """
     rows = (
         db.query(PaperPosition, TradeSetup.strategy_used)
         .join(TradeSetup, TradeSetup.id == PaperPosition.setup_id)
@@ -151,8 +161,12 @@ def _collect_strategy_track_record(db: Session, strategy: str, direction: str, l
 
     def _stats(items: list[PaperPosition]) -> dict[str, Any]:
         n = len(items)
-        if n == 0:
-            return {"closed_trades": 0, "win_rate_pct": None, "avg_r": None}
+        if n < TRACK_RECORD_MIN_SAMPLE:
+            return {
+                "closed_trades": n,
+                "sample_status": "BELUM_CUKUP",
+                "note": f"Sampel < {TRACK_RECORD_MIN_SAMPLE} trade: statistik tidak ditampilkan, bukan alasan SKIP.",
+            }
         wins = 0
         r_sum = 0.0
         r_count = 0
@@ -166,6 +180,7 @@ def _collect_strategy_track_record(db: Session, strategy: str, direction: str, l
                 r_count += 1
         return {
             "closed_trades": n,
+            "sample_status": "CUKUP",
             "win_rate_pct": round(100.0 * wins / n, 1),
             "avg_r": round(r_sum / r_count, 3) if r_count else None,
         }

@@ -299,3 +299,62 @@ def test_go_no_go_gate():
     r = go_no_go([2.0] * 20 + [-1.0] * 30)
     assert r["closed_trades"] == 50 and r["pf_r"] == pytest.approx(1.33) and r["go"] is True
     assert profit_factor([-1.0, -1.0]) == 0.0
+
+
+# ---------------------------------------------------------------- Track record sampel kecil (2026-12-14)
+
+
+def _closed_strategy_trade(db, strategy, direction, pnl, risk=1.0):
+    from datetime import datetime, timedelta
+    from decimal import Decimal
+
+    from app.models import PaperPosition, TradeSetup
+
+    now = datetime(2026, 12, 14, 0, 0, 0)
+    setup = TradeSetup(
+        symbol="ENA_USDT", strategy_used=strategy, decision=direction, market_regime="TRENDING_UP",
+        entry_type="LIMIT", entry_price=Decimal("1"), stop_loss=Decimal("0.9"), take_profit=Decimal("1.2"),
+        risk_reward_ratio=Decimal("2.0"), confidence=80, invalidation_reason="x", rationale="x",
+        status="HIT_TP" if pnl > 0 else "HIT_SL", created_at=now, updated_at=now, expires_at=now + timedelta(hours=12), features_snapshot={}, ai_payload={},
+    )
+    db.add(setup)
+    db.flush()
+    db.add(PaperPosition(
+        setup_id=setup.id, symbol="ENA_USDT", direction=direction, entry_type="LIMIT", leverage=5,
+        initial_qty=Decimal("1"), remaining_qty=Decimal("0"), margin_usdt=Decimal("1"),
+        risk_usdt=Decimal(str(risk)), requested_entry_price=Decimal("1"), avg_entry_price=Decimal("1"),
+        stop_loss=Decimal("0.9"), initial_stop_loss=Decimal("0.9"), take_profit=Decimal("1.2"),
+        realized_pnl_usdt=Decimal(str(pnl)), status="CLOSED", close_reason="TP" if pnl > 0 else "SL",
+        opened_at=now - timedelta(hours=1), closed_at=now, created_at=now - timedelta(hours=2),
+    ))
+    db.commit()
+
+
+def test_track_record_hides_stats_below_min_sample(db_session):
+    """Sampel < 10 trade: Entry Agent hanya melihat jumlah, bukan win rate/avg R (paper 14 Des: qwen SKIP di 5 trade)."""
+    from app.automation.entry_agent import TRACK_RECORD_MIN_SAMPLE, _collect_strategy_track_record
+
+    db, _, _ = db_session
+    assert TRACK_RECORD_MIN_SAMPLE == 10
+    for pnl in (1.0, -1.0, -1.0, -1.0, -1.0):
+        _closed_strategy_trade(db, "INTRADAY_BREAKOUT_RETEST", "SHORT", pnl)
+
+    tr = _collect_strategy_track_record(db, "INTRADAY_BREAKOUT_RETEST", "LONG")
+    assert tr["closed_trades"] == 5 and tr["sample_status"] == "BELUM_CUKUP"
+    assert "win_rate_pct" not in tr and "avg_r" not in tr
+    same = tr["same_direction"]
+    assert same["closed_trades"] == 0 and same["sample_status"] == "BELUM_CUKUP" and "win_rate_pct" not in same
+
+    for pnl in (2.0, -1.0, -1.0, 2.0, -1.0):
+        _closed_strategy_trade(db, "INTRADAY_BREAKOUT_RETEST", "SHORT", pnl)
+    tr = _collect_strategy_track_record(db, "INTRADAY_BREAKOUT_RETEST", "SHORT")
+    assert tr["closed_trades"] == 10 and tr["sample_status"] == "CUKUP"
+    assert tr["win_rate_pct"] == 30.0 and tr["avg_r"] == pytest.approx(-0.2)
+    assert tr["same_direction"]["sample_status"] == "CUKUP"
+
+
+def test_entry_prompt_treats_small_sample_as_neutral():
+    prompt = load_entry_approval_prompt()
+    assert "BELUM_CUKUP" in prompt
+    assert "bukan** alasan SKIP" in prompt
+    assert "sampel ≥ 10" not in prompt

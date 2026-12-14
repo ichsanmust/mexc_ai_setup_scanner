@@ -174,6 +174,7 @@ Saat ini kondisi BTC dihitung di 5 tempat terpisah: validator (kline BTC per sca
 1. **Mode bayangan dulu**: Regime Engine mencatat keputusan "akan lolos / akan ditolak" di samping filter lama, tanpa memengaruhi scan. Bandingkan lewat replay (`scripts/replay_setups.py`). F6 lama punya bukti replay (searah BTC PF 1.66 vs melawan PF 0.32), jadi gerbang baru harus minimal setara.
 2. Setting baru **"Sumber filter BTC: Lama / Regime Engine"** (default Lama).
 3. Pergantian dilakukan **bersamaan dengan epoch paper alt yang baru**, setelah epoch sekarang (mulai 2026-12-13) dievaluasi, supaya data epoch tidak tercemar.
+4. **Auto-Adapt ikut pindah (keputusan user 2026-12-14).** Saat `btc_filter_source` diganti ke `REGIME`, konteks BTC untuk AI Router (setting `autopilot_auto_adapt_btc`, saat ini `build_btc_context_summary` dari Market Mover yang dihitung tiap scan di `pipeline.py`) juga harus diganti membaca snapshot BTC Desk (`load_latest_regime`: regime, bias, volatilitas/persentil, sesi, level terdekat), dengan fallback ke Market Mover bila snapshot basi. Tujuannya satu sumber kondisi BTC: Router dan validator tidak boleh berbeda pendapat. `_btc_alignment_triage_context` (aturan arah) juga disesuaikan dengan matriks Gerbang Regime. Kerjakan dalam perubahan yang sama dengan pergantian sumber filter, bukan terpisah.
 
 Catatan: open interest BTC sudah tersedia dari field `holdVol` ticker publik MEXC (dipakai `event_radar.py`), jadi bisa langsung masuk B1.
 
