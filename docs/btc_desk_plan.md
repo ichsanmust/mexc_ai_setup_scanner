@@ -432,6 +432,16 @@ Parameter keduanya terkunci: kanal 55 candle 4h, SL 2 × ATR14, TP 5R, maks 168 
   - T1: avg R +0.165, PF 1.24, maks DD −17.1R, ±4.6 trade/bulan.
   - T1A: avg R +0.221, PF 1.34, maks DD −15.3R, ±3.9 trade/bulan.
 
+### 7.9 T3 "TSMOM harian + volatility targeting" (2026-12-14, riset; branch `btc_desk_tsmom`) — GAGAL validasi
+
+`app/core/btc_tsmom.py` + `scripts/backtest_btc_tsmom.py`. Skor = rata-rata tanda return 20/60/120 hari. Eksposur = skor x 40% / vol 30 hari (maks 2x), biaya taker+slippage atas perubahan eksposur, funding Binance, eksposur ikut bergeser dengan harga antar rebalance. Protokol ada di docstring skrip (ditetapkan sebelum hasil dilihat).
+
+- **Grid DEV (Binance 2020-05 → 2023-12):** 3 dari 8 kombinasi lolos. Terpilih ensemble 20/60/120, long-flat, rebalance harian dengan pita 25%: Sharpe 1.51 vs buy-and-hold ber-vol-target 0.98, maxDD −22.9% vs −63.1%. 2022 tetap −10.8%. Semua varian long-short dan mingguan lebih buruk.
+- **VAL (Binance 2024-01 → 2025-11), dijalankan sekali:** Sharpe 0.89 (buy-and-hold 0.84), maxDD −23.1% vs −37.5%, tetapi 2025 = −6.9% → **GAGAL** menurut kriteria "tidak ada tahun negatif".
+- **MEXC 2026:** −2.7% (Sharpe −0.17) vs buy-and-hold −55.2%. Strategi sebagian besar flat selama tren turun.
+- Korelasi return harian dengan T1 terkunci +0.17 s.d. +0.23. Gabungan 50/50: DEV 1.37, VAL 1.01, MEXC 0.25.
+- Kesimpulan: keunggulannya terutama **mengurangi drawdown** dibanding memegang BTC, bukan menghasilkan return di atasnya (Sharpe VAL hampir sama dengan pembanding). Parameter tidak disetel ulang setelah melihat VAL.
+
 ## 8. Deploy
 
 - Dikembangkan di lokal; VPS dan epoch alt tetap berjalan.
