@@ -301,6 +301,44 @@ Ide playbook baru tetap boleh diuji dengan protokol ini:
 - validasi sekali di Binance 2024–Nov 2025;
 - MEXC 2026 sebagai uji tambahan.
 
+### 7.5 T1 "Breakout R:R Tinggi" (2026-12-14, riset; branch `btc_desk_t1`)
+
+T1 terinspirasi dari pola yang terlihat pada track record publik bot BTC Jalur Sukses: win rate ±20%, R:R tetap 1:2.6–1:7, sekitar 0.2–0.5 trade/hari, dan tidak untung saat pasar sideways. Aturan Jalur Sukses sendiri tidak dipublikasikan, jadi yang diuji adalah **jenis strateginya**, bukan tiruan.
+
+**Aturan** (`app/core/btc_breakout.py`, backtest `scripts/backtest_btc_breakout.py`, test `tests/test_btc_breakout.py`)
+- Saat flat, di setiap close candle sinyal dipasang dua order stop: di tertinggi dan terendah kanal Donchian N candle.
+- SL = k × ATR14 timeframe sinyal. TP limit tetap di R × risiko. Tanpa trailing. Batas waktu 7 hari. Hanya satu posisi.
+- Simulasi per candle 5m:
+  - candle yang menyentuh kedua order sekaligus = tidak terisi;
+  - di candle pengisian hanya SL yang diperiksa;
+  - setelah itu SL diperiksa dulu baru TP.
+- Biaya: entry stop, SL, dan keluar karena waktu = taker 0.02% + slippage 0.03%; TP = maker 0%. **Funding Binance historis** dihitung tiap 8 jam; untuk MEXC 2026 dipakai funding Binance sebagai pendekatan.
+
+**Protokol** (ditetapkan sebelum hasil terlihat)
+1. Grid 16 kombinasi: tf {1h, 4h} × kanal {20, 55} × SL {1, 2} ATR × TP {3R, 5R}, hanya di DEV = Binance Feb 2020–2023.
+2. Kombinasi lolos bila PF > 1 di ≥ 3 dari 4 tahun dan semua tetangganya PF > 1. Dari yang lolos, dipilih avg R tertinggi.
+3. Validasi sekali di Binance 2024–Nov 2025, dengan kriteria PF ≥ 1.2 dan tidak ada tahun yang menyumbang > 50% total R.
+4. MEXC 2026 sebagai uji tambahan.
+
+**Hasil grid DEV.** Hanya satu kombinasi yang lolos: **4h, kanal 55, SL 2 ATR, TP 5R** (`LOCKED_PARAMS`). Polanya konsisten dengan teori trend-following: semua varian 1h dengan SL 1 ATR rugi besar, sedangkan varian yang lebih lambat lebih baik. Catatan: kombinasi terpilih ada di ujung grid (nilai terbesar untuk setiap parameter).
+
+| Periode | Trade | /hari | WR | avg R | PF | Total | Maks DD | Kalah beruntun |
+|---|---|---|---|---|---|---|---|---|
+| DEV Binance 2020–2023 | 206 | 0.14 | 31% | +0.17 | 1.24 | +35.9R | −17.1R | 9 |
+| **VAL Binance 2024–Nov 2025** | 107 | 0.15 | 34% | +0.17 | 1.25 | +17.8R | −12.6R | 8 |
+| MEXC 2026 | 53 | 0.15 | 32% | +0.15 | 1.21 | +8.1R | −10.6R | 9 |
+
+Rincian:
+- PF per tahun: 2020 1.55 · 2021 0.87 · 2022 1.12 · 2023 1.50 · 2024 1.23 · 2025 1.28 · 2026 (MEXC) 1.21. Enam dari tujuh tahun positif.
+- Biaya ±0.04R per trade; funding +0.01R (VAL) dan −0.005R (MEXC).
+- Arah: di VAL (pasar naik) LONG PF 1.56 dan SHORT 0.91. Di MEXC 2026 (BTC turun ±40%) LONG 0.90 dan SHORT 1.50. Keduanya untung saat searah tren, sesuai sifat trend-following.
+
+**Status: kriteria validasi literal GAGAL, keputusan di tangan user.**
+- Tahun 2025 menyumbang 53% total R VAL (batasnya 50%). Kriteria ini cacat untuk jendela 2 tahun: bila kedua tahun positif, salah satunya hampir pasti ≥ 50%. Pembagian 47/53 sebenarnya sudah serata mungkin. Meski begitu, kriterianya tidak diubah setelah hasil terlihat.
+- **Risiko konsentrasi yang nyata:** Februari 2024 saja menyumbang +14.1R dari +17.8R VAL. Tanpa bulan itu, VAL hanya +3.7R (±+0.03R per trade). Di DEV, tanpa bulan terbaik total tetap +24.8R.
+- **Signifikansi statistik masih tipis.** Gabungan 366 trade dengan rata-rata ±0.17R, perkiraan t ≈ 1.9.
+- **Sifatnya swing, bukan intraday:** posisi dipegang sampai 7 hari dan ±30% keluar karena batas waktu.
+
 ## 8. Deploy
 
 - Dikembangkan di lokal; VPS dan epoch alt tetap berjalan.
